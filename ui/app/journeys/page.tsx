@@ -1,18 +1,21 @@
 "use client";
 
-// Journeys: everything the agent says that isn't written by the AI on the spot, organised domain > journey > step,
-// plus the prompts, the business settings, the guardrails and the tests. A product manager edits a draft here, then
-// publishes it to a share of calls (canary) or to all. Nothing reaches a caller before it is published.
-import { FolderTree, Route } from "lucide-react";
+// Journeys: a shared workspace to design, test and release how inbound calls are handled (ADR 0032, 0035). Domains
+// group journeys; each journey has an Overview, its Flow (steps and rules), its Wording, Tests and Changes. Libraries
+// hold what journeys share: intents, responses, phrases, capabilities, patterns, requests. A product manager edits a
+// draft here, then publishes it to a share of calls (canary) or to all. Nothing reaches a caller before it is published.
+import { FolderTree, Route, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
-import { JourneyView, SearchResults } from "@/components/journeys/messages";
+import { DraftWithAI, Libraries } from "@/components/journeys/libraries";
+import { SearchResults } from "@/components/journeys/messages";
 import { PromptsTab } from "@/components/journeys/prompts";
 import { ReferenceTab } from "@/components/journeys/reference";
 import { ReleasesTab } from "@/components/journeys/releases";
 import { SettingsTab } from "@/components/journeys/settings";
 import { TreePanel } from "@/components/journeys/tree";
+import { JourneyWorkspace } from "@/components/journeys/workspace";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -31,6 +34,7 @@ export default function JourneysPage() {
   const [organise, setOrganise] = useState(false);
   const [query, setQuery] = useState("");
   const [author, setAuthor] = useState("");
+  const [drafting, setDrafting] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -93,9 +97,9 @@ export default function JourneysPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2"><Route className="size-5" /> Journeys</CardTitle>
           <CardDescription>
-            Every fixed sentence the agent says, by domain, journey and step, with the prompts and settings behind them. Write
-            in English: the AI writes the other languages when you press Translate now, and you can check and correct them. Changes stay in a draft until you
-            publish them, first to a small share of calls.
+            Design, test and release how calls are handled: what starts each journey, what happens in each situation and what is
+            said, in every language. Write in English: the AI writes the other languages and you check them. Changes stay in a
+            draft until you publish them, first to a small share of calls.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-2 text-sm">
@@ -123,6 +127,7 @@ export default function JourneysPage() {
           <div className="max-w-full overflow-x-auto">
             <TabsList>
               <TabsTrigger value="journeys">Journeys</TabsTrigger>
+              <TabsTrigger value="libraries">Libraries</TabsTrigger>
               <TabsTrigger value="prompts">Prompts</TabsTrigger>
               <TabsTrigger value="settings">Settings</TabsTrigger>
               <TabsTrigger value="reference">Guardrails and tests</TabsTrigger>
@@ -134,11 +139,16 @@ export default function JourneysPage() {
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
               <Card className="h-fit lg:sticky lg:top-18">
                 <CardContent className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-sm font-medium">{editor.tree.length} domains</p>
-                    <Button size="sm" variant={organise ? "default" : "outline"} onClick={() => setOrganise((v) => !v)}>
-                      <FolderTree /> {organise ? "Done organising" : "Organise"}
-                    </Button>
+                    <span className="flex gap-1.5">
+                      <Button size="sm" variant={drafting ? "default" : "outline"} onClick={() => setDrafting((v) => !v)} title="New journey with AI">
+                        <Sparkles /> New
+                      </Button>
+                      <Button size="sm" variant={organise ? "default" : "outline"} onClick={() => setOrganise((v) => !v)}>
+                        <FolderTree /> {organise ? "Done" : "Organise"}
+                      </Button>
+                    </span>
                   </div>
                   {organise && (
                     <p className="text-xs text-muted-foreground">
@@ -152,12 +162,17 @@ export default function JourneysPage() {
                   </div>
                 </CardContent>
               </Card>
-              <div className="min-w-0">
+              <div className="min-w-0 space-y-4">
+                {drafting && <DraftWithAI editor={editor} onSave={save} onOpen={(id) => { setSelected(id); setDrafting(false); setQuery(""); }} />}
                 {query.trim()
                   ? <SearchResults query={query} editor={editor} organise={organise} onSave={save} onTree={saveTree} onTranslate={translate} />
-                  : <JourneyView journeyId={selected} editor={editor} organise={organise} onSave={save} onTree={saveTree} onTranslate={translate} />}
+                  : <JourneyWorkspace journeyId={selected} author={author} editor={editor} organise={organise} onSave={save} onTree={saveTree}
+                                      onTranslate={translate} />}
               </div>
             </div>
+          </TabsContent>
+          <TabsContent value="libraries" className="mt-3">
+            <Libraries editor={editor} organise={organise} onSave={save} onTree={saveTree} onTranslate={translate} author={author} />
           </TabsContent>
           <TabsContent value="prompts" className="mt-3"><PromptsTab editor={editor} onSave={save} /></TabsContent>
           <TabsContent value="settings" className="mt-3"><SettingsTab editor={editor} onSave={save} author={author} onEditor={setEditor} /></TabsContent>

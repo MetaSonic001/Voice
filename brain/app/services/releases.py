@@ -23,9 +23,11 @@ import threading
 from app.db import Database
 from app.logs import log
 from app.services import content
-from app.services.content import EDITABLE_PROMPTS, EDITABLE_SETTINGS, SEED, Catalog, build, numbers_in, placeholders
+from app.services.content import EDITABLE_PROMPTS, EDITABLE_SETTINGS, PM_PREFIX, SEED, Catalog, build, numbers_in, placeholders
 from app.services.guard import unsafe_output
 from app.services.numbers import screen_marks
+from app.services import flowtests
+from app.services.flows import HOOKS, MODES, STEP_TYPES, readable, uses, validate
 
 logger = logging.getLogger(__name__)
 POLL_S = 5
@@ -37,6 +39,12 @@ MAX_TRANSLATE = 50  # sentences per "Translate now"
 MAX_LANGUAGES = 12
 _DEVANAGARI = re.compile(r"[ऀ-ॿ]")
 _LANG_CODE = re.compile(r"^[a-z][a-z_]{1,19}$")
+_ID = re.compile(r"^[a-z0-9][a-z0-9_]{1,59}$")
+_PM_ID = re.compile(r"^pm\.[a-z0-9][a-z0-9_]{1,59}$")
+MAX_STEPS_PER_FLOW = 200
+SECTIONS = ("flows", "phrases", "intents", "tests")  # whole definitions a draft replaces
+REQUEST_STATUSES = ("open", "reviewing", "available_to_test", "resolved", "declined")
+_SEED_RAW = content.read_seed()
 
 
 def translate_schema(langs: list[str]) -> dict:
@@ -65,6 +73,10 @@ PROMPTS = {
                   "Locked: code reads its output field by field.",
     "judge": "Scores each finished call and writes the fix list. Changing it changes reviews, not what callers hear.",
     "summary": "Writes the note a person sees when a call is handed to them.",
+    "copilot_review": "The journey copilot's reviewer: finds missing branches, untested paths, unclear wording and open "
+                      "bank decisions in a journey, and proposes tests. Locked.",
+    "copilot_draft": "The journey copilot's drafter: turns a brief into a proposed journey made only of approved "
+                     "capabilities. Locked.",
     "translate": "Writes the other languages of an English sentence when you press Translate now or Prepare translations, "
                  "following each language's writing style (Settings > Languages). Locked.",
 }
@@ -79,7 +91,14 @@ class ReleaseError(Exception):
 # ───────── changes to a draft (pure functions) ─────────
 
 def _langs(mid: str) -> list[str]:
-    return list(SEED.messages[mid]["text"])
+    """The languages a sentence must have: git's for an existing one, every spoken language for a created one."""
+    if mid in SEED.messages:
+        return list(SEED.messages[mid]["text"])
+    return [code for code, lang in SEED.languages.items() if lang.get("spoken")]
+
+
+def _created(body: dict, mid: str) -> bool:
+    return mid.startswith(PM_PREFIX) and mid in (body.get("responses") or {})
 
 
 def apply_changes(body: dict, changes: dict, live: dict) -> dict:
@@ -88,11 +107,14 @@ def apply_changes(body: dict, changes: dict, live: dict) -> dict:
     body = copy.deepcopy(body)
     msgs, auto = body.setdefault("messages", {}), body.setdefault("auto", {})
     _apply_languages(body, changes.get("languages") or {}, live)
+    _apply_definitions(body, changes, live)
     langs = _languages(body)
     for mid, value in (changes.get("messages") or {}).items():
         seed = SEED.messages.get(mid)
-        if seed is None:
+        created = _created(body, mid)
+        if seed is None and not created:
             raise ReleaseError(f"Unknown message '{mid}'.")
+        seed = seed or {"text": {}}
         if seed.get("locked"):
             raise ReleaseError(f"'{mid}' can't be edited here: {seed['locked']}")
         if value is None:
@@ -110,7 +132,7 @@ def apply_changes(body: dict, changes: dict, live: dict) -> dict:
                 auto[mid] = [x for x in auto[mid] if x != lang]
             value = {k: v for k, v in value.items() if k != lang}
         entry = msgs.setdefault(mid, {})
-        if "en" in value and value["en"].strip() != entry.get("en", seed["text"]["en"]):
+        if "en" in value and value["en"].strip() != entry.get("en", seed["text"].get("en")):
             entry.clear()
             entry["en"] = value["en"].strip()
             auto.pop(mid, None)
@@ -123,7 +145,8 @@ def apply_changes(body: dict, changes: dict, live: dict) -> dict:
             auto[mid] = [x for x in auto.get(mid, []) if x != lang]
         if not auto.get(mid):
             auto.pop(mid, None)
-        if set(entry) <= set(seed["text"]) and all(entry.get(lang, text) == text for lang, text in seed["text"].items()):
+        if not created and set(entry) <= set(seed["text"]) and \
+                all(entry.get(lang, text) == text for lang, text in seed["text"].items()):
             msgs.pop(mid)  # back to git's wording
             auto.pop(mid, None)
     prompts = body.setdefault("prompts", {})
@@ -180,6 +203,109 @@ def apply_changes(body: dict, changes: dict, live: dict) -> dict:
             if body["tree"] == SEED.tree:
                 body.pop("tree")
     return {k: v for k, v in body.items() if v or k == "messages"}
+
+
+def _apply_definitions(body: dict, changes: dict, live: dict) -> None:
+    """Created responses, readable names, and whole definitions (flows, phrases, intents, tests). None removes a
+    product manager's own item, or puts one of git's back to what is live."""
+    responses = body.setdefault("responses", {})
+    for mid, value in (changes.get("responses") or {}).items():
+        if not _PM_ID.match(mid):
+            raise ReleaseError(f"A new response id starts with '{PM_PREFIX}' and uses lowercase letters, digits and _.")
+        if value is None:
+            if any(mid in uses(f)["responses"] for f in (body.get("flows") or {}).values() if isinstance(f, dict)):
+                raise ReleaseError("This response is still used by a journey: replace it there first, or archive it.")
+            responses.pop(mid, None)
+            (body.get("messages") or {}).pop(mid, None)
+            (body.get("auto") or {}).pop(mid, None)
+            continue
+        if not isinstance(value, dict):
+            raise ReleaseError(f"'{mid}': send {{name, about, archived}}.")
+        row = responses.get(mid, {}) | {k: v for k, v in value.items() if k in ("name", "about", "archived")}
+        if not 2 <= len(str(row.get("name") or "").strip()) <= 80:
+            raise ReleaseError("Give the response a short readable name (2 to 80 characters).")
+        responses[mid] = row
+    meta = body.setdefault("meta", {})
+    for mid, value in (changes.get("meta") or {}).items():
+        if mid not in SEED.messages:
+            raise ReleaseError(f"Unknown sentence '{mid}'.")
+        if value is None or not str((value or {}).get("name") or "").strip():
+            meta.pop(mid, None)
+        else:
+            meta[mid] = {"name": str(value["name"]).strip()[:80]}
+    for section in SECTIONS:
+        mine = body.setdefault(section, {})
+        seed_items = getattr(SEED, section) or {}
+        for key, value in (changes.get(section) or {}).items():
+            if not _ID.match(key):
+                raise ReleaseError(f"Ids use lowercase letters, digits and _ ('{key}').")
+            if value is None:
+                _restore(mine, ((live.get(section) or {}).get(key)) if key in seed_items else None, key)
+                continue
+            if not isinstance(value, dict):
+                raise ReleaseError(f"{section} '{key}' must be an object.")
+            item = _CLEAN[section](key, value, seed_items.get(key))
+            if seed_items.get(key) is not None and item == {**seed_items[key], "id": key}:
+                mine.pop(key, None)  # back to git's
+            else:
+                mine[key] = item
+
+
+def _clean_flow(key: str, flow: dict, seed: dict | None) -> dict:
+    steps = flow.get("steps") or {}
+    if not isinstance(steps, dict) or len(steps) > MAX_STEPS_PER_FLOW:
+        raise ReleaseError(f"A journey has up to {MAX_STEPS_PER_FLOW} steps, keyed by id.")
+    for sid, step in steps.items():
+        if not isinstance(step, dict) or not _ID.match(str(sid)) or step.get("type") not in STEP_TYPES:
+            raise ReleaseError(f"Step '{sid}': needs a short id and a known type.")
+        step["id"] = sid
+    if flow.get("mode", "legacy") not in MODES or flow.get("hook", "") not in HOOKS:
+        raise ReleaseError("Unknown mode or way to start.")
+    if not 2 <= len(str(flow.get("name") or "").strip()) <= 80:
+        raise ReleaseError("Give the journey a name.")
+    out = {k: flow.get(k) for k in ("name", "description", "status", "mode", "hook", "entry", "start", "steps", "order")}
+    out["order"] = [s for s in (out.get("order") or []) if s in steps] + [s for s in steps if s not in (out.get("order") or [])]
+    out["entry"] = out.get("entry") or []
+    out["status"] = out.get("status") or "enabled"
+    if out["status"] not in ("enabled", "disabled", "archived"):
+        raise ReleaseError("Status is enabled, disabled or archived.")
+    return {**out, "id": key}
+
+
+def _clean_phrase(key: str, phrase: dict, seed: dict | None) -> dict:
+    if not str(phrase.get("name") or "").strip() or not isinstance(phrase.get("default"), dict):
+        raise ReleaseError("A phrase needs a name and a default response.")
+    out = {k: phrase.get(k) for k in ("name", "about", "subject", "variants", "default")}
+    if seed and seed.get("code_rule"):
+        out["code_rule"] = seed["code_rule"]
+    return {**out, "id": key}
+
+
+def _clean_intent(key: str, intent: dict, seed: dict | None) -> dict:
+    out = {k: intent.get(k) for k in ("name", "description", "journey", "status", "examples")}
+    if not str(out.get("name") or "").strip():
+        raise ReleaseError("An intent needs a name.")
+    examples = out.get("examples") or {}
+    out["examples"] = {lang: [str(e).strip()[:200] for e in (examples.get(lang) or []) if str(e).strip()][:30]
+                       for lang in examples if isinstance(examples.get(lang), list)}
+    out["status"] = out.get("status") or "enabled"
+    if seed:  # how git's intents are recognised is code's decision: kept
+        out["recognition"], out["match"] = seed.get("recognition", "code"), seed.get("match")
+    else:
+        out["recognition"] = "custom"
+    return {**out, "id": key}
+
+
+def _clean_test(key: str, test: dict, seed: dict | None) -> dict:
+    turns = test.get("turns") or []
+    if not isinstance(turns, list) or not turns or len(turns) > 20:
+        raise ReleaseError("A test has 1 to 20 turns.")
+    out = {k: test.get(k) for k in ("name", "journey", "critical", "caller", "language", "turns")}
+    out["critical"] = bool(out.get("critical"))
+    return {**out, "id": key}
+
+
+_CLEAN = {"flows": _clean_flow, "phrases": _clean_phrase, "intents": _clean_intent, "tests": _clean_test}
 
 
 def _apply_languages(body: dict, changes: dict, live: dict) -> None:
@@ -259,7 +385,7 @@ def needs_translation(body: dict) -> list[tuple[str, list[str]]]:
     """(message id, languages missing) for every new English sentence whose other languages aren't written yet."""
     out = []
     for mid, entry in (body.get("messages") or {}).items():
-        if mid in SEED.messages and "en" in entry:
+        if (mid in SEED.messages or _created(body, mid)) and "en" in entry:
             missing = [lang for lang in _langs(mid)[1:] if lang not in entry]
             if missing:
                 out.append((mid, missing))
@@ -274,8 +400,9 @@ def missing_in(cat: Catalog, mid: str, languages) -> list[str]:
     return [x for x in languages if x not in entry["text"]]
 
 
-def _text_problems(mid: str, lang: str, text: str, langs: dict | None = None) -> list[str]:
-    seed = SEED.messages[mid]["text"]
+def _text_problems(mid: str, lang: str, text: str, langs: dict | None = None, base: dict | None = None) -> list[str]:
+    """`base`: a created response's own texts (its English sets the blanks; it may have no figures at all)."""
+    seed = SEED.messages[mid]["text"] if mid in SEED.messages else (base or {"en": text})
     script = (langs or SEED.languages).get(lang, {}).get("script")
     out = []
     if not text.strip():
@@ -285,7 +412,8 @@ def _text_problems(mid: str, lang: str, text: str, langs: dict | None = None) ->
     if placeholders(text) != placeholders(seed.get(lang, seed["en"])):
         want = sorted(placeholders(seed.get(lang, seed["en"])))
         out.append("must keep exactly these blanks: " + (", ".join("{" + p + "}" for p in want) if want else "none"))
-    new = numbers_in(text) - set().union(*(numbers_in(t) for t in seed.values()))
+    allowed = set().union(*(numbers_in(t) for t in seed.values())) if mid in SEED.messages else set()
+    new = numbers_in(text) - allowed
     if new:
         out.append(f"adds a figure ({', '.join(sorted(new))}): figures come from bank data or the knowledge base, "
                    "so a fixed sentence can't add one; ask a developer")
@@ -301,15 +429,19 @@ def _text_problems(mid: str, lang: str, text: str, langs: dict | None = None) ->
     return out
 
 
-def problems(body: dict) -> list[dict]:
+def problems(body: dict, catalog: Catalog | None = None) -> list[dict]:
     """Everything that stops (error) or should make someone look again (warning) before publishing."""
     out = []
     langs = _languages(body)
+    catalog = catalog or build(_SEED_RAW, body)
     name = lambda code: langs.get(code, {}).get("name", code)  # noqa: E731
     for mid, entry in (body.get("messages") or {}).items():
+        if mid not in SEED.messages and not _created(body, mid):
+            continue
+        base = {"en": entry.get("en", "")} if mid not in SEED.messages else None
         for lang, text in entry.items():
             if lang in langs:
-                for p in _text_problems(mid, lang, text, langs):
+                for p in _text_problems(mid, lang, text, langs, base):
                     out.append({"level": "error", "area": "message", "id": mid, "text": f"{name(lang)} {p}."})
     for mid, missing in needs_translation(body):
         out.append({"level": "error", "area": "message", "id": mid,
@@ -346,19 +478,52 @@ def problems(body: dict) -> list[dict]:
     for d in body.get("tree") or []:
         if not d["journeys"]:
             out.append({"level": "warning", "area": "tree", "id": d["id"], "text": f"The domain '{d['name']}' is empty."})
+    out += platform_problems(catalog)
+    return out
+
+
+def platform_problems(catalog: Catalog) -> list[dict]:
+    """Journeys that don't connect, intents without a journey, phrases and tests that point nowhere."""
+    out = []
+    spoken = tuple(c for c, lang in catalog.languages.items() if lang.get("spoken"))
+    for jid, flow in (catalog.flows or {}).items():
+        if flow.get("status") == "archived":
+            continue
+        out += validate(flow, catalog, spoken)
+    for iid, intent in (catalog.intents or {}).items():
+        if intent.get("status", "enabled") != "enabled":
+            continue
+        if intent.get("recognition") == "custom":
+            flow = (catalog.flows or {}).get(intent.get("journey", ""))
+            if not flow:
+                out.append({"level": "error", "area": "intent", "id": iid, "text": "Pick the journey this intent starts."})
+            elif flow.get("hook") != "custom":
+                out.append({"level": "error", "area": "intent", "id": iid,
+                            "text": "The journey must start from your own intents (way to start: custom)."})
+            if sum(len(v) for v in (intent.get("examples") or {}).values()) < 3:
+                out.append({"level": "warning", "area": "intent", "id": iid,
+                            "text": "Give at least 3 caller examples (in each language callers use) so it is recognised."})
+    for pid, phrase in (catalog.phrases or {}).items():
+        for v in (phrase.get("variants") or []) + [phrase.get("default") or {}]:
+            if v.get("response") and v["response"] not in catalog.messages:
+                out.append({"level": "error", "area": "phrase", "id": pid, "text": f"Uses a response that doesn't exist ({v['response']})."})
+    for tid, test in (catalog.tests or {}).items():
+        if test.get("journey") not in (catalog.flows or {}):
+            out.append({"level": "warning", "area": "test", "id": tid, "text": "Tests a journey that has no flow."})
     return out
 
 
 def _effective_body(body: dict) -> dict:
     """What changes how the agent behaves (not who wrote the translations)."""
-    return {k: body.get(k) or {} for k in ("messages", "prompts", "settings", "languages")} | {"tree": body.get("tree")}
+    keys = ("messages", "prompts", "settings", "languages", "responses", "meta") + SECTIONS
+    return {k: body.get(k) or {} for k in keys} | {"tree": body.get("tree")}
 
 
 # ───────── the store ─────────
 
 class Releases:
-    def __init__(self, db: Database, llm=None, settings=None):
-        self.db, self.llm, self.s = db, llm, settings
+    def __init__(self, db: Database, llm=None, settings=None, bank=None):
+        self.db, self.llm, self.s, self.bank = db, llm, settings, bank
         self.seed = content.read_seed()
         self._cache: dict[int, Catalog] = {}
         self._seen = None
@@ -436,11 +601,94 @@ class Releases:
             body = apply_changes(row["body"], changes, self._live_body(conn))
             conn.execute("UPDATE content_releases SET body = %s, rev = rev + 1, author = %s, updated_at = now() WHERE id = %s",
                          (json.dumps(body, ensure_ascii=False), author[:80], row["id"]))
+        self.refresh_preview()
 
     def discard(self) -> None:
         """Throw the draft away; the next open starts again from what is live."""
         with self.db.connection() as conn:
             conn.execute("DELETE FROM content_releases WHERE status = 'draft'")
+        self.refresh_preview()
+
+    # ── the draft as a catalogue: test calls, saved tests, the code comparison ──
+
+    def draft_catalog(self, preview: bool = False) -> Catalog:
+        from dataclasses import replace
+
+        row = self.draft()
+        cat = build(self.seed, row["body"], row["id"], "Draft")
+        return replace(cat, preview=True) if preview else cat
+
+    def refresh_preview(self) -> None:
+        """Keep test calls on the latest draft (only when someone is testing: no work otherwise)."""
+        if content._previews:
+            content.set_preview_catalog(self.draft_catalog(preview=True))
+
+    def preview(self, session_id: str) -> None:
+        content.set_preview_catalog(self.draft_catalog(preview=True))
+        content.preview(session_id)
+
+    def restore(self, session_id: str, release_id: int | None) -> Catalog | None:
+        """A call that started on another copy of the brain keeps its release here too (from its saved call state)."""
+        if release_id is None or content.is_preview(session_id):
+            return None
+        mine = content.pinned(session_id)
+        if mine is not None and mine.release == release_id:
+            return None
+        with self.db.connection() as conn:
+            ok = release_id == 0 or conn.execute("SELECT 1 FROM content_releases WHERE id = %s AND status = 'published'",
+                                                 (release_id,)).fetchone()
+        if not ok:
+            return None
+        cat = self.catalog(release_id)
+        content.repin(session_id, cat)
+        return cat
+
+    def run_tests(self, journey: str | None = None) -> dict:
+        """Every saved test (or one journey's) on the draft as it is now; the result is kept with the draft's version."""
+        row = self.draft()
+        cat = build(self.seed, row["body"], row["id"], "Draft")
+        result = flowtests.run_all(cat, self.bank, self.s.demo_today, journey)
+        if journey is None:
+            evidence = {"rev": row["rev"], "at": _now(), "total": result["total"], "passed": result["passed"],
+                        "failed": result["failed"], "critical_failed": result["critical_failed"]}
+            with self.db.connection() as conn:
+                conn.execute("UPDATE content_releases SET evidence = %s WHERE id = %s AND status = 'draft'",
+                             (json.dumps(evidence), row["id"]))
+        return result | {"rev": row["rev"]}
+
+    def parity(self, journey: str) -> dict:
+        return flowtests.parity(self.draft_catalog(), self.bank, self.s.demo_today, journey)
+
+    # ── requests for what the platform can't do yet ──
+
+    def requests(self, journey: str | None = None) -> list[dict]:
+        with self.db.connection() as conn:
+            if journey:
+                return conn.execute("SELECT * FROM capability_requests WHERE journey = %s ORDER BY id DESC", (journey,)).fetchall()
+            return conn.execute("SELECT * FROM capability_requests ORDER BY id DESC LIMIT 200").fetchall()
+
+    def request_add(self, item: dict, author: str) -> dict:
+        row = self.draft()
+        need = str(item.get("need") or "").strip()
+        if len(need) < 10:
+            raise ReleaseError("Describe what the caller needs (a sentence or two).")
+        with self.db.connection() as conn:
+            return conn.execute(
+                "INSERT INTO capability_requests (journey, step, draft_rev, need, sample, expected, missing, author) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
+                (str(item.get("journey") or "")[:60], str(item.get("step") or "")[:60], row["rev"], need[:2000],
+                 str(item.get("sample") or "")[:4000], str(item.get("expected") or "")[:2000],
+                 str(item.get("missing") or "")[:1000], author[:80])).fetchone()
+
+    def request_update(self, request_id: int, status: str, note: str, author: str) -> dict:
+        if status not in REQUEST_STATUSES:
+            raise ReleaseError(f"Status is one of {', '.join(REQUEST_STATUSES)}.")
+        with self.db.connection() as conn:
+            row = conn.execute("UPDATE capability_requests SET status = %s, note = %s, updated_at = now(), updated_by = %s "
+                               "WHERE id = %s RETURNING *", (status, note.strip()[:2000], author[:80], request_id)).fetchone()
+        if row is None:
+            raise ReleaseError("No such request.", 404)
+        return row
 
     async def translate(self, author: str, ids: list[str] | None = None, languages: list[str] | None = None,
                         hint: str = "", fill_missing: bool = False) -> dict:
@@ -524,6 +772,8 @@ class Releases:
                 return n
 
         n = await asyncio.to_thread(store) if done else 0
+        if n:
+            await asyncio.to_thread(self.refresh_preview)
         log(logger, "content translated", messages=n, failed=len(failed), remaining=remaining)
         return {"translated": n, "failed": failed, "remaining": remaining}
 
@@ -539,18 +789,28 @@ class Releases:
             if r["canary_id"]:
                 raise ReleaseError(f"Release {r['canary_id']} is still on a canary. Promote it to all calls or stop it "
                                    "first.", 409)
-            errors = [p for p in problems(row["body"]) if p["level"] == "error"]
+            draft_cat = build(self.seed, row["body"], row["id"], "Draft")
+            errors = [p for p in problems(row["body"], draft_cat) if p["level"] == "error"]
             if errors:
                 raise ReleaseError("Fix these first.", 400, errors)
+            tests = flowtests.run_all(draft_cat, self.bank, self.s.demo_today)
+            if tests["critical_failed"]:
+                raise ReleaseError("Critical tests fail on this draft: fix them (or the journey) before publishing.", 400,
+                                   [{"level": "error", "area": "test", "id": t, "text": "Critical test fails."}
+                                    for t in tests["critical_failed"]])
             if _effective_body(row["body"]) == _effective_body(self._live_body(conn)):
                 raise ReleaseError("Nothing has changed from what is live.")
-            conn.execute("UPDATE content_releases SET status = 'published', published_at = now(), notes = %s, author = %s "
-                         "WHERE id = %s", (notes.strip()[:1000], author[:80], row["id"]))
+            evidence = {"rev": row["rev"], "at": _now(), "total": tests["total"], "passed": tests["passed"],
+                        "failed": tests["failed"], "critical_failed": [], "coverage": tests["coverage"],
+                        "warnings": len(problems(row["body"], draft_cat))}
+            conn.execute("UPDATE content_releases SET status = 'published', published_at = now(), notes = %s, author = %s, "
+                         "evidence = %s WHERE id = %s", (notes.strip()[:1000], author[:80], json.dumps(evidence), row["id"]))
             if share == 100:
                 self._set(conn, row["id"], None, 0, author, "publish to all calls", notes)
             else:
                 self._set(conn, r["stable_id"], row["id"], share, author, f"publish to {share}% of calls", notes)
         self.load()
+        self.refresh_preview()
 
     def promote(self, author: str) -> None:
         with self.db.connection() as conn, conn.transaction():
@@ -602,43 +862,65 @@ class Releases:
     # ── for the editor ──
 
     def editor(self) -> dict:
-        """Everything /journeys shows: the draft's tree, sentences, prompts and settings, each with the live version when
-        the draft differs, plus what changed, what is wrong, and what is live."""
+        """Everything /journeys shows: the draft's tree, journeys (flows), sentences, phrases, intents, tests, prompts and
+        settings, each with the live version when the draft differs, plus what changed, what is wrong, where each
+        sentence is used, the capabilities a journey can use, and what is live."""
+        from app.services.capabilities import catalogue as capability_catalogue
+        from app.services.usage import phrase_usage, usage
+
         row, r = self.draft(), self.rollout()
         body, live = row["body"], self.catalog(r["canary_id"] or r["stable_id"])
         draft = build(self.seed, body, row["id"], "Draft")
         auto = body.get("auto") or {}
+        spoken = tuple(c for c, lang in draft.languages.items() if lang.get("spoken"))
         messages = {}
         for mid, entry in draft.messages.items():
-            m = {"text": entry["text"], "note": entry.get("note", ""),
-                 "placeholders": sorted(placeholders(entry["text"]["en"]) if isinstance(entry["text"]["en"], str) else [])}
+            en = entry["text"].get("en")
+            m = {"text": entry["text"], "note": entry.get("note", ""), "name": entry.get("name") or _readable(mid),
+                 "named": bool(entry.get("name")), "rule": entry.get("rule", ""), "created": bool(entry.get("created")),
+                 "placeholders": sorted(placeholders(en)) if isinstance(en, str) else []}
             if entry.get("locked"):
                 m["locked"] = entry["locked"]
-            if live.messages[mid]["text"] != entry["text"]:
-                m["live"] = live.messages[mid]["text"]
+            before = live.messages.get(mid)
+            if before is None or before["text"] != entry["text"]:
+                m["live"] = before["text"] if before else {}
             if mid in auto:
                 m["auto"] = auto[mid]
             messages[mid] = m
         prompts = {}
         for name, about in PROMPTS.items():
             value = draft.prompts[name]
-            p = {"text": value, "about": about, "locked": name not in EDITABLE_PROMPTS + ("strategy",)}
+            pr = {"text": value, "about": about, "locked": name not in EDITABLE_PROMPTS + ("strategy",)}
             if value != live.prompts[name]:
-                p["live"] = live.prompts[name]
-            prompts[name] = p
+                pr["live"] = live.prompts[name]
+            prompts[name] = pr
         names = {k: draft.text(f"dept.{k}")["en"] for k in draft.settings["departments"]}
         languages = [lang | ({"changed": True} if lang != live.languages.get(code) else {})
                      | ({} if lang.get("source") else {"missing": sum(1 for mid in draft.messages if missing_in(draft, mid, [code]))})
                      for code, lang in draft.languages.items()]
+        flows = {}
+        for jid, flow in draft.flows.items():
+            flows[jid] = flow | {"problems": validate(flow, draft, spoken), "rules": readable(flow), "uses": uses(flow),
+                                 "needs_verification": flows_needs_verification(flow),
+                                 "changed": flow != live.flows.get(jid), "is_new": jid not in live.flows}
+        evidence = row.get("evidence") or None
+        all_problems = problems(body, draft)
         return {
-            "draft": {"id": row["id"], "rev": row["rev"], "author": row["author"], "updated_at": row["updated_at"]},
-            "changes": changes_between(live, draft), "problems": problems(body),
+            "draft": {"id": row["id"], "rev": row["rev"], "author": row["author"], "updated_at": row["updated_at"],
+                      "evidence": evidence if evidence and evidence.get("rev") == row["rev"] else None,
+                      "evidence_stale": bool(evidence) and evidence.get("rev") != row["rev"]},
+            "changes": changes_between(live, draft), "problems": all_problems,
             "needs_translation": [mid for mid, _ in needs_translation(body)],
             "tree": draft.tree, "messages": messages, "aliases": SEED.aliases, "prompts": prompts,
             "settings": draft.settings, "live_settings": live.settings, "team_names": names,
             "editable_settings": {k: list(v) for k, v in EDITABLE_SETTINGS.items()},
             "pronunciation": SEED.pronunciation, "rollout": self.rollout_view(r), "canary_shares": list(CANARY_SHARES),
             "languages": languages, "max_translate": MAX_TRANSLATE,
+            "flows": flows, "phrases": draft.phrases, "intents": draft.intents, "tests": draft.tests,
+            "patterns": draft.patterns, "capabilities": capability_catalogue(), "hooks": HOOKS, "modes": list(MODES),
+            "usage": usage(draft), "phrase_usage": phrase_usage(draft),
+            "live_flows": {jid: {"mode": f.get("mode"), "status": f.get("status")} for jid, f in live.flows.items()},
+            "demo_callers": list(flowtests.DEMO_CALLERS),
         }
 
     def rollout_view(self, r: dict | None = None) -> dict:
@@ -649,7 +931,7 @@ class Releases:
     def history(self) -> dict:
         with self.db.connection() as conn:
             releases = conn.execute(
-                "SELECT id, notes, author, published_at, body FROM content_releases WHERE status = 'published' "
+                "SELECT id, notes, author, published_at, body, evidence FROM content_releases WHERE status = 'published' "
                 "ORDER BY id DESC LIMIT 50").fetchall()
             events = conn.execute("SELECT * FROM content_rollout_log ORDER BY id DESC LIMIT 30").fetchall()
         for r in releases:
@@ -674,6 +956,12 @@ class Releases:
                 FROM call_reviews c JOIN (SELECT DISTINCT session_id, data->'content'->>'arm' AS arm FROM traces
                                           WHERE created_at >= %s AND data ? 'content') t USING (session_id)
                 WHERE c.score IS NOT NULL GROUP BY 1""", (r["canary_since"],)).fetchall()
+            journeys = conn.execute("""
+                SELECT data->'journey'->>'journey' AS journey, data->'content'->>'arm' AS arm, count(*) AS turns,
+                       count(*) FILTER (WHERE data->'journey'->>'engine' = 'flow') AS by_flow,
+                       count(*) FILTER (WHERE (data->'journey'->'shadow'->>'same') = 'false') AS differed,
+                       count(*) FILTER (WHERE outcome IN ('answered', 'action_done', 'ticket', 'callback')) AS done
+                FROM traces WHERE created_at >= %s AND data ? 'journey' GROUP BY 1, 2""", (r["canary_since"],)).fetchall()
         out = {arm: {"turns": 0, "calls": 0, "p50_ms": None, "done": 0, "failed": 0, "handoff": 0, "judged": 0, "score": None}
                for arm in ("stable", "canary")}
         for row in rows:
@@ -682,14 +970,45 @@ class Releases:
         for row in judged:
             if row["arm"] in out:
                 out[row["arm"]].update(judged=row["judged"], score=row["score"])
-        return {"since": r["canary_since"], "share": r["canary_pct"], **out}
+        return {"since": r["canary_since"], "share": r["canary_pct"], **out, "journeys": journeys}
+
+
+def _readable(mid: str) -> str:
+    """"bank.acct_salary" -> "Acct salary" until someone names it."""
+    key = mid.split(".", 1)[-1].replace("_", " ")
+    return key[:1].upper() + key[1:]
+
+
+def _now() -> str:
+    from datetime import datetime
+
+    return datetime.now().astimezone().isoformat()
+
+
+def flows_needs_verification(flow: dict) -> bool:
+    from app.services.flows import needs_verification
+
+    return needs_verification(flow)
 
 
 def changes_between(live: Catalog, draft: Catalog) -> list[dict]:
     """What a draft (or release) changes compared with what is live, for the review list."""
     out = []
+    for section, area in (("flows", "journey"), ("phrases", "phrase"), ("intents", "intent"), ("tests", "test")):
+        before, after = getattr(live, section) or {}, getattr(draft, section) or {}
+        for key in dict.fromkeys(list(before) + list(after)):
+            if before.get(key) != after.get(key):
+                what = "added" if key not in before else "removed" if key not in after else "changed"
+                item = {"area": area, "id": key, "after": what, "before": (after.get(key) or before.get(key) or {}).get("name", key)}
+                if area == "journey" and what == "changed":
+                    b, a = before[key].get("steps") or {}, after[key].get("steps") or {}
+                    item["steps"] = {"added": sorted(set(a) - set(b)), "removed": sorted(set(b) - set(a)),
+                                     "changed": sorted(k for k in set(a) & set(b) if a[k] != b[k])}
+                    if before[key].get("mode") != after[key].get("mode"):
+                        item["mode"] = [before[key].get("mode"), after[key].get("mode")]
+                out.append(item)
     for mid, entry in draft.messages.items():
-        before, after = live.messages[mid]["text"], entry["text"]
+        before, after = (live.messages.get(mid) or {"text": {}})["text"], entry["text"]
         if before != after:
             out.append({"area": "message", "id": mid, "before": before.get("en"), "after": after.get("en"),
                         "translation_only": before.get("en") == after.get("en")})

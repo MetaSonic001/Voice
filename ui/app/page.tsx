@@ -56,6 +56,9 @@ export default function Console() {
   const [muted, setMuted] = useState(false);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [transfer, setTransfer] = useState<Transfer | null>(null);
+  // "Test the draft": the call uses the /journeys draft (wording and journeys), with card actions simulated
+  const [testDraft, setTestDraft] = useState(false);
+  const testDraftRef = useRef(false);
   const recorder = useRef<MediaRecorder | null>(null);
   const call = useRef<LiveCall | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -73,7 +76,7 @@ export default function Console() {
     setError("");
     setTransfer(null);
     try {
-      const s = await api.newSession(number && number !== WITHHELD ? number : null, lang);
+      const s = await api.newSession(number && number !== WITHHELD ? number : null, lang, testDraftRef.current);
       setSessionId(s.id);
     } catch (e) {
       setError(`Cannot reach the brain API: ${(e as Error).message}. Is it running (python app.py)?`);
@@ -395,8 +398,14 @@ export default function Console() {
           </SelectContent>
         </Select>
         <Button variant="outline" className="bg-background" onClick={() => void newSession(caller, language)}><Plus /> New call</Button>
+        <label className="flex items-center gap-1.5 text-sm" title="Starts a new call that uses the unpublished /journeys draft. Card actions are only simulated.">
+          <input type="checkbox" className="size-4 accent-primary" checked={testDraft} disabled={live}
+                 onChange={(e) => { testDraftRef.current = e.target.checked; setTestDraft(e.target.checked); void newSession(caller, language); }} />
+          Test the draft
+        </label>
         <div className="ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          {live && <Badge className="gap-1.5 bg-destructive text-white"><span className="size-1.5 animate-pulse rounded-full bg-white" /> Live</Badge>}
+          {testDraft && sessionId && <Badge variant="outline" className="border-warning/40 text-warning">Draft · actions simulated</Badge>}
+          {live &&<Badge className="gap-1.5 bg-destructive text-white"><span className="size-1.5 animate-pulse rounded-full bg-white" /> Live</Badge>}
           {verifiedAs && <Badge variant="outline" className="border-success/40 text-success"><ShieldCheck /> <span className="max-w-32 truncate">{verifiedAs}</span></Badge>}
           {sessionId && (
             <Link href={`/calls?id=${sessionId}`} className="hidden whitespace-nowrap hover:text-foreground hover:underline md:inline">

@@ -97,8 +97,10 @@ class Settings(BaseSettings):
 
     # ── Voice (only loaded when voice_enabled) ──
     voice_enabled: bool = True
-    stt_provider: str = "groq"  # groq (Whisper API) | sarvam
-    tts_provider: str = "edge"  # edge (free, dev only) | sarvam
+    # sarvam_realtime / sarvam_ws: one WebSocket each per call, streamed (the same Sarvam APIs as the Pipecat engine)
+    stt_provider: str = "groq"  # groq (Whisper API) | sarvam (REST per utterance) | sarvam_realtime (WebSocket, streaming)
+    tts_provider: str = "edge"  # edge (free, dev only) | sarvam (HTTP streaming) | sarvam_ws (WebSocket)
+    sarvam_stt_stream: str = "fast"  # sarvam_realtime: Sarvam's flush profile, fast | balanced (the Pipecat engine reads it too)
     stt_model: str = "whisper-large-v3-turbo"  # Groq Whisper model (STT_PROVIDER=groq, and the Sarvam fallback)
     stt_vocabulary: str = "extended"  # base (product names) | extended (+ banking terms) | none; "extended" won the A/B test of 6 Nov (Whisper; the A/B tool was removed 17 Nov)
     sarvam_api_key: SecretStr = SecretStr("")

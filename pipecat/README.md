@@ -1,0 +1,124 @@
+# Pipecat voice engine
+
+A second voice engine for the AU voice agent, built on [Pipecat](https://github.com/pipecat-ai/pipecat) 1.17
+(BSD-2). It replaces **only the voice layer**: listening, end of turn, interruptions, speech-to-text, text-to-speech
+and the call's audio transport. **Everything else stays in the brain**, unchanged: what the caller wants, what the code
+allows, RAG and the figure check, the keypad code, the mock bank, card actions, fixed sentences and their releases,
+PII masking, the hash-chained audit, the encrypted recording, the agent desk, the post-call review and the call record.
+
+The comparison with the built-in engine (numbers, verdict, long term): [`COMPARISON.md`](COMPARISON.md).
+
+## How it fits
+
+```
+Browser (/pipecat page)  ──WebRTC audio + data channel──▶  Pipecat service :8100  ──WS /api/v1/voice/link──▶  Brain :8000
+                                                          (this folder, own venv)                          (unchanged logic)
+Built-in engine:  Browser (/ console)  ──WS /api/v1/voice/stream (PCM)──▶  Brain :8000 (brain/app/voice/)
+```
+
+One call's pipeline (`voice_agent/pipeline.py`):
+
+```
+transport in (+ noise filter: none | RNNoise | Hush | Krisp)
+ → Silero VAD → speech-to-text (Sarvam realtime streaming | Sarvam REST | Groq Whisper)
+ → UserTurnProcessor (Pipecat turn strategies: Smart Turn v3 | silence | Sarvam VAD)
+ → TurnTaker (our call manners; asks the brain over the link)
+ → Sarvam Bulbul TTS (WebSocket; voice and language per sentence)
+ → transport out (+ CallMixer: ducking, hold music, desk audio, recording tap)
+```
+
+| File | What |
+|---|---|
+| `voice_agent/server.py` | FastAPI: `POST /api/v1/offer` (WebRTC offer → answer, starts a call), `GET /health` |
+| `voice_agent/pipeline.py` | Builds one call's pipeline from the settings (STT, TTS, VAD, turn strategies, filter) |
+| `voice_agent/turn_taker.py` | The call's manners: barge-in check, unfinished sentences, noise, keypad, reprompts, hold, desk |
+| `voice_agent/brain_link.py` | The call's WebSocket to the brain (protocol: `brain/app/api/voice_link.py`) |
+| `voice_agent/mixer.py` | At playback time: ducking, hold music, the desk person's voice, the agent channel for the recording |
+| `voice_agent/rules.py`, `assets.py` | Copies of the brain's pure turn rules, hold music and STT vocabulary (a test keeps them identical) |
+| `voice_agent/hush.py` | Hush (Weya AI) noise and background-voice filter, via its native library (needs security review) |
+| `voice_agent/logs.py` | Loguru with redaction: numbers of 4+ digits and e-mails are masked in every line |
+| `voice_agent/testing.py` | Offline kit: bench transport, scripted STT, tone TTS, fake brain link |
+| `tests/` | 9 call-behaviour tests on the real pipeline + 5 unit tests (about 50 s) |
+| `bench/` | The side-by-side bench, the live end-to-end driver, the filter tests |
+
+## Run it
+
+The brain must be running first (`python app.py` in `brain/`), with the new `/api/v1/voice/link` route (brain restart
+after this change).
+
+```powershell
+cd pipecat
+python -m venv .venv                     # office laptop: the Anaconda 3.14 python; owner's laptop: py -3.12
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python -m voice_agent      # http://127.0.0.1:8100
+```
+
+Then open the UI's **Pipecat call** page (`/pipecat`), pick the modes and press **Call through Pipecat**. The UI finds
+the service at `NEXT_PUBLIC_PIPECAT_URL` (default `http://127.0.0.1:8100`). Keys come from `brain/.env` (one place).
+
+Behind the office proxy, `USE_SYSTEM_CERTS=true` in `brain/.env` is read here too: Sarvam and Groq connections then
+trust the Windows certificate store, as the brain does.
+
+## Docker
+
+`docker compose up -d --build` (repo root) starts this service as `pipecat` on 127.0.0.1:8100 with `brain/.env`, and
+the brain reached as `http://brain:8000` (`pipecat/Dockerfile`). The engine test (`voicetest/`) runs in the same image
+on the Docker network, so its calls always connect.
+
+The browser page (`/pipecat`) sends audio over WebRTC (UDP). The container's own address can't be reached from
+Windows, so the call connects only when the browser answers the container back through Docker's NAT, which normally
+works once the microphone is allowed (Chrome then shares the laptop's real address). Not tested here: Docker was not
+running. If the page never connects, turn on host networking in Docker Desktop (Settings > Resources > Network,
+"Enable host networking") and add `network_mode: host` to the `pipecat` service (then `PIPECAT_BRAIN_URL` is
+`http://127.0.0.1:8000`), or run this service outside Docker as above.
+
+## Modes (per call on the page, or as defaults in `pipecat/.env`)
+
+| Setting | Values | Default |
+|---|---|---|
+| `PIPECAT_TURN_MODE` | `smart_turn` (Smart Turn v3 + our "unfinished sentence" rule), `silence` (700 ms like the built-in), `sarvam_vad` (Sarvam's own VAD ends the turn; Silero stays as a sensor for loudness, timing and noise, so our call manners still work) | `smart_turn` |
+| `PIPECAT_SARVAM_SILENCE_MS`, `PIPECAT_SARVAM_THRESHOLD` | `sarvam_vad` only: Sarvam's end-of-speech silence and speech threshold | Sarvam's own |
+| `PIPECAT_BARGE_IN` | `classify` (duck, then decide: noise / echo / "haan" / real), `pipecat` (any speech stops the agent) | `classify` |
+| `PIPECAT_NOISE_FILTER` | `none`, `rnnoise`, `hush`, `krisp` | `none` |
+| `PIPECAT_STT` | `sarvam` (realtime socket; the brain's `sarvam_realtime` means the same), `sarvam_http` (per utterance), `groq` | the brain's `STT_PROVIDER` |
+| `SARVAM_STT_MODEL`, `SARVAM_STT_STREAM` | the brain's names: `saaras:v4` / `saaras:v3`; `fast` / `balanced` (`PIPECAT_SARVAM_STREAM` overrides) | `saaras:v4`, `fast` |
+| Timings | `END_SILENCE_MS`, `INCOMPLETE_WAIT_MS`, `NO_INPUT_S`, `CODE_WAIT_S`, `HANDOFF_WAIT_S` | the brain's values |
+
+## Switching between engines, or removing one
+
+Both engines run side by side against one brain. Nothing in the brain's logic knows which engine carries a call.
+
+| You want | Do |
+|---|---|
+| Use both (compare) | Run the brain, the UI and this service. Test console = built-in; Pipecat call = Pipecat |
+| **Only Pipecat** | Set `VOICE_ENABLED=false` in `brain/.env` (the built-in voice routes and audio libraries are not loaded; the link still works). To delete the code too: remove `brain/app/voice/`, `brain/app/api/voice.py`, the `/` page's live-call and voice-note parts and `ui/lib/live-call.ts`, `mic.ts`, `worklets.ts`, `echo-safe-output.ts`; remove `brain/tests/test_voice_session.py`, `test_voice_api.py`. The desk, the audit and the link do not import `app/voice/` (the live-call registry is in `app/services/live_calls.py`). `pipecat/tests/test_parts.py` skips its "same rules" check when the brain's copy is gone |
+| **Only the built-in engine** | Stop this service and delete `pipecat/`, `ui/app/pipecat/`, `ui/lib/pipecat-call.ts` and the nav entry in `ui/components/app-shell.tsx`. Optionally remove `brain/app/api/voice_link.py`, its two lines in `brain/app/main.py` and `brain/tests/test_voice_link.py` (harmless to keep: nothing connects to it) |
+
+## Tests and the bench
+
+```powershell
+.venv\Scripts\python -m pytest -q                                    # 14 tests, about 50 s, no network
+brain\.venv\Scripts\python pipecat\bench\make_audio.py               # once: the caller clips (Edge TTS, free)
+brain\.venv\Scripts\python pipecat\bench\run_bench.py builtin        # 70 scenarios, ~12 min, no LLM / STT cost
+pipecat\.venv\Scripts\python pipecat\bench\run_bench.py pipecat --turn smart_turn --barge classify
+pipecat\.venv\Scripts\python pipecat\bench\report.py                 # the tables in COMPARISON.md
+pipecat\.venv\Scripts\python pipecat\bench\live_e2e.py               # real calls on both engines (costs LLM + Sarvam)
+```
+
+## Security notes
+
+- Keys: read from `brain/.env` as `SecretStr`, never logged. The service sends the brain's `API_KEY` on the link.
+- Keypad codes: page message or DTMF → the brain's `verify` over the link. Never STT, never the LLM, never our logs.
+- Logs: Pipecat writes transcripts at DEBUG; we run at INFO and mask 4+ digit numbers and e-mails on every line.
+- Pipecat's OpenTelemetry tracing is **off** (its spans would carry transcripts). Turn it on only with a redacting exporter.
+- Hush: the native library is a binary from a small publisher. Build it from its Rust source or get it reviewed first.
+- New dependencies: Pipecat core (~20 packages incl. `openai`, `loguru`, `onnxruntime`) + aiortc/PyAV (WebRTC) +
+  the Sarvam SDK + Groq SDK. RNNoise is optional because it drags in matplotlib and OpenCV.
+
+## Not done (and why)
+
+- **Telephony transport** (Cisco): unknown details. Pipecat ships Exotel/Twilio/Plivo/Genesys/Asterisk/FreeSWITCH
+  serializers and a native SIP transport (Linux/macOS); the pipeline is transport-agnostic.
+- **Edge TTS** (the brain's free dev voice): Pipecat has no Edge service; this engine always uses Sarvam Bulbul.
+- **Phrase audio cache**: fixed phrases are synthesised each time (Sarvam WebSocket TTS starts in ~0.3 s).
+- **Speculative replies** (Pipecat's eager end of turn): possible with the link's `cancel`, not built.

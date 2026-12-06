@@ -51,6 +51,14 @@ def task_for(r: Request) -> Task:
         return Task(f"issue.{r.issue}", "workflow", "verified")
     if kind == "fraud":
         return Task("workflow.fraud", "workflow", "verified")
+    if kind == "custom":  # a product manager's own intent (services/runtime.py): its journey decides who may use it
+        from app.services.content import current
+        from app.services.flows import needs_verification
+
+        journey = (r.personal or {}).get("journey", "")
+        flow = (current().flows or {}).get(journey) or {}
+        verified = needs_verification(flow)
+        return Task(f"flow.{journey}", "workflow" if verified else "flow", "verified" if verified else "open")
     return Task("fixed.out_of_scope", "fixed", "open")
 
 

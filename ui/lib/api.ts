@@ -88,6 +88,9 @@ export type Trace = {
     error?: string;
     feedback?: { verdict: string; note: string };
     models?: Record<string, string>;
+    phrases?: string[]; // ids of the catalogue sentences used in this reply ("Why this was said")
+    journey?: { journey?: string; engine?: string; mode?: string; reason?: string; waiting_for?: string; capabilities?: string[];
+      trace?: TraceStep[]; shadow?: { same: boolean; handed_back?: boolean; words?: boolean; outcome?: boolean; disclosed?: boolean } };
   };
 };
 
@@ -145,8 +148,8 @@ export const api = {
   trace: (id: string) => call<Trace>(`/v1/traces/${id}`),
   feedback: (id: string, verdict: "correct" | "wrong") => post<unknown>(`/v1/traces/${id}/feedback`, { verdict, note: "" }),
   callers: () => call<Caller[]>("/v1/demo/callers"),
-  newSession: (caller_number: string | null, language: string) =>
-    post<{ id: string }>("/v1/sessions", { caller_number, language }),
+  newSession: (caller_number: string | null, language: string, draft = false) =>
+    post<{ id: string; draft?: boolean }>("/v1/sessions", { caller_number, language, draft }),
   ask: (question: string, session_id: string) => post<Reply>("/v1/ask", { question, session_id }),
   verify: (session_id: string, code: string) =>
     post<{ auth: Auth; message: string; reply: Reply | null }>("/v1/auth/verify", { session_id, code }),
@@ -349,6 +352,7 @@ export type Journey = { id: string; name: string; steps: Step[] };
 export type Domain = { id: string; name: string; journeys: Journey[] };
 export type Message = {
   text: Texts; note: string; placeholders: string[];
+  name: string; named: boolean; rule: string; created: boolean; // readable name, when it is said, made on this page
   locked?: string; // why it can't be edited here (a grammar word list, an internal question)
   live?: Texts; // the live wording, when the draft differs
   auto?: Lang[]; // languages the AI wrote
@@ -357,17 +361,26 @@ export type Prompt = { text: string | Record<string, string>; about: string; loc
 export type Department = { priority: number; always_open: boolean; handles: string };
 export type Issue = { department: string; ticket: string; category: string; search: string };
 export type Settings = { departments: Record<string, Department>; tat_days: Record<string, number>; issues: Record<string, Issue> };
-export type Problem = { level: "error" | "warning"; area: "message" | "prompt" | "setting" | "tree" | "language"; id: string; text: string };
-export type Change = { area: "message" | "prompt" | "setting" | "tree" | "language"; id: string; before?: unknown; after?: unknown; translation_only?: boolean };
+export type Problem = { level: "error" | "warning"; area: string; id: string; text: string; step?: string };
+export type Change = { area: string; steps?: { added: string[]; removed: string[]; changed: string[] }; mode?: string[]; id: string; before?: unknown; after?: unknown; translation_only?: boolean };
 export type RolloutState = { stable: number; canary: number | null; share: number; since: string | null; changed_at: string; changed_by: string };
 export type Editor = {
-  draft: { id: number; rev: number; author: string; updated_at: string };
+  draft: { id: number; rev: number; author: string; updated_at: string; evidence_stale?: boolean;
+    evidence?: { rev: number; at: string; total: number; passed: number; failed: number; critical_failed: string[] } | null };
   changes: Change[]; problems: Problem[]; needs_translation: string[];
   tree: Domain[]; messages: Record<string, Message>; aliases: Record<string, string>;
   prompts: Record<string, Prompt>; settings: Settings; live_settings: Settings; team_names: Record<string, string>;
   rollout: RolloutState; canary_shares: number[]; languages: Language[]; max_translate: number;
+  flows: Record<string, Flow>; phrases: Record<string, Phrase>; intents: Record<string, Intent>;
+  tests: Record<string, SavedTest>; patterns: Record<string, Pattern>; capabilities: CapabilityCatalogue;
+  hooks: Record<string, string>; modes: string[]; usage: Record<string, Usage[]>;
+  phrase_usage: Record<string, { journey: string; step: string; label: string }[]>;
+  live_flows: Record<string, { mode: string; status: string }>; demo_callers: string[];
 };
 export type DraftChanges = {
+  flows?: Record<string, Flow | null>; phrases?: Record<string, Phrase | null>; intents?: Record<string, Intent | null>;
+  tests?: Record<string, SavedTest | null>; responses?: Record<string, { name: string; about?: string; archived?: boolean } | null>;
+  meta?: Record<string, { name: string } | null>;
   messages?: Record<string, TextChanges | null>; prompts?: Record<string, string | Record<string, string> | null>;
   settings?: Record<string, Record<string, unknown>>; tree?: Domain[] | null;
   languages?: Record<string, { name?: string; style: string } | null>;
@@ -396,4 +409,117 @@ export const journeys = {
     post<Releases>("/v1/content/rollout", { action, author, ...extra }),
   releases: () => call<Releases>("/v1/content/releases", { headers: headers(false) }),
   reference: () => call<Reference>("/v1/content/reference", { headers: headers(false) }),
+};
+
+// ── The journey platform (ADR 0035): executable journeys, capabilities, intents, tests, copilot, requests ──
+export type Cond = { field: string; op: string; value?: string | number | boolean | string[] };
+export type Choice = { id: string; label: string; words: Record<string, string[]> };
+export type FlowStep = {
+  id: string; type: "say" | "ask" | "use" | "branch" | "each" | "handover" | "goto" | "end" | "legacy"; label: string;
+  next?: string | null; response?: string; field?: string; values?: Record<string, string>; override?: Record<string, string> | null;
+  expect?: "yes_no" | "choice"; choices?: Choice[]; on?: Record<string, string>; confirms?: string; save_as?: string;
+  reprompt?: string; retries?: number; capability?: string; args?: Record<string, string>;
+  rules?: { label: string; when: Cond[]; next: string | null }[]; else?: string | null;
+  list?: string; as?: string; do?: string; department?: string; ask_first?: boolean; reason?: string; journey?: string;
+  outcome?: string; discloses?: string[]; capitalize?: boolean;
+};
+export type ReadableStep = { id: string; type: string; label: string; next?: unknown; says?: string; capability?: string;
+  rules?: { label: string; when: string; next: string | null }[] };
+export type Flow = {
+  id: string; name: string; description: string; status: "enabled" | "disabled" | "archived"; mode: "legacy" | "shadow" | "live";
+  hook: string; entry: { label?: string; when: Cond[] }[]; start: string; steps: Record<string, FlowStep>; order: string[];
+  problems?: Problem[]; rules?: ReadableStep[]; uses?: { responses: string[]; phrases: string[]; capabilities: string[] };
+  needs_verification?: boolean; changed?: boolean; is_new?: boolean;
+};
+export type Phrase = { id: string; name: string; about?: string; subject?: string; code_rule?: string;
+  variants: { label: string; when: Cond[]; response: string; values: Record<string, string> }[];
+  default: { label?: string; response: string; values: Record<string, string> } };
+export type Intent = { id: string; name: string; description: string; journey: string; status: string; recognition: "code" | "custom";
+  match?: Record<string, unknown>; examples: Record<string, string[]> };
+export type TurnExpect = { outcome?: string; responses?: string[]; says?: string[]; not_says?: string[]; disclosed?: string[];
+  capabilities?: string[]; not_capabilities?: string[]; handover?: string; path?: string[] };
+export type SavedTest = { id: string; name: string; journey: string; critical: boolean; caller: string; language: string;
+  turns: { request?: Record<string, unknown>; reply?: string; expect: TurnExpect }[] };
+export type Pattern = { id: string; name: string; what: string; where: string; responses: string[]; settings: Record<string, string>;
+  override: string };
+export type FieldSpec = { name: string; kind: string; label: string; about: string; operators: string[]; values?: string[];
+  fields?: FieldSpec[] };
+export type Capability = { id: string; name: string; about: string; kind: "read" | "action"; needs_verification: boolean;
+  consent: boolean; inputs: FieldSpec[]; outputs: FieldSpec[]; statuses: Record<string, string>; discloses: string };
+export type CapabilityCatalogue = { capabilities: Capability[]; request: FieldSpec[]; caller: FieldSpec[];
+  operators: Record<string, string[]> };
+export type Usage = { kind: "flow" | "phrase" | "code"; journey?: string; journey_name?: string; step?: string; label?: string;
+  local_variation?: boolean; phrase?: string; name?: string; where?: string };
+export type TraceStep = { step: string; type: string; label: string; rule?: string; next?: string | null; response?: string;
+  said?: string; capability?: string; status?: string; outputs?: Record<string, unknown>; reply?: string; items?: number;
+  waits_for?: string; local_variation?: boolean };
+export type SimTurn = { said: string[]; outcome: string; trace: TraceStep[]; run: Record<string, unknown> | null;
+  handover: { department: string; ask_first: boolean } | null; disclosed: string[]; capabilities: string[]; responses: string[];
+  handed_back: boolean; request: Record<string, unknown>; expect: TurnExpect; error?: string };
+export type TestResult = { id: string; name: string; journey: string; critical: boolean; passed: boolean; problems: string[];
+  turns: { said?: string[]; outcome?: string; problems: string[]; trace?: TraceStep[] }[] };
+export type Coverage = { tests: number; steps: [number, number]; rules: [number, number]; responses: [number, number];
+  untested_steps: string[]; untested_rules: string[]; untested_responses: string[] };
+export type TestRun = { total: number; passed: number; failed: number; critical_failed: string[]; results: TestResult[];
+  coverage: Record<string, Coverage>; rev: number };
+export type Parity = { journey: string; checked: number; same: number; handed_back?: number; note?: string;
+  differences: { caller: string; request: Record<string, unknown>; language: string; error?: string;
+    code?: { sentences: string[]; outcome: string; fields: string[] }; flow?: { sentences: string[]; outcome: string; fields: string[] } }[] };
+export type ReviewFinding = { kind: string; severity: "high" | "medium" | "low"; step: string; text: string; suggestion_type: string;
+  suggestion: string; test?: SavedTest };
+export type DraftProposal = { journey: string; domain: string; questions: string[]; changes: DraftChanges; problems: Problem[] };
+export type CapabilityRequest = { id: number; created_at: string; journey: string; step: string; need: string; sample: string;
+  expected: string; missing: string; status: string; note: string; author: string };
+
+export const platform = {
+  runTests: (journey?: string) => post<TestRun>("/v1/content/tests/run", { journey: journey ?? null }),
+  simulate: (body: { journey: string; caller: string; language: string; request?: Record<string, unknown> | null; reply?: string;
+    run?: Record<string, unknown> | null }) => post<SimTurn>("/v1/content/simulate", body),
+  parity: (journey: string) => post<Parity>("/v1/content/parity", { journey }),
+  checkRouting: (intents: string[] | null, limit: number) => post<{ checked: number; right: number;
+    results: { intent: string; language: string; example: string; got: string; ok: boolean; error?: string }[] }>(
+    "/v1/content/intents/check", { intents, limit }),
+  review: (journey: string) => post<{ summary: string; findings: ReviewFinding[] }>("/v1/content/copilot/review", { journey }),
+  draft: (brief: string, domain: string) => post<DraftProposal>("/v1/content/copilot/draft", { brief, domain }),
+  requests: (journey?: string) => call<CapabilityRequest[]>(`/v1/content/requests${journey ? `?journey=${encodeURIComponent(journey)}` : ""}`,
+    { headers: headers(false) }),
+  addRequest: (body: { journey: string; step?: string; need: string; sample?: string; expected?: string; missing?: string; author: string }) =>
+    post<CapabilityRequest>("/v1/content/requests", body),
+  updateRequest: (id: number, status: string, note: string, author: string) =>
+    send<CapabilityRequest>("PATCH", `/v1/content/requests/${id}`, { status, note, author }),
+};
+
+// ── Voice engine comparison (voicetest/run.py results, served read-only by the brain) ──
+export type VtRate = { ok: number; n: number; rate: number | null };
+export type VtValue = number | string | VtRate | null;
+export type VtVariant = { key: string; label: string; engine?: string | null; modes?: Record<string, string> | null;
+  metrics: Record<string, VtValue>; wrong_intents: { clip: string; expected: string; got: string; heard_as: string[] }[] };
+export type VtRowDef = { key: string; label: string; unit: string; better?: "low" | "high" };
+export type VtCut = { clip?: string; words?: string; should_stop?: boolean; after_s?: number; interrupted_event?: boolean;
+  audio_stop_ms?: number | null; agent_was_talking?: boolean; skipped?: string; expect?: string; new_voice_to_voice_ms?: number | null };
+export type VtStep = { step: number; kind: "say" | "code"; clip?: string; words?: string; lang?: string; expect?: string;
+  at_s?: number; heard_as?: string[]; user_turns?: number; talk_over?: boolean; voice_to_voice_ms?: number;
+  to_words_ms?: number; words_to_first_sentence_ms?: number; first_sentence_to_audio_ms?: number; intent?: string;
+  auth?: string; code_to_voice_ms?: number; error?: string; cut?: VtCut;
+  reply_gaps?: { gaps_400ms: number; longest_gap_ms: number; talk_s: number } };
+export type VtCallRun = { variant: string; rep: number; wav?: string; seconds?: number; error?: string | null; steps: VtStep[] };
+export type VtCall = { id: string; what: string; lang: string; noise: [string, number] | null; runs: VtCallRun[] };
+export type VtVerdict = { winner: string | null; failed_guards: Record<string, string[]>; turns_measured: number; rule: string;
+  against_builtin: Record<string, { p50_gain_ms: number; p90_change_ms: number; worth_switching: boolean; rules: Record<string, boolean> }> };
+export type VtRun = { tag: string; meta: { started?: string; finished?: string; note?: string; repeat?: number; calls?: string[];
+    engines?: Record<string, Record<string, unknown>> };
+  variants: VtVariant[]; rows: { title: string; rows: VtRowDef[] }[]; verdict: VtVerdict; calls: VtCall[] };
+export type VtRunRow = { tag: string; started?: string; finished?: string; note: string; calls: number; repeat?: number;
+  variants: { key: string; label: string }[]; winner?: string | null; turns?: number };
+
+export const voicetest = {
+  runs: () => call<VtRunRow[]>("/v1/voicetest/runs", { headers: headers(false) }),
+  run: (tag: string) => call<VtRun>(`/v1/voicetest/runs/${encodeURIComponent(tag)}`, { headers: headers(false) }),
+  /** A call's stereo recording (left caller, right agent), fetched with the key header and played from a blob. */
+  audio: async (tag: string, wav: string) => {
+    const res = await fetch(`${API}/v1/voicetest/runs/${encodeURIComponent(tag)}/audio/${encodeURIComponent(wav)}`,
+      { headers: headers(false) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? `HTTP ${res.status}`);
+    return res.blob();
+  },
 };

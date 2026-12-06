@@ -55,6 +55,9 @@ ADRs 0002â€“0021 were **recorded on 6 Nov 2026 for decisions made earlier** (2â€
 | [0031](0031-eks-uat-cpu-no-reranker.md) | UAT on EKS (one CPU node), no GPU: reranker off by default (`RERANK=auto`), 6 RRF passages; API under `/api` | Accepted |
 | [0033](0033-one-file-per-language-translate-on-demand.md) | One file per language (`brain/content/languages/`); languages listed in the catalogue; Translate now with a language list and a note | Accepted |
 | [0032](0032-journey-catalogue-and-releases.md) | One journey catalogue in git (`brain/content/`), edited on `/journeys` as releases in Postgres; English written by people, Hindi and Hinglish by the LLM when a draft is prepared; canary rollout | Accepted |
+| [0034](0034-pipecat-voice-engine-behind-a-brain-link.md) | A Pipecat voice engine beside the built-in one (`pipecat/`); all logic stays in the brain, reached over `WS /api/v1/voice/link` | Proposed |
+| [0035](0035-journey-platform-flows-capabilities-tests.md) | Journeys as tested flows over code capabilities; legacy / shadow / live per journey; saved tests gate publishing; AI copilot suggests only | Accepted |
+| [0036](0036-same-websocket-speech-for-every-engine.md) | Every voice engine uses the same Sarvam WebSockets (realtime STT, WebSocket TTS); built-in, Pipecat + Smart Turn and Pipecat + Sarvam VAD compared on `/voicetest` | Proposed |
 
 ## Sources on the format
 

@@ -77,7 +77,7 @@ def providers(c: Container = Depends(container)):
     s = c.settings
     return {"stt": v.stt.name, "tts": v.tts.name, "vad": "silero", "llm": s.llm_provider,
             "models": {"understand": s.understand_model, "answer": s.answer_model,
-                       "stt": s.sarvam_stt_model if s.stt_provider == "sarvam" else s.stt_model},
+                       "stt": s.sarvam_stt_model if s.stt_provider.startswith("sarvam") else s.stt_model},
             "audio": {"format": "pcm_s16le", "channels": 1, "sample_rate": s.audio_rate}}
 
 

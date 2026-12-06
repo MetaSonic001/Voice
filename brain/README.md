@@ -12,6 +12,7 @@ Two ways to run it:
 |---|---|---|
 | **Brain only** (RAG bot, text) | `VOICE_ENABLED=false` | documents, `/api/v1/ask`, evals. No voice models or routes. |
 | **Brain + voice** (default) | `VOICE_ENABLED=true` | everything above + `/api/v1/voice/*` (REST + live WebSocket call) |
+| **Brain + Pipecat voice** | either | `WS /api/v1/voice/link` is always on: the Pipecat voice service (`pipecat/`) carries the audio, the brain keeps all the logic. With `VOICE_ENABLED=false` it is the only voice engine. See `pipecat/README.md` |
 
 ## What it does
 
@@ -147,6 +148,7 @@ curl -X POST localhost:8000/api/v1/auth/verify -H "content-type: application/jso
 | Verification | `POST /api/v1/auth/verify` · `POST /api/v1/auth/resend` · `GET /api/v1/auth/{session_id}` · `POST /api/v1/auth/end` · `GET /api/v1/demo/callers` (dev) |
 | Traces | `GET /api/v1/traces[?outcome=refused]` · `GET /api/v1/traces/{id}` · `POST /api/v1/traces/{id}/feedback` (correct / wrong, from testing) |
 | Voice | `GET /api/v1/voice/providers` · `POST /api/v1/voice/stt` · `POST /api/v1/voice/tts` · `POST /api/v1/voice/turn` · `WS /api/v1/voice/stream` |
+| Pipecat link | `WS /api/v1/voice/link`: one per call from the Pipecat service (turns, keypad code, phrases, audit events, recording audio, desk). Protocol in `app/api/voice_link.py` |
 | Ops | `GET /health` · `GET /health/ready` · `GET /metrics` · `GET /api/v1/stats` · `GET /api/v1/bench` · `POST`/`DELETE /api/v1/bench/baseline` |
 
 `POST /api/v1/ask` returns:
@@ -452,8 +454,8 @@ tests/             unit, API end-to-end, voice scenarios, live Groq checks (test
 | Piece | Local / dev | Production | Settings |
 |---|---|---|---|
 | LLM | Groq | AWS Bedrock | `LLM_PROVIDER=bedrock`, `AWS_REGION`, `UNDERSTAND_MODEL`, `ANSWER_MODEL` (AWS credentials from the IAM role; on a laptop, a Bedrock API key in `.env` as `AWS_BEARER_TOKEN_BEDROCK`) |
-| STT | Groq Whisper | Sarvam saaras | `STT_PROVIDER=sarvam`, `SARVAM_API_KEY`, `SARVAM_STT_MODEL` (saaras:v4), `SARVAM_STT_MODE` (codemix) |
-| TTS | Edge | Sarvam bulbul | `TTS_PROVIDER=sarvam`, `SARVAM_API_KEY`, `SARVAM_TTS_MODEL` (bulbul:v4-flash), `SARVAM_V4_SPEAKERS` (or `SARVAM_SPEAKER` for v3), `SARVAM_PACE` |
+| STT | Groq Whisper | Sarvam saaras | `STT_PROVIDER=sarvam_realtime` (one realtime WebSocket per call, our VAD marks each utterance; the Docker Compose default, ADR 0036) or `sarvam` (one REST request per utterance), `SARVAM_API_KEY`, `SARVAM_STT_MODEL` (saaras:v4), `SARVAM_STT_MODE` (codemix), `SARVAM_STT_STREAM` (fast) |
+| TTS | Edge | Sarvam bulbul | `TTS_PROVIDER=sarvam_ws` (one WebSocket per call; the Docker Compose default) or `sarvam` (an HTTP stream per sentence), `SARVAM_API_KEY`, `SARVAM_TTS_MODEL` (bulbul:v4-flash), `SARVAM_V4_SPEAKERS` (or `SARVAM_SPEAKER` for v3), `SARVAM_PACE` |
 
 **Sarvam on trial credits.** Check the key with `python -m app.cli sarvam-check --out-dir sarvam-check`
 (about ₹2): it compares bulbul:v4-flash with v3 on one short reply per language, packed with the words most often

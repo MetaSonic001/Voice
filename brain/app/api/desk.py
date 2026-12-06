@@ -47,7 +47,7 @@ def _view(h: dict) -> dict:
 
 @router.get("/desk/handoffs", dependencies=[Depends(require_key)])
 def board(c: Container = Depends(container)):
-    from app.voice.session import LIVE_SESSIONS
+    from app.services.live_calls import LIVE_SESSIONS
 
     rows = [_view(h) for h in c.handoffs.board()]
     for r in rows:
@@ -98,7 +98,7 @@ class Complete(BaseModel):
 
 @router.post("/desk/handoffs/{handoff_id}/complete", dependencies=[Depends(require_key)])
 async def complete(handoff_id: str, body: Complete, c: Container = Depends(container)):
-    from app.voice.session import LIVE_SESSIONS
+    from app.services.live_calls import LIVE_SESSIONS
 
     h = await asyncio.to_thread(_handoff, c, handoff_id)
     updated = await asyncio.to_thread(c.handoffs.set_status, handoff_id, "completed", disposition=body.disposition,
@@ -135,7 +135,7 @@ def customer_message(session_id: str, body: Message, c: Container = Depends(cont
 
 @router.websocket("/desk/stream")
 async def desk_stream(ws: WebSocket):
-    from app.voice.session import LIVE_SESSIONS
+    from app.services.live_calls import LIVE_SESSIONS
 
     c: Container = ws.app.state.container
     expected = c.settings.api_key

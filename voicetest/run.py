@@ -1,0 +1,584 @@
+"""Replay the recorded test calls into the three voice set-ups and record what a caller would hear.
+
+    python voicetest/run.py                                   every runnable call, all three variants, once
+    python voicetest/run.py --repeat 3 --calls C01,C02        chosen calls, three times each
+    python voicetest/run.py --variants builtin,pipecat_sarvam only some variants
+
+The variants (VARIANTS below) differ only in how a turn is detected; all use Sarvam's realtime STT socket (saaras:v4),
+Sarvam's Bulbul WebSocket TTS and the same brain (and so the same LLM):
+    builtin         the brain's own engine: Silero + our rules            (STT_PROVIDER=sarvam_realtime, TTS_PROVIDER=sarvam_ws)
+    pipecat_smart   Pipecat: Silero + Smart Turn v3, our call manners on top
+    pipecat_sarvam  Pipecat: Sarvam's own VAD ends turns, our call manners on top (Silero only as a sensor)
+Every clip, noise bed and caller is the same for all three.
+Everything is timed on THIS script's clock, the same way for both engines (the engines' own numbers are kept too, but
+they start their clocks at different points). The built-in engine is reached over its WebSocket exactly as the Test
+console does; Pipecat over real WebRTC, with aiortc acting as the browser.
+
+Each run writes <results>/<tag>/: runs.jsonl (one line per call), wav/ (stereo: left = caller as sent, right = agent
+as heard), meta.json, summary.json and report.md. <results> is VOICETEST_RESULTS, by default brain/data/voicetest, where
+the brain serves it to the UI's /voicetest page. The clips are prepared first if audio/manifest.json is missing.
+
+Needs: aiortc, av, aiohttp, websockets, numpy (all in the Pipecat venv and image). API_KEY (the brain's) is read from
+the environment if set; never printed.
+"""
+
+import argparse
+import asyncio
+import fractions
+import json
+import os
+import re
+import sys
+import time
+import wave
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from calls import CALLS, CLIPS  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+AUDIO = HERE / "audio"
+RESULTS = Path(os.environ.get("VOICETEST_RESULTS") or HERE.parent / "brain" / "data" / "voicetest")
+
+# What is compared. Only the turn detection differs; the speech sockets, the voice and the brain are the same.
+VARIANTS = {
+    "builtin": {"engine": "builtin", "label": "Built-in: Silero + our rules"},
+    "pipecat_smart": {"engine": "pipecat", "label": "Pipecat: Silero + Smart Turn v3",
+                      "modes": {"turn_mode": "smart_turn", "barge_in": "classify", "stt_provider": "sarvam",
+                                "noise_filter": "none"}},
+    "pipecat_sarvam": {"engine": "pipecat", "label": "Pipecat: Sarvam VAD + our rules",
+                       "modes": {"turn_mode": "sarvam_vad", "barge_in": "classify", "stt_provider": "sarvam",
+                                 "noise_filter": "none"}},
+}
+RATE, FRAME = 16000, 320  # 20 ms frames at 16 kHz
+LOUD = 200  # agent audio above this peak (about -44 dBFS) counts as "audible"
+SILENT_GAP_S = 0.4  # a stop in the agent's audio at least this long counts as "went quiet"
+
+
+def read_wav(path: Path) -> np.ndarray:
+    with wave.open(str(path)) as w:
+        return np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+
+
+class Caller:
+    """The caller's side: plays clips (with an optional noise bed under the whole call), and keeps the timeline of what
+    it heard. Every time is time.monotonic()."""
+
+    def __init__(self, clips: dict[str, np.ndarray], noise: np.ndarray | None, snr_db: float | None):
+        self.clips, self.queue = clips, []
+        self.noise, self.noise_pos = noise, 0
+        self.noise_gain = 10 ** (-(snr_db or 0) / 20) if noise is not None else 0.0  # clips and noise are levelled alike
+        self.t0 = 0.0
+        self.sent: list[np.ndarray] = []  # caller frames, 20 ms each, from t0
+        self.marks: dict[int, tuple[float, float]] = {}  # say id -> (first frame sent, last frame sent)
+        self.events: list[dict] = []
+        self.loud: list[float] = []  # times the agent was audible (one entry per 20 ms frame), in time order
+        self.agent: list[tuple[float, np.ndarray]] = []  # (time heard, 16 kHz samples) for the recording
+        self._say_id = 0
+
+    # ── speaking ──
+    def say(self, name: str) -> int:
+        self._say_id += 1
+        self.queue.append([self._say_id, self.clips[name].copy(), None])
+        return self._say_id
+
+    def next_frame(self) -> np.ndarray:
+        now = time.monotonic()
+        frame = np.zeros(FRAME, np.float64)
+        if self.queue:
+            item = self.queue[0]
+            if item[2] is None:
+                item[2] = now
+            frame[: min(FRAME, len(item[1]))] = item[1][:FRAME]
+            item[1] = item[1][FRAME:]
+            if len(item[1]) == 0:
+                self.queue.pop(0)
+                self.marks[item[0]] = (item[2], now + FRAME / RATE)  # its last sample leaves with this frame
+        if self.noise is not None:
+            seg = np.take(self.noise, range(self.noise_pos, self.noise_pos + FRAME), mode="wrap")
+            self.noise_pos = (self.noise_pos + FRAME) % len(self.noise)
+            frame += seg * self.noise_gain
+        out = np.clip(frame, -32767, 32767).astype(np.int16)
+        self.sent.append(out)
+        return out
+
+    async def said(self, say_id: int) -> tuple[float, float]:
+        while say_id not in self.marks:
+            await asyncio.sleep(0.01)
+        return self.marks[say_id]
+
+    # ── hearing ──
+    def heard(self, t: float, samples: np.ndarray) -> None:
+        self.agent.append((t, samples))
+        for i in range(0, len(samples), FRAME):
+            if np.abs(samples[i: i + FRAME]).max(initial=0) > LOUD:
+                self.loud.append(t + i / RATE)
+
+    def drop_after(self, t: float) -> None:
+        """The built-in engine said "clear": the page drops agent audio it had buffered but not played."""
+        self.loud = [x for x in self.loud if x <= t]
+        kept = []
+        for at, s in self.agent:
+            if at <= t:
+                kept.append((at, s[: max(0, int((t - at) * RATE))]))
+        self.agent = kept
+
+    def first_loud_after(self, t: float, until: float | None = None) -> float | None:
+        now = time.monotonic() if until is None else until
+        for x in self.loud:
+            if t < x <= now:
+                return x
+        return None
+
+    def loud_between(self, a: float, b: float) -> list[float]:
+        return [x for x in self.loud if a < x <= b]
+
+    def quiet_for(self, s: float) -> bool:
+        now = time.monotonic()
+        if any(x > now for x in self.loud[-50:]):  # audio already sent but not yet played (built-in buffer)
+            return False
+        return not self.loud or now - max((x for x in self.loud if x <= now), default=0) >= s
+
+    def event_after(self, kind: str, t: float, **match) -> dict | None:
+        for e in self.events:
+            if e["at"] >= t and e.get("type") == kind and all(e.get(k) == v for k, v in match.items()):
+                return e
+        return None
+
+    async def wait_for(self, cond, timeout: float) -> bool:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if cond():
+                return True
+            await asyncio.sleep(0.02)
+        return False
+
+    async def wait_reply_end(self, since: float, quiet: float = 1.0, timeout: float = 45) -> float:
+        """Until the reply is over: the engine said reply_done (or nothing more is coming) and the audio went quiet."""
+        await self.wait_for(lambda: self.event_after("reply_done", since) or self.event_after("handoff", since), timeout)
+        await self.wait_for(lambda: self.quiet_for(quiet), 12)
+        return time.monotonic()
+
+
+# ───────── the engines ─────────
+
+def _key() -> str:
+    return os.environ.get("API_KEY", "")
+
+
+async def pipecat_call(base: str, call: dict, caller: Caller, modes: dict, play):
+    import aiohttp
+    from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
+    from av import AudioFrame, AudioResampler
+
+    class Mic(MediaStreamTrack):
+        kind = "audio"
+
+        def __init__(self):
+            super().__init__()
+            self.start, self.n = None, 0
+
+        async def recv(self):
+            if self.start is None:
+                self.start = caller.t0 = time.monotonic()
+            await asyncio.sleep(max(0, self.start + self.n * FRAME / RATE - time.monotonic()))
+            frame = AudioFrame.from_ndarray(caller.next_frame().reshape(1, -1), format="s16", layout="mono")
+            frame.sample_rate, frame.pts, frame.time_base = RATE, self.n * FRAME, fractions.Fraction(1, RATE)
+            self.n += 1
+            return frame
+
+    pc = RTCPeerConnection()
+    pc.addTrack(Mic())
+    dc = pc.createDataChannel("events")
+    dc.on("message", lambda m: caller.events.append({**json.loads(m), "at": time.monotonic()}) if m != "pong" else None)
+    tasks: list[asyncio.Task] = []
+
+    @pc.on("track")
+    def on_track(track):
+        resampler = AudioResampler(format="s16", layout="mono", rate=RATE)
+
+        async def listen():
+            while True:
+                try:
+                    frame = await track.recv()
+                except Exception:
+                    return
+                t = time.monotonic()
+                for r in resampler.resample(frame):
+                    caller.heard(t, r.to_ndarray().reshape(-1).astype(np.int16))
+        tasks.append(asyncio.ensure_future(listen()))
+
+    await pc.setLocalDescription(await pc.createOffer())
+    while pc.iceGatheringState != "complete":
+        await asyncio.sleep(0.05)
+    headers = {"x-api-key": _key()} if _key() else {}
+    async with aiohttp.ClientSession() as http:
+        async with http.post(f"{base}/api/v1/offer", headers=headers, json={
+                "sdp": pc.localDescription.sdp, "type": "offer",
+                "request_data": {"caller_number": call["caller"], "language": call["lang"], "modes": modes}}) as r:
+            answer = await r.json()
+    if "sdp" not in answer:
+        raise RuntimeError(f"pipecat refused the call: {answer}")
+    await pc.setRemoteDescription(RTCSessionDescription(answer["sdp"], answer["type"]))
+
+    async def ping():
+        while pc.connectionState != "closed":
+            if dc.readyState == "open":
+                dc.send("ping")
+            await asyncio.sleep(1)
+    tasks.append(asyncio.ensure_future(ping()))
+
+    def code(c: str):
+        dc.send(json.dumps({"type": "otp", "code": c}))
+
+    try:
+        await caller.wait_for(lambda: dc.readyState == "open", 15)
+        return answer.get("session_id"), await play(caller, code), answer.get("modes")
+    finally:
+        if dc.readyState == "open":
+            dc.send(json.dumps({"type": "end"}))
+        await asyncio.sleep(0.5)
+        await pc.close()
+        for t in tasks:
+            t.cancel()
+
+
+async def builtin_call(base: str, call: dict, caller: Caller, play):
+    import websockets
+
+    url = base.replace("http://", "ws://").replace("https://", "wss://") + "/api/v1/voice/stream"
+    ws = await websockets.connect(url, max_size=2 ** 22, additional_headers={"x-api-key": _key()} if _key() else None)
+    await ws.send(json.dumps({"type": "start", "caller_number": call["caller"], "language": call["lang"], "greet": True}))
+    rate = {"v": RATE}
+    play_end = {"t": 0.0}  # the page's player: audio plays as it arrives, after what is already queued
+
+    async def mic():
+        caller.t0 = start = time.monotonic()
+        n = 0
+        while True:
+            await asyncio.sleep(max(0, start + n * FRAME / RATE - time.monotonic()))
+            await ws.send(caller.next_frame().tobytes())
+            n += 1
+
+    async def listen():
+        async for m in ws:
+            now = time.monotonic()
+            if isinstance(m, bytes):
+                x = np.frombuffer(m, dtype=np.int16)
+                if rate["v"] != RATE:
+                    x = np.interp(np.arange(0, len(x), rate["v"] / RATE), np.arange(len(x)), x).astype(np.int16)
+                at = max(now, play_end["t"])
+                play_end["t"] = at + len(x) / RATE
+                caller.heard(at, x)
+            else:
+                e = json.loads(m)
+                if e.get("type") == "ready":
+                    rate["v"] = int(e.get("sample_rate") or RATE)
+                if e.get("type") == "clear":
+                    caller.drop_after(now)
+                    play_end["t"] = now
+                caller.events.append({**e, "at": now})
+
+    tasks = [asyncio.ensure_future(mic()), asyncio.ensure_future(listen())]
+    try:
+        await caller.wait_for(lambda: caller.event_after("ready", 0), 15)
+        ready = caller.event_after("ready", 0) or {}
+
+        def code(c: str):
+            asyncio.ensure_future(ws.send(json.dumps({"type": "otp", "code": c})))
+
+        return ready.get("session_id"), await play(caller, code), None
+    finally:
+        try:
+            await ws.send(json.dumps({"type": "stop"}))
+            await asyncio.sleep(0.3)
+        finally:
+            for t in tasks:
+                t.cancel()
+            await ws.close()
+
+
+# ───────── one call, the same steps for both engines ─────────
+
+def make_play(call: dict):
+    async def play(caller: Caller, code) -> list[dict]:
+        rows: list[dict] = []
+        # the greeting: wait until it has been spoken
+        await caller.wait_for(lambda: caller.loud, 15)
+        await caller.wait_for(lambda: caller.quiet_for(1.2), 30)
+        for i, step in enumerate(call["steps"]):
+            if step.get("code"):
+                rows.append(await keypad(caller, code, i))
+            else:
+                rows.append(await say(caller, step, i))
+                if step.get("expect") == "human":
+                    await asyncio.sleep(2)  # hold music follows: nothing more to measure
+                    break
+        return rows
+    return play
+
+
+async def say(caller: Caller, step: dict, i: int) -> dict:
+    name = step["say"]
+    sid = caller.say(name)
+    started, said_end = await caller.said(sid)
+    row = {"step": i, "kind": "say", "clip": name, "lang": CLIPS[name][0], "expect": step.get("expect"),
+           "one_turn": bool(step.get("one_turn")), "clip_s": round(said_end - started, 2),
+           "at_s": round(started - caller.t0, 2)}  # where this turn starts in the call's recording
+    # talk-over: the agent was audible while the caller was still saying the clip (it took a pause for the end)
+    row["talk_over"] = bool(caller.loud_between(started + 0.3, said_end))
+    cut = step.get("cut")
+    if not cut:
+        end = await caller.wait_reply_end(started)
+        row.update(turn_timeline(caller, started, said_end, end))
+        return row
+    # ── say, then cut in while the agent answers ──
+    await caller.wait_for(lambda: caller.first_loud_after(said_end), 30)
+    onset = caller.first_loud_after(said_end)
+    row.update(turn_timeline(caller, started, said_end, None))
+    if onset is None:
+        row["cut"] = {"clip": cut["clip"], "skipped": "the agent never answered"}
+        return row
+    await asyncio.sleep(max(0.0, onset + cut["after"] - time.monotonic()))
+    cid = caller.say(cut["clip"])
+    c_start, c_end = await caller.said(cid)
+    await asyncio.sleep(2.0)
+    interrupted = caller.event_after("interrupted", c_start)
+    loud = caller.loud_between(c_start, time.monotonic())
+    stopped_at = None
+    prev = c_start
+    for x in loud + [time.monotonic() + 1]:
+        if x - prev >= SILENT_GAP_S:
+            stopped_at = prev
+            break
+        prev = x
+    out = {"clip": cut["clip"], "should_stop": cut["should_stop"], "after_s": cut["after"],
+           "interrupted_event": bool(interrupted), "checks": [e.get("verdict") for e in caller.events
+                                                              if e["at"] >= c_start and e.get("type") == "barge_in_check"],
+           # agent audio stopped: the last audible frame before a 0.4 s silence, counted from when the caller cut in
+           "audio_stop_ms": round((stopped_at - c_start) * 1000) if stopped_at is not None else None,
+           "kept_talking_after_cut": bool(caller.loud_between(c_end + 0.3, c_end + 1.5)),
+           "agent_was_talking": bool(caller.loud_between(c_start - 0.3, c_start))}
+    reply_done_before = caller.event_after("reply_done", started)
+    out["reply_finished_before_cut"] = bool(reply_done_before and reply_done_before["at"] < c_start)
+    if cut.get("expect"):  # a new question: the answer to it
+        end = await caller.wait_reply_end(c_start)
+        tl = turn_timeline(caller, c_start, c_end, end)
+        out.update({"expect": cut["expect"], **{f"new_{k}": v for k, v in tl.items()}})
+    else:
+        end = await caller.wait_reply_end(started if not cut["should_stop"] else c_start)
+    row["cut"] = out
+    row["reply_trace"] = row.get("reply_trace") or next(
+        (e.get("trace_id") for e in caller.events if e.get("type") == "reply_done" and said_end <= e["at"] <= c_start), None)
+    row["reply_gaps"] = None if cut["should_stop"] else gaps(caller, onset, end)  # a wanted stop is not a gap
+    return row
+
+
+async def keypad(caller: Caller, code, i: int) -> dict:
+    row = {"step": i, "kind": "code"}
+    sms = None
+    for e in reversed(caller.events):
+        if e.get("type") == "auth" and e.get("simulated_sms"):
+            sms = e["simulated_sms"]
+            break
+    m = re.search(r"\b(\d{6})\b", sms or "")
+    if not m:
+        row["error"] = "no keypad code was asked for"
+        return row
+    t = time.monotonic()
+    row["at_s"] = round(t - caller.t0, 2)
+    code(m.group(1))
+    end = await caller.wait_reply_end(t)
+    onset = caller.first_loud_after(t, end)
+    auth = caller.event_after("auth", t) or {}
+    row.update({"auth": auth.get("status"), "code_to_voice_ms": round((onset - t) * 1000) if onset else None,
+                "reply_gaps": gaps(caller, onset, end) if onset else None})
+    return row
+
+
+def turn_timeline(caller: Caller, started: float, said_end: float, end: float | None) -> dict:
+    """Caller stops speaking -> the engine has the words (user event) -> the brain's first sentence (agent_text) ->
+    the first audio the caller hears."""
+    users = [e for e in caller.events if e.get("type") == "user" and started <= e["at"] <= (end or time.monotonic())]
+    onset = caller.first_loud_after(said_end, end)
+    first_user = users[0] if users else None
+    text_ev = next((e for e in caller.events if e.get("type") == "agent_text" and not e.get("phrase")
+                    and first_user and e["at"] >= first_user["at"]), None)
+    metrics = next((e for e in caller.events if e.get("type") == "turn_metrics" and e["at"] >= said_end), {})
+    out = {"heard_as": [u.get("text") for u in users], "user_turns": len(users),
+           "voice_to_voice_ms": round((onset - said_end) * 1000) if onset else None,
+           "to_words_ms": round((first_user["at"] - said_end) * 1000) if first_user else None,
+           "words_to_first_sentence_ms": round((text_ev["at"] - first_user["at"]) * 1000) if text_ev and first_user else None,
+           "first_sentence_to_audio_ms": round((onset - text_ev["at"]) * 1000) if onset and text_ev else None,
+           "reply_trace": next((e.get("trace_id") for e in caller.events if e.get("type") == "reply_done"
+                                and e["at"] >= said_end), None),
+           "engine_own": {k: metrics.get(k) for k in ("endpoint_ms", "stt_ms", "voice_to_voice_ms", "utterance_ms")}}
+    if end is not None and onset:
+        out["reply_gaps"] = gaps(caller, onset, end)
+    return out
+
+
+def gaps(caller: Caller, onset: float | None, end: float) -> dict | None:
+    """Stops inside the agent's reply: count of silences of 0.4 s or more, and the longest one."""
+    if onset is None:
+        return None
+    loud = caller.loud_between(onset - 0.001, end)
+    d = np.diff(loud) if len(loud) > 1 else np.array([])
+    long = d[d >= SILENT_GAP_S]
+    return {"talk_s": round(len(loud) * FRAME / RATE, 2), "gaps_400ms": int(len(long)),
+            "longest_gap_ms": round(float(d.max()) * 1000) if len(d) else 0}
+
+
+# ───────── running and saving ─────────
+
+def save_wav(path: Path, caller: Caller) -> None:
+    left = np.concatenate(caller.sent) if caller.sent else np.zeros(0, np.int16)
+    right = np.zeros(len(left) + RATE * 5, np.int32)
+    for at, s in caller.agent:
+        k = int((at - caller.t0) * RATE)
+        if 0 <= k < len(right):
+            seg = s[: len(right) - k]
+            right[k: k + len(seg)] += seg
+    right = np.clip(right[: len(left)], -32767, 32767).astype(np.int16)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(np.stack([left, right], axis=1).tobytes())
+
+
+async def fetch_record(brain: str, session_id: str | None) -> dict | None:
+    if not session_id:
+        return None
+    import aiohttp
+
+    headers = {"x-api-key": _key()} if _key() else {}
+    await asyncio.sleep(2)  # voice timings and the review land just after the call ends
+    async with aiohttp.ClientSession() as http:
+        for _ in range(5):
+            async with http.get(f"{brain}/api/v1/calls/{session_id}", headers=headers) as r:
+                if r.status == 200:
+                    rec = await r.json()
+                    return {"turns": [{k: t.get(k) for k in ("id", "question", "intent", "outcome", "language", "total_ms",
+                                                              "timings", "input", "journey", "route")}
+                                      for t in rec.get("turns", [])]}
+            await asyncio.sleep(2)
+    return None
+
+
+def parse_modes(text: str) -> dict:
+    return dict(p.split("=", 1) for p in text.split(",") if "=" in p)
+
+
+async def engine_info(brain: str, pipecat: str) -> dict:
+    """What each engine says it runs (STT / TTS / modes), stored with the results so the page can show it."""
+    import aiohttp
+
+    out = {}
+    headers = {"x-api-key": _key()} if _key() else {}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as http:
+        for name, url in (("brain", f"{brain}/api/v1/voice/providers"), ("pipecat", f"{pipecat}/health")):
+            try:
+                async with http.get(url, headers=headers) as r:
+                    out[name] = await r.json() if r.status == 200 else {"status": r.status}
+            except Exception as e:
+                out[name] = {"error": type(e).__name__}
+    return out
+
+
+def ensure_audio() -> None:
+    """Prepare the clips on the first run, and again whenever a recording is newer than the prepared set."""
+    manifest = AUDIO / "manifest.json"
+    recordings = HERE / "recordings"
+    newest = max((p.stat().st_mtime for p in recordings.iterdir() if p.is_file()), default=0) if recordings.is_dir() else 0
+    if not manifest.exists() or newest > manifest.stat().st_mtime:
+        print("preparing the clips from voicetest/recordings ...")
+        import prepare
+
+        prepare.main()
+
+
+def write_summary(out: Path, meta: dict) -> None:
+    """summary.json (per-variant numbers for the UI) and report.md, from runs.jsonl."""
+    import report
+
+    runs = report.load_dir(out)
+    (out / "summary.json").write_text(json.dumps(report.build_summary(runs, meta), ensure_ascii=False, indent=1,
+                                                 default=str), encoding="utf-8")
+    (out / "report.md").write_text(report.markdown(runs, [out.name]), encoding="utf-8")
+
+
+async def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("--variants", default=",".join(VARIANTS), help="any of " + ", ".join(VARIANTS))
+    p.add_argument("--calls", default="", help="e.g. C01,C05 (default: every call whose clips exist)")
+    p.add_argument("--repeat", type=int, default=1)
+    p.add_argument("--brain", default=os.environ.get("VOICETEST_BRAIN", "http://127.0.0.1:8000"))
+    p.add_argument("--pipecat", default=os.environ.get("VOICETEST_PIPECAT", "http://127.0.0.1:8100"))
+    p.add_argument("--pipecat-modes", default="", help="extra Pipecat modes for every Pipecat variant, e.g. noise_filter=rnnoise")
+    p.add_argument("--tag", default="")
+    p.add_argument("--note", default="", help="a line shown with the run on the page (what you changed)")
+    a = p.parse_args()
+
+    ensure_audio()
+    manifest = json.loads((AUDIO / "manifest.json").read_text(encoding="utf-8"))
+    clips = {n: read_wav(AUDIO / "clips" / f"{n}.wav") for n in manifest["clips"]}
+    noises = {n: read_wav(AUDIO / "noise" / f"{n}.wav") for n in manifest["noise"]}
+    wanted = [c for c in a.calls.split(",") if c] or manifest["runnable_calls"]
+    calls = [c for c in CALLS if c["id"] in wanted and c["id"] in manifest["runnable_calls"]]
+    variants = [v for v in a.variants.split(",") if v]
+    unknown = [v for v in variants if v not in VARIANTS]
+    if unknown:
+        raise SystemExit(f"unknown variant(s) {unknown}; choose from {list(VARIANTS)}")
+    extra = parse_modes(a.pipecat_modes)
+    tag = a.tag or time.strftime("%Y%m%d-%H%M%S")
+    out = RESULTS / tag
+    out.mkdir(parents=True, exist_ok=True)
+    meta = {"tag": tag, "variants": {v: {**VARIANTS[v], "modes": {**VARIANTS[v].get("modes", {}), **extra}
+                                         if VARIANTS[v]["engine"] == "pipecat" else None} for v in variants},
+            "repeat": a.repeat, "calls": [c["id"] for c in calls], "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "note": a.note[:300], "engines": await engine_info(a.brain, a.pipecat)}
+    (out / "meta.json").write_text(json.dumps(meta, indent=1, default=str), encoding="utf-8")
+    print(f"{len(calls)} calls x {len(variants)} variants x {a.repeat} -> {out}")
+    k = 0
+    for rep in range(a.repeat):
+        for call in calls:
+            order = variants[k % len(variants):] + variants[:k % len(variants)]  # rotate who goes first: drift hits all alike
+            k += 1
+            for variant in order:
+                v = meta["variants"][variant]
+                noise = call.get("noise")
+                caller = Caller(clips, noises.get(noise[0]) if noise else None, noise[1] if noise else None)
+                t = time.monotonic()
+                result = {"call": call["id"], "variant": variant, "engine": v["engine"], "rep": rep, "lang": call["lang"],
+                          "what": call["what"], "noise": noise, "pipecat_modes": v["modes"]}
+                try:
+                    if v["engine"] == "pipecat":
+                        sid, steps, used = await pipecat_call(a.pipecat, call, caller, v["modes"], make_play(call))
+                        result["pipecat_modes"] = used or v["modes"]
+                    else:
+                        sid, steps, _ = await builtin_call(a.brain, call, caller, make_play(call))
+                    result.update(session_id=sid, steps=steps, brain=await fetch_record(a.brain, sid))
+                except Exception as e:
+                    result["error"] = f"{type(e).__name__}: {e}"
+                result["seconds"] = round(time.monotonic() - t, 1)
+                result["wav"] = f"{call['id']}_{variant}_r{rep}.wav"
+                save_wav(out / "wav" / result["wav"], caller)
+                with (out / "runs.jsonl").open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(result, ensure_ascii=False) + "\n")
+                v2v = [s.get("voice_to_voice_ms") for s in result.get("steps", []) if s.get("voice_to_voice_ms")]
+                print(f"  {call['id']} {variant:15} rep {rep}  {result['seconds']:5.1f} s  voice-to-voice {v2v}"
+                      + (f"  ERROR {result['error']}" if "error" in result else ""))
+                await asyncio.sleep(2)
+            write_summary(out, meta)  # after every call, so the page shows progress
+    meta["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    (out / "meta.json").write_text(json.dumps(meta, indent=1, default=str), encoding="utf-8")
+    write_summary(out, meta)
+    print(f"done: {out / 'report.md'}  (and the UI's /voicetest page)")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

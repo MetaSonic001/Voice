@@ -1,0 +1,5 @@
+# your voice and the call recordings stay out of git
+recordings/
+audio/
+results/
+__pycache__/

@@ -74,7 +74,7 @@ class FixStatus(BaseModel):
 
 
 def _not_live(session_id: str) -> None:
-    from app.api.voice import LIVE_SESSIONS  # a call still in progress cannot be deleted under its own feet
+    from app.services.live_calls import LIVE_SESSIONS  # a call still in progress cannot be deleted under its own feet
     if session_id in LIVE_SESSIONS:
         raise HTTPException(409, "the call is still live")
 

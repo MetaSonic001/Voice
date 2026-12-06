@@ -40,6 +40,7 @@ class CallState:
     # the bank-data requests answered in the last turn (their data fields only, no figures): the next turn drops a request
     # the LLM copied from them (conversation.copied; calls a6545287, 5884ab26, d42aa7ed)
     answered: list[dict] = field(default_factory=list)
+    release: int | None = None  # the catalogue release this call started on (services/releases.restore)
     v: int = 0
 
     def mark(self, name: str, declined: bool = False) -> None:

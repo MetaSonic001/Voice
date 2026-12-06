@@ -13,7 +13,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { journeys, type ArmStats, type Change, type Editor, type Releases } from "@/lib/api";
+import { journeys, type ArmStats, type Change, type Editor, platform, type Releases } from "@/lib/api";
 
 type Props = { editor: Editor; author: string; onEditor: (e: Editor) => void; onOpen: (mid: string) => void };
 
@@ -167,6 +167,7 @@ function DraftCard({ editor, author, busy, run, onEditor, onOpen }: Props & {
       <CardContent className="space-y-4">
         {editor.changes.length > 0 && <ChangeList changes={editor.changes} onOpen={onOpen} />}
         <Problems items={editor.problems} />
+        <TestEvidence editor={editor} busy={busy} run={run} onEditor={onEditor} />
         <div className="flex flex-wrap items-center gap-2">
           <LanguagePicker languages={editor.languages} value={langs} onChange={setLangs} size="default" />
           <Button variant="outline" disabled={busy || !editor.needs_translation.length || !langs.length} onClick={() => void translate()}>
@@ -201,13 +202,37 @@ function DraftCard({ editor, author, busy, run, onEditor, onOpen }: Props & {
   );
 }
 
+/** The saved tests on exactly this version of the draft. Publishing runs them again; a critical failure blocks it. */
+function TestEvidence({ editor, busy, run, onEditor }: {
+  editor: Editor; busy: boolean; run: <T>(what: () => Promise<T>, ok: string) => Promise<T | null>; onEditor: (e: Editor) => void;
+}) {
+  const ev = editor.draft.evidence;
+  const count = Object.keys(editor.tests).length;
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm">
+      <span className="font-medium">Tests</span>
+      {ev ? (
+        <span className={ev.failed ? "text-destructive" : "text-success"}>
+          {ev.passed} of {ev.total} pass on this version{ev.critical_failed.length ? ` · critical failing: ${ev.critical_failed.join(", ")}` : ""}
+        </span>
+      ) : (
+        <span className="text-muted-foreground">{editor.draft.evidence_stale ? "The draft changed since the last run." : "Not run on this version yet."}</span>
+      )}
+      <Button size="sm" variant="outline" className="ml-auto" disabled={busy || !count} onClick={async () => {
+        const out = await run(() => platform.runTests(), "Tests run.");
+        if (out) onEditor(await journeys.get());
+      }}>Run all {count} tests</Button>
+    </div>
+  );
+}
+
 function ChangeList({ changes, onOpen }: { changes: Change[]; onOpen: (mid: string) => void }) {
   return (
     <ul className="divide-y rounded-md border text-sm">
       {changes.map((c, i) => (
         <li key={i} className="space-y-1 p-2">
           <p className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline">{c.area === "message" ? "Sentence" : c.area === "prompt" ? "Prompt" : c.area === "setting" ? "Setting" : c.area === "language" ? "Language" : "Layout"}</Badge>
+            <Badge variant="outline">{c.area === "message" ? "Sentence" : c.area === "prompt" ? "Prompt" : c.area === "setting" ? "Setting" : c.area === "tree" ? "Layout" : human(c.area)}</Badge>
             {c.area === "message" ? <button className="text-xs underline-offset-2 hover:underline" onClick={() => onOpen(c.id)}><code>{c.id}</code></button>
               : <span className="text-xs">{c.area === "tree" ? "Domains, journeys or steps were reorganised"
                 : c.area === "language" ? `${String(c.before)}: ${String(c.after)}` : human(c.id)}</span>}

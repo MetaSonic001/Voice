@@ -22,7 +22,7 @@ type Save = (changes: DraftChanges, ok?: string) => Promise<boolean>;
 /** Translate sentences now: (ids, languages, what to change) -> true when done. */
 export type Translate = (ids: string[], languages: string[], hint: string) => Promise<boolean>;
 
-type Shared = { editor: Editor; organise: boolean; onSave: Save; onTree: (tree: Domain[], ok: string) => void; onTranslate: Translate };
+export type Shared = { editor: Editor; organise: boolean; onSave: Save; onTree: (tree: Domain[], ok: string) => void; onTranslate: Translate };
 
 export function JourneyView({ journeyId, ...shared }: Shared & { journeyId: string }) {
   const { editor, organise, onTree } = shared;
@@ -132,7 +132,28 @@ export function SearchResults({ query, ...shared }: Shared & { query: string }) 
 
 const asText = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 
-function MessageCard({ id, editor, organise, onSave, onTree, onTranslate }: Shared & { id: string }) {
+/** The sentence's readable name ("Salary account label"), renamable; the id stays the same behind it. */
+function NameEditor({ id, msg, onSave }: { id: string; msg: Message; onSave: Save }) {
+  const [name, setName] = useState<string | null>(null);
+  if (name === null) {
+    return (
+      <button className="flex items-center gap-1 text-sm font-medium hover:underline" title="Rename" onClick={() => setName(msg.name)}>
+        {msg.name}{!msg.named && <span className="text-[11px] font-normal text-muted-foreground">(not named yet)</span>}
+      </button>
+    );
+  }
+  const commit = async () => {
+    const value = name.trim();
+    if (value && value !== msg.name) {
+      await onSave(msg.created ? { responses: { [id]: { name: value } } } : { meta: { [id]: { name: value } } }, "Renamed.");
+    }
+    setName(null);
+  };
+  return <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} onBlur={() => void commit()}
+                onKeyDown={(e) => e.key === "Enter" && void commit()} className="h-7 w-56" />;
+}
+
+export function MessageCard({ id, editor, organise, onSave, onTree, onTranslate }: Shared & { id: string }) {
   const msg: Message | undefined = editor.messages[id];
   const problems: Problem[] = editor.problems.filter((p) => p.area === "message" && p.id === id);
   const english = msg ? asText(msg.text.en) : "";
@@ -144,11 +165,13 @@ function MessageCard({ id, editor, organise, onSave, onTree, onTranslate }: Shar
   const waiting = editor.needs_translation.includes(id);
   const dirty = text.trim() !== english;
   const aliases = Object.entries(editor.aliases).filter(([, to]) => to === id).map(([from]) => from);
+  const usedBy = editor.usage[id] ?? [];
 
   return (
     <Card className={cn("gap-3 py-4", changed && "border-warning/60", problems.some((p) => p.level === "error") && "border-destructive/60")}>
       <CardContent className="space-y-2.5 px-4">
         <div className="flex flex-wrap items-center gap-1.5">
+          <NameEditor id={id} msg={msg} onSave={onSave} />
           <code className="text-[11px] break-all text-muted-foreground">{id}</code>
           {aliases.length > 0 && <span className="text-[11px] text-muted-foreground">(also used as {aliases.join(", ")})</span>}
           {msg.locked && <Badge variant="secondary"><Lock /> Locked</Badge>}
@@ -156,7 +179,22 @@ function MessageCard({ id, editor, organise, onSave, onTree, onTranslate }: Shar
           {waiting && <Badge variant="outline" className="border-warning text-warning">Needs translation</Badge>}
           {msg.auto?.length ? <Badge variant="outline"><Bot /> AI-written {msg.auto.map((l) => langName(editor.languages, l)).join(", ")}</Badge> : null}
         </div>
+        {msg.rule && <p className="text-xs break-words"><span className="font-medium">Said when:</span> {msg.rule}</p>}
         {msg.note && <p className="text-xs break-words text-muted-foreground">Why: {msg.note}</p>}
+        {usedBy.length > 0 && (
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer">Used in {usedBy.length} place{usedBy.length === 1 ? "" : "s"}{usedBy.length > 1 ? ": a change here changes all of them" : ""}</summary>
+            <ul className="mt-1 ml-4 list-disc space-y-0.5">
+              {usedBy.map((u, i) => (
+                <li key={i} className="break-words">
+                  {u.kind === "flow" ? <>Journey <b>{u.journey_name}</b> › {u.label || u.step}{u.local_variation ? " (has its own wording)" : ""}</>
+                    : u.kind === "phrase" ? <>Phrase <b>{u.name}</b> › {u.label}</>
+                    : <>Code: {u.where}</>}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {msg.locked ? (
           <div className="space-y-1">
             <p className="rounded-md bg-muted p-2 font-mono text-xs break-words">{english}</p>

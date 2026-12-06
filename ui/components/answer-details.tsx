@@ -121,6 +121,35 @@ export function AnswerDetails({ traceId, timings }: { traceId: string; timings?:
         </Section>
       )}
 
+      {(d.phrases?.length || d.journey) && (
+        <Section title="Why this was said">
+          {d.journey?.journey && (
+            <div className="mb-1 flex flex-wrap gap-1">
+              <Badge variant="secondary">journey: {d.journey.journey}</Badge>
+              {d.journey.engine && <Badge variant="secondary">{d.journey.engine === "flow" ? "answered by the flow" : "answered by the code"}</Badge>}
+              {d.journey.mode && <Badge variant="outline">{d.journey.mode}</Badge>}
+              {d.journey.shadow && (
+                <Badge variant="outline" className={d.journey.shadow.same ? "text-success" : "text-warning"}>
+                  {d.journey.shadow.same ? "flow agrees with the code" : "flow would differ"}
+                </Badge>
+              )}
+            </div>
+          )}
+          {d.journey?.reason && <p className="text-muted-foreground">{d.journey.reason}</p>}
+          {d.journey?.trace?.filter((s) => s.rule || s.response || s.capability).map((s, i) => (
+            <p key={i} className="truncate" title={s.said ?? s.label}>
+              <span className="font-mono">{s.step}</span>
+              {s.rule && <> · rule: {s.rule}</>}
+              {s.capability && <> · used {s.capability}{s.status ? ` (${s.status})` : ""}</>}
+              {s.response && <> · said <span className="font-mono">{s.response}</span>{s.local_variation ? " (local wording)" : ""}</>}
+            </p>
+          ))}
+          {d.phrases && d.phrases.length > 0 && (
+            <p className="mt-1">Sentences used: <span className="font-mono break-words">{d.phrases.join(", ")}</span></p>
+          )}
+        </Section>
+      )}
+
       {(d.reason || d.error) && <Section title="Why"><p>{d.reason ?? d.error}</p></Section>}
 
       <div className="flex flex-wrap items-center gap-2 border-t pt-2">

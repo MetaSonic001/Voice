@@ -1,0 +1,110 @@
+# Voice engine test: three set-ups on the same calls
+
+The same recorded caller audio is played into three voice set-ups, as a real caller would. All three use the same
+speech services and the same brain, so the only difference is how a turn is detected:
+
+| Variant | Engine | Turn-taking | STT / TTS |
+|---|---|---|---|
+| `builtin` | the brain's own (`brain/app/voice/session.py`) | Silero VAD + our rules (700 ms end, longer after "and...", our barge-in checks) | Sarvam realtime STT socket (saaras:v4, codemix) + Bulbul WebSocket TTS |
+| `pipecat_smart` | Pipecat (`pipecat/`) | Silero + Smart Turn v3, our call manners on top | the same |
+| `pipecat_sarvam` | Pipecat | Sarvam's own VAD ends the turn, our call manners on top (Silero only measures) | the same |
+
+The brain's speech comes from `STT_PROVIDER=sarvam_realtime` and `TTS_PROVIDER=sarvam_ws`, the Docker Compose
+defaults. The run records which providers each engine reported, and the page shows them, so a run with different
+speech settings is easy to spot.
+
+| File | What |
+|---|---|
+| `calls.py` | The clips to record (exact words) and the 22 test calls built from them |
+| `prepare.py` | Your recordings → 16 kHz clips with the silence trimmed and the same loudness; noise beds (run.py calls it when needed) |
+| `run.py` | Plays every call into the three set-ups and records what the caller hears |
+| `report.py` | The numbers (P50 / P90 / P99, stages, turn-taking, interruptions, correctness, audio) and the verdict |
+
+Results go to `brain/data/voicetest/<tag>/` (`VOICETEST_RESULTS`), and the UI's **Engine test** page (`/voicetest`)
+shows them: the verdict, headline cards, where the time goes, every turn, all measures, and each call side by side
+with its recordings. The page updates after every call, so a run can be watched while it goes.
+
+## 1. Record (about 31 clips, 15 minutes)
+
+Record in a quiet room with the laptop microphone or a headset, whichever you will use for real calls. Any recorder
+works: Windows Sound Recorder (.m4a) is fine. Name each file exactly as in the list (the extension doesn't matter) and
+put them all in `voicetest/recordings/`. Leave about one second of silence before and after you speak (it is trimmed).
+Speak naturally, as a caller would. Where the line shows `...`, actually stop for the time given.
+
+The full list, with the exact words, is `CLIPS` in `calls.py`:
+
+| Group | Clips |
+|---|---|
+| English questions | `en_min_balance`, `en_fd_rates`, `en_balance`, `en_last_txns`, `en_block_card`, `en_no`, `en_human`, `en_out_scope`, `en_correction`, `en_unknown_debit`, `en_thanks_bye` |
+| English with a pause | `en_pause_and` (stop 1.5 s after "home loan"), `en_pause_plain` (stop 1 s after "debit card") |
+| English cut-ins | `en_stop`, `en_wait_question` |
+| Hindi | `hi_min_balance`, `hi_balance`, `hi_card_block`, `hi_nahi`, `hi_pause_aur` (stop 1.5 s), `hi_ruko` |
+| Hinglish | `hx_balance`, `hx_emi`, `hx_fd`, `hx_complaint`, `hx_pause_matlab` (stop 1.5 s), `hx_ek_minute` |
+| Backchannels (said quietly, as while listening) | `bc_hmm`, `bc_okay`, `bc_haan`, `bc_achha` |
+| Optional noise, 30 s each, nobody talking into the mic | `noise_tv` (TV or radio with talk, 2-3 m away), `noise_office` (people talking around you) |
+
+Without the two noise files, generated stand-ins are used (pink noise, and babble mixed from your own clips).
+
+## 2. Run (office laptop, Docker)
+
+Start everything, then run the test. Each call costs real LLM and Sarvam usage: about 22 calls × 3 set-ups per repeat.
+
+```powershell
+docker compose up -d --build
+docker compose --profile test run --rm voicetest --repeat 3 --note "first office run"
+```
+
+The first run prepares the clips (and again whenever a recording is newer). It prints each clip's length and its
+longest pause, flags pause clips whose pause is too short, and lists the calls it can run. The runner talks to the
+engines over the Docker network, so its WebRTC calls always connect. Open http://localhost:3000/voicetest for the
+results (or `brain/data/voicetest/<tag>/report.md`).
+
+Useful flags: `--variants builtin,pipecat_sarvam` (only some), `--calls C01,C05`, `--tag name`,
+`--pipecat-modes noise_filter=rnnoise` (added to both Pipecat variants).
+
+**Owner's laptop (no Docker).** With the brain and the Pipecat service running:
+`pipecat\.venv\Scripts\python voicetest\run.py --repeat 1`.
+
+## 3. Reading the result
+
+Use `--repeat 3` or more: P99 needs about 100 measured turns per set-up to mean anything. Each call rotates which
+set-up goes first, so a slow minute on Bedrock or Sarvam hits all three alike. The page's verdict follows a rule fixed
+before any results:
+
+1. quality first: right intent and keypad no worse than the best set-up; the agent stops for real interruptions and
+   does not stop for "hmm / haan" (within 10 points of the best);
+2. of the set-ups that pass, the fastest voice-to-voice P50 is best;
+3. a Pipecat set-up is worth switching to only if, against the built-in engine, P50 is at least 150 ms better, P90 no
+   more than 200 ms worse, right intent the same or better and wrong stops no higher.
+
+## 4. What is measured
+
+All timings are on `run.py`'s clock, the same way for every set-up. The engines' own numbers are listed too, but
+they start their clocks at different points (the built-in engine at its last loud audio frame; Pipecat at its VAD
+stop), so don't compare those across engines.
+
+| Area | Measure | How |
+|---|---|---|
+| Latency | Voice-to-voice P50/P90/P99/mean | Last sample of the caller's clip sent → first audible agent audio received (built-in: as the page's player would play it; Pipecat: as WebRTC delivers it) |
+| Stages | Words ready / brain / TTS-to-ear | Caller stops → `user` event (end of turn + STT) → first `agent_text` (brain: understanding, search, LLM, checks) → first audio (TTS + transport) |
+| Stages (brain) | Understanding, LLM first token, first sentence | From the brain's call record (`/api/v1/calls/{id}`), identical for every set-up |
+| Turn-taking | Paused questions kept whole; talk-over; extra turns; no reply | Count of `user` events per clip, agent audio while the clip is still playing |
+| Interruptions | Stopped on "stop / rukiye / ek minute"; time to go quiet; wrong stops on "hmm / haan" | `interrupted` event, and the last agent audio before a 0.4 s silence after the cut-in started |
+| Correctness | Right intent; keypad verified; English word error rate | Brain record's intent vs the expected one; `auth` status; transcript vs the script |
+| Audio | Stops of 0.4 s+ inside a reply; longest stop | From the agent audio timeline. Also listen on the page, or `brain/data/voicetest/<tag>/wav/` (left = caller, right = agent) |
+
+Card-action calls end with "no, don't block it", so the mock bank stays the same between runs.
+
+## Limits
+
+- The built-in engine keeps fixed phrases (greeting, "one moment") as cached audio; Pipecat speaks them each time.
+  This touches fixed phrases only, not answers.
+- Audio goes in digitally: no room echo, no phone line (8 kHz) yet. Every set-up gets the same input, so the
+  comparison is fair, but absolute numbers will be a little better than on a real phone.
+- The built-in engine's playback is modelled (audio plays as it arrives, after what is queued; "clear" drops what was
+  not yet played), as the Test console's player does.
+- WER is only for English. Sarvam's codemix output writes Hindi words in Devanagari, so Hindi and Hinglish
+  transcripts are listed for reading, not scored.
+- Pipecat's own metrics (STT and TTS time to first byte, `UserBotLatencyObserver`) are not collected. They start at
+  Pipecat's VAD stop and end when the audio leaves the service, not when the caller hears it. They don't exist for
+  the built-in engine, so they can't be used to compare the two.

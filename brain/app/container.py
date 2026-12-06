@@ -196,16 +196,19 @@ def build_search(s: Settings) -> tuple[Embedder, Reranker]:
 
 
 def build_stt(s: Settings, provider: str) -> STT:
-    from app.voice.providers import GroqSTT, SarvamSTT
+    from app.voice.providers import GroqSTT, SarvamRealtimeSTT, SarvamSTT
 
     if provider == "groq":
         return GroqSTT(s.groq_api_key.get_secret_value(), s.llm_base_url, s.stt_model, vocabulary=s.stt_vocabulary)
-    if provider == "sarvam":
+    if provider in ("sarvam", "sarvam_realtime"):
         from app.voice.vocab import terms_for
 
-        return SarvamSTT(s.sarvam_api_key.get_secret_value(), s.sarvam_stt_model, s.sarvam_stt_mode,
-                         keyterms=terms_for(s.stt_vocabulary) if s.stt_vocabulary != "none" else [])
-    raise ValueError(f"unknown STT_PROVIDER '{provider}' (use groq or sarvam)")
+        terms = terms_for(s.stt_vocabulary) if s.stt_vocabulary != "none" else []
+        if provider == "sarvam_realtime":  # WebSocket, streamed while the caller speaks (the Pipecat engine's API)
+            return SarvamRealtimeSTT(s.sarvam_api_key.get_secret_value(), s.sarvam_stt_model, s.sarvam_stt_mode,
+                                     keyterms=terms, stream_type=s.sarvam_stt_stream)
+        return SarvamSTT(s.sarvam_api_key.get_secret_value(), s.sarvam_stt_model, s.sarvam_stt_mode, keyterms=terms)
+    raise ValueError(f"unknown STT_PROVIDER '{provider}' (use groq, sarvam or sarvam_realtime)")
 
 
 def build_tts(s: Settings, provider: str) -> TTS:
@@ -214,20 +217,22 @@ def build_tts(s: Settings, provider: str) -> TTS:
     if provider == "edge":
         return EdgeTTS({"en": s.tts_voice_en, "hi": s.tts_voice_hi, "hinglish": s.tts_voice_hinglish}, s.audio_rate,
                        s.tts_speed_pct)
-    if provider == "sarvam":
-        return build_sarvam_tts(s, s.sarvam_tts_model)
-    raise ValueError(f"unknown TTS_PROVIDER '{provider}' (use edge or sarvam)")
+    if provider in ("sarvam", "sarvam_ws"):
+        return build_sarvam_tts(s, s.sarvam_tts_model, websocket=provider == "sarvam_ws")
+    raise ValueError(f"unknown TTS_PROVIDER '{provider}' (use edge, sarvam or sarvam_ws)")
 
 
-def build_sarvam_tts(s: Settings, model: str) -> TTS:
-    """Bulbul with the voices that fit `model`: personas per language for v4, one bare name for v3 / v2."""
-    from app.voice.providers import SarvamTTS
+def build_sarvam_tts(s: Settings, model: str, websocket: bool = False) -> TTS:
+    """Bulbul with the voices that fit `model`: personas per language for v4, one bare name for v3 / v2.
+    websocket=True: one WebSocket per call (the Pipecat engine's API) instead of HTTP streaming per sentence."""
+    from app.voice.providers import SarvamTTS, SarvamWebSocketTTS
 
     if model.startswith("bulbul:v4"):
         speakers = dict(pair.split(":", 1) for pair in s.sarvam_v4_speakers.replace(" ", "").split(",") if ":" in pair)
     else:
         speakers = {lang: s.sarvam_speaker for lang in ("en", "hi", "hinglish")}
-    return SarvamTTS(s.sarvam_api_key.get_secret_value(), s.audio_rate, model, speakers, pace=s.sarvam_pace)
+    kind = SarvamWebSocketTTS if websocket else SarvamTTS
+    return kind(s.sarvam_api_key.get_secret_value(), s.audio_rate, model, speakers, pace=s.sarvam_pace)
 
 
 def build_voice(s: Settings) -> VoiceRuntime:
@@ -335,7 +340,8 @@ def build(settings: Settings, *, start_worker: bool = True, overrides: dict | No
     reviews = ReviewService(db, audit, llm, settings)
     summariser = Summariser(llm, settings.understand_model, audit, handoffs)
     conversation.summariser = summariser
-    releases = Releases(db, llm, settings)
+    releases = Releases(db, llm, settings, bank)  # the bank: draft tests read the synthetic customers
+    conversation.releases = releases
     try:  # what the product manager made live; without the database the catalogue as shipped in git is used
         releases.load()
     except Exception:

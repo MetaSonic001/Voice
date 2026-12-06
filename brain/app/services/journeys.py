@@ -16,6 +16,9 @@ from app.domain import Customer
 from app.services import actions as card_actions
 from app.services import agenda
 from app.services.audit import mask_number
+from app.services.capabilities import RunContext
+from app.services.content import current
+from app.services.flows import Engine, FlowError, needs_verification
 from app.services.state import CallState
 from app.services.confirm import block_preference, read_reply
 from app.services.content import Setting, Table
@@ -99,6 +102,8 @@ class Journeys:
         """The caller's reply to a pending question. None = not an answer to it (carry on normally)."""
         reply = read_reply(raw)
         kind = p["kind"]
+        if kind == "flow_ask":  # a question an authored journey asked (services/flows.py)
+            return self.flow_reply(session_id, p, raw, lang, channel)
         if kind == "action" and (pref := block_preference(raw)) and p["plan"]["action"] in ("temp_block", "block"):
             customer = self.auth.verified_customer(session_id)
             if customer:  # "make it permanent" while confirming a temporary block: re-plan and confirm again
@@ -196,6 +201,60 @@ class Journeys:
         if kind == "lead":
             return self._lead(session_id, p, lang)
         return None
+
+    # ───────── authored journeys (services/flows.py, ADR 0035) ─────────
+
+    def run_flow(self, session_id: str, customer: Customer | None, journey: str, request: dict, lang: str,
+                 channel: str) -> Step:
+        """Start an authored journey. Verification was enforced before (conversation): a journey that needs a verified
+        caller is only started with one."""
+        try:
+            result = Engine(current()).start(journey, self._flow_ctx(session_id, customer, request, lang))
+        except FlowError as e:
+            logger.warning("journey flow failed", extra={"data": {"journey": journey, "error": str(e)}})
+            return self.offer_transfer("general", lang, f"journey {journey} could not continue")
+        return self._flow_step(session_id, customer, journey, result, lang, channel)
+
+    def flow_reply(self, session_id: str, p: dict, raw: str, lang: str, channel: str) -> Step | None:
+        """The caller's reply to a question an authored journey asked. None: not an answer (carry on normally)."""
+        run = p.get("run") or {}
+        flow = (current().flows or {}).get(run.get("journey", ""))
+        if not flow:
+            return None
+        customer = self.auth.verified_customer(session_id) if needs_verification(flow) else None
+        if needs_verification(flow) and customer is None:  # verification expired while waiting
+            return Step([j("cancelled", lang)], "cancelled", data={"reason": "verification expired"})
+        request = (run.get("scope") or {}).get("request") or {}
+        try:
+            result = Engine(current()).resume(run, raw, self._flow_ctx(session_id, customer, request, lang))
+        except FlowError as e:
+            logger.warning("journey flow failed", extra={"data": {"journey": run.get("journey"), "error": str(e)}})
+            return self.offer_transfer("general", lang, f"journey {run.get('journey')} could not continue")
+        if result is None:
+            return None
+        return self._flow_step(session_id, customer, run["journey"], result, lang, channel)
+
+    def _flow_ctx(self, session_id: str, customer: Customer | None, request: dict, lang: str) -> RunContext:
+        return RunContext(lang, customer, request, self.s.demo_today, simulate=current().preview, session_id=session_id,
+                          services=self, caller={"verified": customer is not None, "language": lang})
+
+    def _flow_step(self, session_id: str, customer: Customer | None, journey: str, result, lang: str, channel: str) -> Step:
+        data = {"journey": journey, "engine": "flow", "trace": result.trace, "capabilities": result.used}
+        if result.handover:
+            h = result.handover
+            if h["ask_first"]:
+                offer = self.offer_transfer(h["department"], lang, h["reason"], customer=customer)
+                return Step(result.sentences + offer.sentences, "confirm", data=data, pending=offer.pending, fields=result.fields)
+            step = self.start_handoff(session_id, customer, h["department"], h["reason"], lang, channel)
+            return Step(result.sentences + step.sentences, step.outcome, data=data | step.data, handoff=step.handoff,
+                        fields=result.fields)
+        if result.legacy or not (result.sentences or result.pending):  # nothing authored for this case: a person helps
+            offer = self.offer_transfer("general", lang, f"journey {journey} has no answer for this case")
+            return Step(result.sentences + offer.sentences, "confirm", data=data, pending=offer.pending, fields=result.fields)
+        if result.pending:
+            return Step(result.sentences, result.outcome, data=data, pending=pending("flow_ask", lang, run=result.pending),
+                        fields=result.fields)
+        return Step(result.sentences, result.outcome, data=data, fields=result.fields)
 
     def open_request_note(self, customer: Customer, lang: str) -> str:
         """Long-term memory, kept small: an open request from the last 30 days is only ASKED about, naming the kind and the

@@ -1,0 +1,166 @@
+"""The Pipecat voice service: a small FastAPI app on port 8100 (PIPECAT_PORT).
+
+    GET   /health              liveness, live calls, the modes in use
+    POST  /api/v1/offer        a browser call: WebRTC offer (SDP) + call details -> answer. Starts the call.
+    PATCH /api/v1/offer        late ICE candidates (trickle), if the browser sends them
+
+The browser talks to this service over WebRTC (SmallWebRTCTransport: audio both ways plus a data channel for
+events, keypad codes and typed text). WebRTC gives the browser's own echo cancellation, noise suppression and
+gain control on the microphone, and jitter handling both ways. Each call opens its own link to the brain first,
+so a brain that is down or busy is refused before any audio flows.
+
+Telephony later: the same pipeline takes a telephony transport instead (Pipecat ships Exotel, Twilio, Plivo,
+Genesys, Asterisk and FreeSWITCH serializers, and a native SIP transport); nothing else changes.
+"""
+
+import asyncio
+import time
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from loguru import logger
+from pipecat.transports.base_transport import TransportParams
+from pipecat.transports.smallwebrtc.request_handler import (
+    SmallWebRTCPatchRequest,
+    SmallWebRTCRequest,
+    SmallWebRTCRequestHandler,
+)
+from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+from pipecat.workers.runner import WorkerRunner
+
+from voice_agent import logs
+from voice_agent.brain_link import BrainLink, BrainUnavailable
+from voice_agent.config import get_settings, load
+from voice_agent.mixer import CallMixer
+from voice_agent.pipeline import build, make_filter
+
+settings = get_settings()
+logs.setup(settings.log_level)
+if settings.use_system_certs:  # before any HTTPS / WSS client exists (Sarvam, Groq): the office proxy's certificates
+    import truststore
+
+    truststore.inject_into_ssl()
+app = FastAPI(title="AU voice agent - Pipecat voice service")
+app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()],
+                   allow_methods=["GET", "POST", "PATCH"], allow_headers=["content-type", "x-api-key"])
+handler = SmallWebRTCRequestHandler()
+CALLS: dict[str, dict] = {}  # pc_id -> {"task", "turn_taker", "started"}
+_tasks: set[asyncio.Task] = set()
+
+CHOICES = {"turn_mode": ("smart_turn", "silence", "sarvam_vad"), "barge_in": ("classify", "pipecat"),
+           "noise_filter": ("none", "rnnoise", "hush", "krisp"), "stt_provider": ("sarvam", "sarvam_http", "groq")}
+
+
+def _modes(s) -> dict:
+    return {"turn_mode": s.turn_mode, "barge_in": s.barge_in, "noise_filter": s.noise_filter, "stt": s.stt_provider,
+            "tts": f"{s.tts_provider}:{s.sarvam_tts_model}", "incomplete_rule": s.incomplete_rule}
+
+
+def _check_key(request: Request) -> None:
+    expected = settings.api_key.get_secret_value()
+    if expected and request.headers.get("x-api-key") != expected:
+        raise HTTPException(401, "missing or wrong X-API-Key")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "engine": "pipecat", "live_calls": len(CALLS), "max_live_calls": settings.max_live_calls,
+            "modes": _modes(settings), "brain": settings.brain_url}
+
+
+@app.post("/api/v1/offer")
+async def offer(request: Request):
+    _check_key(request)
+    body = await request.json()
+    if not isinstance(body, dict) or not body.get("sdp") or body.get("type") != "offer":
+        raise HTTPException(400, "expected a WebRTC offer: {sdp, type: 'offer'}")
+    data = body.get("request_data") or body.get("requestData") or {}
+    if body.get("pc_id") and body["pc_id"] in CALLS:  # renegotiation of a live call
+        answer = await handler.handle_web_request(SmallWebRTCRequest.from_dict(body), _no_new_call)
+        return answer
+    if settings.max_live_calls and len(CALLS) >= settings.max_live_calls:
+        raise HTTPException(503, "all lines are busy")
+    overrides = {k: v for k, v in (data.get("modes") or {}).items() if k in CHOICES and v in CHOICES[k]}
+    s = load(**overrides)
+    link = BrainLink(s.link_url, s.api_key.get_secret_value())
+    caller = str(data.get("caller_number") or "")[:20] or None
+    try:
+        ready = await link.start(caller_number=caller, language=data.get("language") or "hi",
+                                 session_id=data.get("session_id"))
+    except BrainUnavailable as e:
+        raise HTTPException(503, f"the brain is not reachable or busy ({e})") from e
+    try:
+        audio_filter = make_filter(s)
+    except Exception as e:
+        await link.close("setup failed")
+        raise HTTPException(400, str(e)) from e
+
+    async def start_call(connection):
+        mixer = CallMixer(on_played=link.agent_audio, music_rate=s.audio_rate)
+        transport = SmallWebRTCTransport(connection, TransportParams(
+            audio_in_enabled=True, audio_out_enabled=True, audio_in_sample_rate=s.audio_rate,
+            audio_out_sample_rate=s.audio_rate, audio_in_filter=audio_filter, audio_out_mixer=mixer))
+        worker, turn_taker = build(transport, s, link, ready, mixer)
+        link.on_agent_joined = turn_taker.agent_joined
+        link.on_desk_audio = mixer.feed_desk
+        link.on_close = turn_taker.end_call
+
+        @transport.event_handler("on_client_connected")
+        async def connected(transport, client):
+            await turn_taker.tell({"type": "ready", "session_id": ready["session_id"], "engine": "pipecat",
+                                   "modes": _modes(s), "sample_rate": s.audio_rate})
+            await turn_taker.begin()
+
+        @transport.event_handler("on_client_disconnected")
+        async def disconnected(transport, client):
+            turn_taker.end_reason = turn_taker.end_reason or "caller hung up"
+            await worker.cancel(reason="client disconnected")
+
+        async def run():
+            try:
+                runner = WorkerRunner(handle_sigint=False)
+                await runner.add_workers(worker)
+                await runner.run()
+            except Exception:
+                logger.exception("call pipeline failed")
+            finally:
+                CALLS.pop(connection.pc_id, None)
+                await link.close(turn_taker.end_reason or "caller hung up")
+
+        task = asyncio.create_task(run())
+        _tasks.add(task)
+        task.add_done_callback(_tasks.discard)
+        CALLS[connection.pc_id] = {"task": task, "turn_taker": turn_taker, "started": time.time(), "modes": _modes(s)}
+
+    try:
+        answer = await handler.handle_web_request(SmallWebRTCRequest.from_dict(
+            {k: body[k] for k in ("sdp", "type", "pc_id", "restart_pc") if k in body}), start_call)
+    except Exception as e:
+        await link.close("setup failed")
+        raise HTTPException(500, f"could not start the call ({type(e).__name__})") from e
+    return {**answer, "session_id": ready["session_id"], "modes": _modes(s)}
+
+
+async def _no_new_call(connection):
+    return None
+
+
+@app.patch("/api/v1/offer")
+async def ice(request: Request):
+    _check_key(request)
+    body = await request.json()
+    await handler.handle_patch_request(SmallWebRTCPatchRequest(
+        pc_id=body["pc_id"], candidates=[_candidate(c) for c in body.get("candidates", [])]))
+    return {"status": "ok"}
+
+
+def _candidate(c: dict):
+    from pipecat.transports.smallwebrtc.request_handler import IceCandidate
+
+    return IceCandidate(candidate=c.get("candidate", ""), sdp_mid=c.get("sdp_mid") or c.get("sdpMid") or "0",
+                        sdp_mline_index=int(c.get("sdp_mline_index", c.get("sdpMLineIndex", 0)) or 0))
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    await handler.close()

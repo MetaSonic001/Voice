@@ -1,5 +1,7 @@
 """Deterministic stand-ins for tests: no downloads, no network, fast."""
 
+import base64
+import json
 import hashlib
 import math
 import re
@@ -217,3 +219,120 @@ class FakeTTS:
         yield pcm[:half]
         await asyncio.sleep(0.01)
         yield pcm[half:]
+
+
+class _FakeSarvamSocket:
+    """In-memory stand-in for Sarvam's realtime STT socket: collects the audio between speech_start and speech_end
+    and answers with transcript.final for the tone it heard. Like the real stream, each stretch is transcribed on its
+    own: when a scripted text continues the previous final, only the new words come back."""
+
+    def __init__(self, owner: "FakeStreamingSTT"):
+        self.o, self.buf, self.inbox, self.prev = owner, bytearray(), asyncio.Queue(), ""
+
+    async def __aenter__(self):
+        if self.o.refuse:
+            raise ConnectionError("refused")
+        self.o.sockets += 1
+        self.inbox.put_nowait(json.dumps({"event": "session.begin"}))
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def send(self, raw: str) -> None:
+        msg = json.loads(raw)
+        event = msg["event"]
+        self.o.events.append(event)
+        if event == "audio_input":
+            self.buf += base64.b64decode(msg["audio"])
+        elif event == "speech_start":
+            self.buf.clear()
+        elif event == "speech_end":
+            pcm = bytes(self.buf)
+            self.buf.clear()
+            asyncio.get_running_loop().call_later(self.o.delay_s, self._final, pcm)
+        elif event == "end":
+            self.inbox.put_nowait(None)
+
+    def _final(self, pcm: bytes) -> None:
+        if self.o.silent:
+            return  # never answers: the session must time out and fall back
+        hz = dominant_hz(pcm, self.o.rate)
+        self.o.heard.append(hz)
+        text, _ = self.o.script.get(hz, ("", 1.0))
+        said = text[len(self.prev):].strip() if self.prev and text.startswith(self.prev) else text
+        self.prev = text or self.prev
+        self.inbox.put_nowait(json.dumps({"event": "transcript.final", "text": said, "language_code": "en-IN"}))
+
+    async def recv(self) -> str:
+        return await self.inbox.get()
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self) -> str:
+        msg = await self.inbox.get()
+        if msg is None:
+            raise StopAsyncIteration
+        return msg
+
+
+class FakeStreamingSTT(FakeSTT):
+    """FakeSTT plus a realtime stream: the real SarvamSTTStream (preroll lag, ordering, reconnects, timeouts) runs over
+    an in-memory socket, so session tests cover the streaming path without a network. `transcribe` is the
+    one-request fallback (FakeSTT)."""
+
+    name = "fake-streaming-stt"
+
+    def __init__(self, script, delay_s: float = 0.05, rate: int = 16000):
+        super().__init__(script, delay_s)
+        self.rate, self.timeout_s, self.final_timeout_s = rate, 2.0, 0.5
+        self.events: list[str] = []
+        self.heard: list[int] = []
+        self.sockets, self.refuse, self.silent = 0, False, False
+        self.streams: list = []
+
+    def connect(self, rate: int):
+        return _FakeSarvamSocket(self)
+
+    def open_stream(self, rate: int, preroll_ms: int = 300):
+        from app.voice.providers import SarvamSTTStream
+
+        stream = SarvamSTTStream(self, rate, preroll_ms)
+        stream.start()
+        self.streams.append(stream)
+        return stream
+
+
+class FakeSocketTTS(FakeTTS):
+    """FakeTTS plus a per-call session, like SarvamWebSocketTTS. `broken` makes the session fail before any audio."""
+
+    name = "fake-socket-tts"
+
+    def __init__(self, rate: int = 16000, ms_per_word: int = 100):
+        super().__init__(rate, ms_per_word)
+        self.broken, self.session_sentences, self.failures = False, [], []
+
+    def open_session(self):
+        return _FakeTTSSession(self)
+
+    def failed(self, error: Exception) -> None:
+        self.failures.append(error)
+
+
+class _FakeTTSSession:
+    def __init__(self, owner: FakeSocketTTS):
+        self.o, self.connected, self.closed = owner, False, False
+
+    async def connect(self) -> None:
+        self.connected = True
+
+    async def stream(self, text: str, language: str):
+        if self.o.broken:
+            raise RuntimeError("socket broke")
+        self.o.session_sentences.append(text)
+        async for pcm in FakeTTS.stream(self.o, text, language):
+            yield pcm
+
+    async def close(self) -> None:
+        self.closed = True

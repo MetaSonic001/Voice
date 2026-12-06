@@ -25,7 +25,7 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
 
 ## Live state
 
-- **Brain: restart needed** (26 Nov code). **New migration 014** (content releases), applied on start.
+- **Brain: restart needed** (5 Dec code). **New migration 014** (content releases), applied on start.
 - **API paths changed:** every route is now `/api/v1/...`. The UI, tests, evals, CLI and `requests.http` are updated. `/health`, `/health/ready` and `/metrics` stay at the root.
 - **UI:** `bun run build` passes; the dev UI called `/api/v1/...` with every request 200 (checked 25 Nov).
 - **Docker images:** Dockerfiles and Compose checked (`docker compose config`), **not built**: Docker Desktop wasn't running here. Build them on the company laptop.
@@ -44,7 +44,59 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
 | First audio of the real answer (voice) | 3.6 s typical, 5.8 s slow | 12 Nov, Groq + Edge. Re-measure on Bedrock (`/bench`) |
 | Search on CPU | rerank 16 passages 13–37 s; one query embedding ~0.2 s | 20 Nov |
 
-## Latest change: 26 Nov (2), languages on demand and a responsive UI
+## Latest change: 5 Dec, same Sarvam WebSockets for every voice engine; three-way engine test (ADR 0036)
+
+**Status:**
+- offline tests: brain **495 pass, 0 fail** (138 s; 20 streaming, 6 results API); Pipecat **16 pass** (55 s);
+- `bun run build` passes; `/voicetest` checked in the browser at 375, 1024 and 1280 px with a synthetic run (deleted);
+- **not verified:** real Sarvam sockets from the brain (tests use a fake local server), Docker (not running here),
+  and no comparison run yet (it runs on the office laptop).
+
+Brain restart needed (new router, speech providers). No migration.
+
+| What | Change |
+|---|---|
+| Built-in STT | `STT_PROVIDER=sarvam_realtime`: one Sarvam realtime socket per call (saaras:v4, codemix, keyterms). Our Silero + rules still decide turns and send `speech_start` / `speech_end`; 300 ms of audio is held back so first syllables reach Sarvam. A broken stream → that utterance by request |
+| Built-in TTS | `TTS_PROVIDER=sarvam_ws`: one Bulbul WebSocket per call, opened at call start, replaced after an interruption. Fails before audio → that sentence by request (then Edge if Sarvam is out of credit) |
+| Pipecat | Reads the brain's names (`sarvam_realtime`, `SARVAM_STT_MODEL`, `SARVAM_STT_STREAM`); model set explicitly; Sarvam-VAD mode keeps Silero as a sensor (levels, timing, noise), noise watch starts at Sarvam's turn end; optional `PIPECAT_SARVAM_SILENCE_MS` / `PIPECAT_SARVAM_THRESHOLD` |
+| Engine test | `voicetest/`: three variants (built-in, Pipecat + Smart Turn, Pipecat + Sarvam VAD), rotating order; `summary.json` with a fixed-rule verdict; results in `brain/data/voicetest` |
+| Results page | `/voicetest` ("Engine test"): verdict, headline cards, time per stage, every turn, all measures, calls side by side with recordings. API `GET /api/v1/voicetest/runs[/{tag}[/audio/{file}]]` (read only, X-API-Key) |
+| Docker | `compose.yaml`: `pipecat` service (:8100) and `voicetest` (profile `test`); brain defaults to the sockets. `pipecat/Dockerfile`. **Fixed:** `.dockerignore` did not let `brain/content/` in, so the brain image could not build |
+
+**Next (office laptop):** record the clips (`voicetest/README.md`), `docker compose up -d --build`, then
+`docker compose --profile test run --rm voicetest --repeat 3`, and read `/voicetest`. If the `/pipecat` browser page
+can't connect inside Docker, see `pipecat/README.md` "Docker".
+
+## Earlier: 1 Dec, the journey platform (ADR 0035)
+
+**Status:**
+- offline tests **469 pass, 0 fail** (110 s, owner's laptop, Pipecat tests included);
+- `tsc` and `bun run build` pass;
+- the code-vs-flow comparison shows no differences;
+- not yet clicked through in a browser; no LLM run (copilot untested on a real model).
+
+Brain restart needed; **new migration 015** (release evidence, capability requests), applied on start.
+
+Fixed while testing:
+- saved tests now load the full customer record;
+- the consent check now requires that *every* way into an action comes from the "yes" of its confirming question.
+
+| What | Change |
+|---|---|
+| Capabilities | `services/capabilities.py`: building blocks with typed fields (account balances, card plan, card change). Code still decides permissions and figures |
+| Flows | `services/flows.py`: authored journeys (say / ask / use / branch / each / handover / goto / end / legacy) and a validator. Actions need a verified caller and must sit on the "yes" path of their confirming question |
+| Pilots | **Balance and hold** (mode `legacy`, so nothing changes until the PM switches it) and **Block a card** (tests only). Per journey: `legacy` / `shadow` (flow compared on the trace) / `live` |
+| Libraries | Intents (with a routing check; custom intents reach understanding only when published, otherwise the prompt is unchanged), responses (PM can create `pm.*` sentences, no figures), phrases with variants, capabilities, patterns, capability requests |
+| Tests | Saved tests (no LLM), coverage, code-vs-flow comparison (7 callers × 11 requests × 3 languages). Validator errors or a failing critical test block publishing; evidence kept with the release |
+| Copilot | Reviewer and drafter on `/journeys` (LLM, only when pressed; suggests, the PM applies) |
+| Console | "Test the draft" switch: a call uses the unpublished draft, card actions simulated. Answer details show "Why this was said" (sentence ids, flow steps and rules) |
+| `/journeys` UI | Per journey: Overview, Flow (step editor), Wording, Test, Changes; Libraries tab; "New" journey with AI; test evidence on Releases |
+| Not done | The other journeys stay in code (migrate one at a time after the pilots run in shadow). No accuracy or latency measured yet |
+
+**Next:** restart the brain; check `/journeys` and the console at 390–1440 px; then switch Balance to `shadow` and
+watch real calls.
+
+## Earlier: 26 Nov (2), languages on demand and a responsive UI
 
 | What | Change |
 |---|---|

@@ -37,7 +37,8 @@ from app.services.kbmeta import (mention_note, missing_products, named_products,
                                  trim_context, variant_gate)
 from app.services.confirm import read_reply
 from app.services.says import new_request, topics_named
-from app.services.content import SEED, Table, current, for_session, phrase, release_of, use
+from app.services import runtime
+from app.services.content import SEED, Table, current, for_session, phrase, release_of, track, tracked, use
 from app.services.dialogue import (SAFETY_LIMIT, TARGET_WORDS, can_offer_own, describe_facts, merge_facts, next_question, own_offer,
                                     recommend_request)
 from app.services.dialogue import strategy as pick_strategy
@@ -410,6 +411,7 @@ class Conversation:
         self.states = StateStore(traces.db)
         self.setup_id, self.setup = setup_of(settings, PROMPT_VERSION)  # what /bench groups this brain's turns by
         self.summariser = None  # set by the container; writes the AI handover summary in the background
+        self.releases = None  # set by the container: keeps a call on its release across brain copies
         self._background: set[asyncio.Task] = set()
 
     async def understand(self, question: str, history: list[dict], facts: dict | None = None, pending: str = "",
@@ -417,8 +419,11 @@ class Conversation:
         # Long answers are trimmed: the window is for resolving follow-ups, the facts carry what must persist.
         convo = "".join(f"Caller: {t['question']}\nAssistant: {_trim(t['answer'])}\n" for t in history)
         user = build_input(question, convo, describe_facts(facts or {}), pending, focus, found)
+        catalog = current()
+        system, schema, lenient = runtime.understanding_setup(catalog, UNDERSTAND_SYSTEM, UNDERSTAND_SCHEMA,
+                                                              UNDERSTAND_SCHEMA_LENIENT)
         try:
-            data, meta = await self.llm.json(self.s.understand_model, UNDERSTAND_SYSTEM, user, UNDERSTAND_SCHEMA,
+            data, meta = await self.llm.json(self.s.understand_model, system, user, schema,
                                              effort=self.s.understand_reasoning_effort or None)
         except LLMError as e:
             if "expected schema" not in str(e):  # only a rejected value is repaired; an outage is not
@@ -427,12 +432,15 @@ class Conversation:
             if data is not None:  # fixed in code from the rejected generation: no second call
                 meta = {"model": self.s.understand_model, "schema_repair": "local", "invalid": note}
             else:
-                data, meta = await self.llm.json(self.s.understand_model, UNDERSTAND_SYSTEM, user, UNDERSTAND_SCHEMA_LENIENT,
+                data, meta = await self.llm.json(self.s.understand_model, system, user, lenient,
                                                  effort=self.s.understand_reasoning_effort or None)
                 meta.update(lenient_retry=True, schema_repair="retry", invalid=note)
             logger.warning("router output repaired", extra={"data": {"how": meta["schema_repair"], "invalid": note}})
         u = parse(data, question, facts or {}, merge_facts)
         u.language = reply_language(question, u.language, u.language)  # the caller's words decide, not the label
+        custom = runtime.apply_custom_intent(u, data, catalog)
+        if custom:  # a product manager's own intent: routed (live) or only recorded (shadow)
+            meta["custom_intent"] = custom
         return u, meta
 
     async def ask(self, question: str, session_id: str | None = None, extra_timings: dict | None = None) -> Reply:
@@ -448,6 +456,7 @@ class Conversation:
         Also times the first sentence of the reply on every path (`first_reply_ms`, the brain's time to first output),
         which the /bench page compares across setups."""
         use(for_session(session_id))  # the catalogue release this call is on (a canary or the main one), for the whole turn
+        track()  # which sentences this turn uses, for the trace
         started = time.perf_counter()
         timings: dict = dict(extra_timings or {})
         inner = self._turn(question, session_id, timings, started)
@@ -483,7 +492,14 @@ class Conversation:
             history, facts, waiting, state = (await asyncio.to_thread(lambda: (
                 self.traces.history(session_id, self.s.history_turns), self.traces.facts(session_id),
                 self.traces.pending(session_id), self.states.load(session_id)))) if session_id else ([], {}, None, state)
+            if self.releases and session_id:
+                again = await asyncio.to_thread(self.releases.restore, session_id, state.release)
+                if again is not None:
+                    use(again)
+                    data["content"] = release_of(again)
             state_before = asdict(state)
+            if not current().preview:  # saved with the state, so another brain copy keeps this call on it
+                state.release = current().release
             previous, state.answered = list(state.answered), []  # bank-data requests answered last turn (copy check)
             # 1. The agent asked something ("Shall I block card ending 6712?"): a yes / no is read in code,
             #    with no LLM call. Anything else drops the question and the turn is understood normally.
@@ -1054,6 +1070,13 @@ class Conversation:
         elif task.handler == "bank_read" and verified_world:
             async for event in self._personal(tid, session_id, question, view, lang, timings, data, state):
                 yield event
+        elif task.handler == "flow" and journeys:  # a product manager's journey that needs no verification
+            journey = (view.personal or {}).get("journey", "")
+            channel = "call" if timings.get("input") in ("speech", "text", "after_verification") else "chat"
+            step = await asyncio.to_thread(self.journeys.run_flow, session_id, None, journey,
+                                           {"question": view.standalone_question}, lang, channel)
+            async for event in self._emit_step(tid, session_id, step, lang, view.intent, data):
+                yield event
         elif (task.handler in ("action", "workflow") or task.access == "people") and journeys:
             async for event in self._journey(tid, session_id, question, view, lang, data, state):
                 yield event
@@ -1105,6 +1128,7 @@ class Conversation:
     def _record(self, trace: dict) -> None:
         """Save the turn (hash-chained), write the transcript log lines and raise any alerts. Runs in a thread
         after the last sentence was produced, so it adds nothing to the caller's wait."""
+        trace["data"].setdefault("phrases", tracked())
         digest = self.traces.save(trace)
         fields = (trace["data"].get("personal") or {}).get("fields") if trace["outcome"] == "answered" else None
         if fields is None and trace["intent"] in ("action", "issue", "fraud", "confirmation") and trace["outcome"] != "refused":
@@ -1136,6 +1160,8 @@ class Conversation:
             logger.warning("security: manipulation attempt", extra={"data": {"trace_id": tid}})
         if u.intent in ("personal", "fraud"):  # no session (plain /v1/ask) or personal answers switched off
             kind, outcome, route = "needs_verification", "needs_verification", "auth_required"
+        elif u.intent == "custom":  # a product manager's journey needs a call session
+            kind, outcome, route = "unavailable", "refused", None
         elif u.intent in ("action", "issue"):
             kind, outcome, route = ("action_unavailable" if u.intent == "action" else "issue"), "handoff", "handoff"
         else:
@@ -1177,8 +1203,10 @@ class Conversation:
             q = PersonalQuery(**(pending | {"account": choice}))
             data["resumed_question"] = True
         t = time.perf_counter()
-        ans = personal_answer(customer, q, lang, self.s.demo_today)
+        ans, journey = runtime.personal_answer(customer, q, lang, self.s.demo_today, question)
         timings["bank_ms"] = _ms(t)
+        if journey:  # which authored journey took it (live), or how it compared with the code (shadow)
+            data["journey"] = journey
         await asyncio.to_thread(self.auth.set_pending_query, session_id, asdict(q) if ans.outcome == "clarify" else None)
         if ans.fields:
             await asyncio.to_thread(self.auth.record_read, session_id, customer, q.topic, ans.fields)
@@ -1248,7 +1276,11 @@ class Conversation:
                                       "opened": bool(state and "fraud_opened" in state.done)}
         if u.intent == "fraud" and state is not None:
             state.mark("fraud_opened")
-        if u.intent == "fraud":
+        if u.intent == "custom":  # a product manager's journey that needs a verified caller
+            channel = "call"
+            step = await asyncio.to_thread(self.journeys.run_flow, session_id, customer, (u.personal or {}).get("journey", ""),
+                                           {"question": u.standalone_question}, lang, channel)
+        elif u.intent == "fraud":
             step = await asyncio.to_thread(self.journeys.fraud, session_id, customer, req, q, lang)
         elif u.intent == "action":
             req["type"] = req.get("type") if req.get("type") in ("block", "unblock", "controls") else "other"

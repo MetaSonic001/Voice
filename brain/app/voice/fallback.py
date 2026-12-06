@@ -48,6 +48,13 @@ class FallbackSTT(_Fallback):
     def __init__(self, primary: STT, backup: STT):
         super().__init__(primary, backup, "speech-to-text")
 
+    def open_stream(self, rate: int):
+        """The primary's live stream (realtime STT), while the primary is in use; None otherwise (the session then
+        transcribes each utterance with `transcribe`, which falls back as usual)."""
+        if self.switched or not hasattr(self.primary, "open_stream"):
+            return None
+        return self.primary.open_stream(rate)
+
     async def transcribe(self, pcm16: bytes, rate: int) -> Transcript:
         if not self.switched:
             try:
@@ -66,6 +73,16 @@ class FallbackTTS(_Fallback):
         """The primary's tag for the phrase cache on disk; None once switched, so backup audio is never stored as
         Sarvam audio."""
         return None if self.switched else getattr(self.primary, "voice_tag", None)
+
+    def open_session(self):
+        """The primary's per-call socket (WebSocket TTS), while the primary is in use; None otherwise."""
+        if self.switched or not hasattr(self.primary, "open_session"):
+            return None
+        return self.primary.open_session()
+
+    def failed(self, error: Exception) -> None:
+        """A per-call session of the primary failed before any audio: count it like a failed request."""
+        self._failed(error)
 
     async def stream(self, text: str, language: str) -> AsyncIterator[bytes]:
         if not self.switched:

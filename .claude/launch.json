@@ -21,6 +21,16 @@
         "dev"
       ],
       "port": 3000
+    },
+    {
+      "name": "pipecat",
+      "runtimeExecutable": "C:/Users/shaun/projects/AU Small Finance Bank/Voice/pipecat/.venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "voice_agent"
+      ],
+      "cwd": "C:/Users/shaun/projects/AU Small Finance Bank/Voice/pipecat",
+      "port": 8100
     }
   ]
 }

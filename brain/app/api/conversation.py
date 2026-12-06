@@ -25,12 +25,17 @@ class SessionBody(BaseModel):
     language: str | None = None
     caller_number: str | None = Field(None, max_length=20, pattern=r"^\+?[\d\s-]{6,20}$",
                                       description="The number the call comes from (telephony caller ID; simulated in tests)")
+    draft: bool = Field(False, description="Test the /journeys draft: its wording and journeys, card actions simulated")
 
 
 @router.post("/sessions", status_code=201)
 def create_session(body: SessionBody | None = None, c: Container = Depends(container)):
     body = body or SessionBody()
-    return c.traces.create_session(body.language, body.caller_number)
+    session = c.traces.create_session(body.language, body.caller_number)
+    if body.draft and c.releases:  # a test call on the /journeys draft: its wording and flows, actions simulated
+        c.releases.preview(str(session["id"]))
+        session = dict(session) | {"draft": True}
+    return session
 
 
 @router.get("/sessions/{session_id}")

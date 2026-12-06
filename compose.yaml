@@ -1,9 +1,12 @@
-# Local development with Docker Desktop: Postgres with pgvector, the brain and the test UI.
+# Local development with Docker Desktop: Postgres with pgvector, the brain, the Pipecat voice service and the test UI.
 # (AWS does not use this file: EKS uses deploy/eks/, see deploy/README.md.)
 #
 # Once: copy .env.example to .env (next to this file) and set PG_PASSWORD. brain/.env holds the brain's own settings.
 #   docker compose up -d db              only the database (for running the brain and UI normally, without Docker)
-#   docker compose up -d --build         database + brain + UI: UI on http://localhost:3000, API on http://localhost:8000/api
+#   docker compose up -d --build         database + brain + Pipecat + UI: UI on http://localhost:3000, API on
+#                                        http://localhost:8000/api, Pipecat on http://localhost:8100
+#   docker compose --profile test run --rm voicetest      compare the three voice set-ups on the recorded calls
+#                                        (voicetest/README.md); results on the UI's /voicetest page
 #   docker compose -f compose.yaml -f compose.gpu.yaml up -d --build    the same with the NVIDIA GPU (reranker on)
 #   docker compose down                  stop (the database is kept in the volume "pgdata"; add -v to delete it)
 # Before the first start: the search models in brain/models (brain/README "Setup with Docker Desktop").
@@ -43,6 +46,10 @@ services:
     environment:
       DATABASE_URL: postgresql://au:${PG_PASSWORD}@db:5432/au_voice
       CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      # Speech: Sarvam over WebSockets (realtime STT, WebSocket TTS), the same sockets the Pipecat service uses.
+      # Override here or in the .env next to this file (e.g. STT_PROVIDER=groq TTS_PROVIDER=edge for a free test).
+      STT_PROVIDER: ${STT_PROVIDER:-sarvam_realtime}
+      TTS_PROVIDER: ${TTS_PROVIDER:-sarvam_ws}
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -53,6 +60,46 @@ services:
         condition: service_healthy
     # No GPU here: the search models run on the CPU and the reranker is off (RERANK=auto). With an NVIDIA GPU, add
     # compose.gpu.yaml (see the top of this file).
+
+  pipecat:  # the second voice engine (pipecat/, ADR 0034): same brain, same Sarvam sockets, Pipecat's turn-taking
+    build:
+      context: .
+      dockerfile: pipecat/Dockerfile
+    env_file: brain/.env    # the keys and shared settings (SARVAM_API_KEY, API_KEY, END_SILENCE_MS...); PIPECAT_* too
+    environment:
+      PIPECAT_BRAIN_URL: http://brain:8000
+      PIPECAT_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      STT_PROVIDER: ${STT_PROVIDER:-sarvam_realtime}  # read as "sarvam" (the realtime socket) by this service
+      PIPECAT_TURN_MODE: ${PIPECAT_TURN_MODE:-smart_turn}  # the browser page and voicetest can pick per call
+    ports:
+      - "127.0.0.1:8100:8100"
+    depends_on:
+      - brain
+    # Browser calls use WebRTC (audio over UDP). The container's own address isn't reachable from Windows, so the
+    # connection relies on the browser reaching it back through Docker's NAT, which works with the microphone allowed.
+    # If the /pipecat page never connects, see pipecat/README.md "Docker". The voicetest runner below is on the same
+    # Docker network, so its calls always connect.
+
+  voicetest:  # the engine comparison (voicetest/): only with --profile test, runs once and exits
+    profiles: ["test"]
+    build:
+      context: .
+      dockerfile: pipecat/Dockerfile  # the same audio and WebRTC packages
+    env_file: brain/.env    # API_KEY, if the brain has one
+    environment:
+      VOICETEST_BRAIN: http://brain:8000
+      VOICETEST_PIPECAT: http://pipecat:8100
+      VOICETEST_RESULTS: /results
+    volumes:
+      - ./voicetest:/voicetest        # the recordings you made, the call scripts, the runner
+      - ./brain/data/voicetest:/results   # what the brain shows on /voicetest
+    working_dir: /voicetest
+    user: "0:0"   # writes into the mounted folders as their owner on Windows
+    entrypoint: ["python", "run.py"]
+    command: []   # e.g. docker compose --profile test run --rm voicetest --repeat 3 --note "first office run"
+    depends_on:
+      - brain
+      - pipecat
 
   ui:
     build:

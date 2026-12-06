@@ -60,6 +60,12 @@ _STOP_WORDS = {"stop", "wait", "ruko", "rukiye", "bas", "sorry", "no", "nahi"}  
 CONTINUE_MERGE_S = 1.5  # caller speech starting this soon after the reply's first audio continues their last question
 
 
+def _ignore(fut: asyncio.Future) -> None:
+    """Read a discarded future's outcome, so an error in it isn't reported as 'never retrieved'."""
+    if not fut.cancelled():
+        fut.exception()
+
+
 class Brain(Protocol):
     def turn(self, question: str, session_id: str | None, extra_timings: dict | None = None) -> AsyncIterator: ...
 
@@ -67,8 +73,8 @@ class Brain(Protocol):
 
     async def handoff_timeout(self, session_id: str, handoff_id: str, language: str) -> str: ...
 
-# Live calls by session id, so the agent desk can join one (filled by the voice API).
-LIVE_SESSIONS: dict[str, "VoiceSession"] = {}
+# Live calls by session id, so the agent desk can join one (filled by the voice API; shared with the Pipecat link).
+from app.services.live_calls import LIVE_SESSIONS  # noqa: E402
 HOLD_MESSAGE_S = 30
 
 
@@ -85,6 +91,9 @@ class Capture:
     deciding: bool = False
     merge_with: str = ""  # previous question, when this utterance corrects/extends it before the agent spoke
     started_wall: float = field(default_factory=time.perf_counter)
+    # streaming STT: one Sarvam utterance per stretch of speech (closed at the short pause, reopened if speech resumes)
+    segments: list = field(default_factory=list)  # futures of the closed stretches' transcripts
+    seg_open: bool = False
 
 
 class VoiceSession:
@@ -128,10 +137,13 @@ class VoiceSession:
         self.mode = "ai"  # ai | hold (waiting for a person) | human (a person is talking to the caller)
         self.handoff: dict | None = None
         self._agent_sink: Callable[[bytes], Awaitable[None]] | None = None
+        self._stream = None  # realtime STT socket for this call (STT_PROVIDER=sarvam_realtime); None: one request per utterance
+        self._tts_live = None  # TTS socket for this call (TTS_PROVIDER=sarvam_ws); None: one request per sentence
 
     # ───────── lifecycle ─────────
 
     async def start(self, greet: bool = True) -> None:
+        self._open_speech_sockets()
         await self.send_json({"type": "ready", "session_id": self.session_id, "sample_rate": self.rate,
                               "frame_ms": round(self.frame_ms)})
         if greet:
@@ -149,10 +161,41 @@ class VoiceSession:
             if task is not current:
                 task.cancel()
         await self.player.close()
+        for sock in (self._stream, self._tts_live):
+            if sock is not None:
+                try:
+                    await sock.close()
+                except Exception:
+                    logger.warning("closing a speech socket failed", exc_info=True)
+        self._stream = self._tts_live = None
         try:
             await self.send_json({"type": "end", "reason": reason})
         except Exception:  # the client may already be gone
             pass
+
+    def _open_speech_sockets(self) -> None:
+        """Per-call WebSockets when the providers have them: realtime STT (audio streamed the whole call, our VAD marks
+        each utterance) and TTS (one socket for every sentence). Any failure leaves the per-request path in place."""
+        open_stream = getattr(self.stt, "open_stream", None)
+        if open_stream:
+            try:
+                self._stream = open_stream(self.rate)
+            except Exception as e:
+                logger.warning("realtime STT stream not opened: %s", type(e).__name__)
+        open_session = getattr(self.tts, "open_session", None)
+        if open_session:
+            try:
+                self._tts_live = open_session()
+            except Exception as e:
+                logger.warning("TTS socket not opened: %s", type(e).__name__)
+            if self._tts_live is not None:
+                self._spawn(self._connect_tts())
+
+    async def _connect_tts(self) -> None:
+        try:
+            await self._tts_live.connect()  # ready before the first sentence, as the Pipecat engine's is
+        except Exception as e:
+            logger.warning("TTS socket did not connect: %s", type(e).__name__)  # the first sentence retries it
 
     def _spawn(self, coro) -> asyncio.Task:
         task = asyncio.create_task(coro)
@@ -193,6 +236,11 @@ class VoiceSession:
         agent = cap is None and self.agent_active
         start = BARGE_VAD_START if agent else 0.5
         self._in_speech = p >= (0.35 if self._in_speech else start)  # hysteresis: harder to start than to continue
+        stream = self._stream
+        if stream is not None:
+            stream.audio(frame)  # the whole call is streamed; our VAD marks where each utterance starts and ends
+            if cap is None and stream.open:
+                stream.speech_end().add_done_callback(_ignore)  # its capture was dropped (noise, a decision elsewhere)
 
         if cap is None:
             self._preroll.append(frame)
@@ -207,6 +255,9 @@ class VoiceSession:
                     return
                 kind = "barge" if agent else "turn"
                 self._capture = Capture(kind, bytearray(b"".join(self._preroll)), self._clock_ms, speech_ms=self._speech_run_ms)
+                if stream is not None:
+                    stream.speech_start()  # the held-back preroll goes with it, so first syllables aren't lost
+                    self._capture.seg_open = True
                 self._preroll.clear()
                 self._speech_run_ms = 0.0
                 self._cancel_no_input()
@@ -219,6 +270,9 @@ class VoiceSession:
         if self._in_speech and cap.kind == "turn":
             self._caller_levels.append(rms(frame))
         if self._in_speech:
+            if stream is not None and not cap.seg_open:  # speech again after the short pause: a new stretch
+                stream.speech_start()
+                cap.seg_open = True
             if cap.silence_ms >= 250:
                 self._longest_resumed_pause_ms = max(self._longest_resumed_pause_ms, cap.silence_ms)
                 cap.version += 1
@@ -248,7 +302,7 @@ class VoiceSession:
             return
         length_ms = self._clock_ms - cap.started_clock_ms
         if cap.silence_ms >= SPECULATIVE_MS and (cap.stt is None or cap.stt[0] != cap.version):
-            cap.stt = (cap.version, self._spawn(self._transcribe(bytes(cap.audio))))
+            cap.stt = (cap.version, self._spawn(self._utterance(cap)))
         if not cap.deciding and (cap.silence_ms >= self._end_silence_ms() or length_ms >= self.s.max_utterance_s * 1000):
             cap.deciding = True
             self._spawn(self._decide_turn(cap, forced=length_ms >= self.s.max_utterance_s * 1000))
@@ -268,9 +322,60 @@ class VoiceSession:
             self._audit("error", source="speech-to-text", error=f"{type(e).__name__}: {e}")
             return Transcript("", None, 1.0, 0)
 
+    async def _utterance(self, cap: Capture) -> Transcript:
+        """What the caller said in this capture. Streaming: close the open stretch (speech_end) and join the stretches'
+        final transcripts, which usually arrive within ~100-300 ms. If the stream broke, the captured audio is
+        transcribed in one request instead (the same audio the stream had)."""
+        if self._stream is None or (not cap.segments and not cap.seg_open):
+            return await self._transcribe(bytes(cap.audio))
+        if cap.seg_open:
+            cap.segments.append(self._stream.speech_end())
+            cap.seg_open = False
+        try:  # shield: a cancelled speculative task must not cancel stretches a later decision still needs
+            parts = await asyncio.gather(*(asyncio.shield(f) for f in cap.segments))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            self._audit("error", source="speech-to-text stream", error=f"{type(e).__name__}: {str(e)[:200]}",
+                        fallback="one request")
+            if self._stream is not None and self._stream.dead:  # gave up reconnecting: one request per utterance now
+                self._spawn(self._stream.close())
+                self._stream = None
+            return await self._transcribe(bytes(cap.audio))
+        text = " ".join(p.text for p in parts if p.text).strip()
+        return Transcript(text, next((p.language for p in reversed(parts) if p.language), None),
+                          0.0 if text else 1.0, parts[-1].latency_ms)
+
+    async def _speech(self, text: str, language: str):
+        """Audio for one sentence: over the call's TTS socket when there is one, else one request. If the socket
+        fails before any audio, the sentence goes by request instead (which itself falls back to Edge if Sarvam is
+        down); once audio has started, a failure ends the sentence rather than saying it twice."""
+        live = self._tts_live
+        if live is not None:
+            started = False
+            try:
+                async for pcm in live.stream(text, language):
+                    started = True
+                    yield pcm
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                if started:
+                    raise
+                self._audit("error", source="text-to-speech socket", error=f"{type(e).__name__}: {str(e)[:200]}",
+                            fallback="one request")
+                if hasattr(self.tts, "failed"):
+                    self.tts.failed(e)
+                    if getattr(self.tts, "switched", False):  # out of credit: the socket is no use any more
+                        self._tts_live = None
+                        self._spawn(live.close())
+        async for pcm in self.tts.stream(text, language):
+            yield pcm
+
     async def _decide_turn(self, cap: Capture, forced: bool = False) -> None:
         version = cap.version
-        task = cap.stt[1] if cap.stt and cap.stt[0] == version else self._spawn(self._transcribe(bytes(cap.audio)))
+        task = cap.stt[1] if cap.stt and cap.stt[0] == version else self._spawn(self._utterance(cap))
         result = await task
         if self._capture is not cap:
             return
@@ -305,7 +410,7 @@ class VoiceSession:
         self._start_reply(result, cap.last_speech_wall, timings, merge_with=cap.merge_with)
 
     async def _decide_barge(self, cap: Capture) -> None:
-        result = await self._transcribe(bytes(cap.audio))
+        result = await self._utterance(cap)
         if self._capture is not cap:
             return
         verdict = classify_barge(result.text, result.no_speech, self._agent_text)
@@ -395,7 +500,7 @@ class VoiceSession:
                 self._agent_text = event.text
                 await self.send_json({"type": "agent_text", "text": event.text})
                 first_chunk = True
-                async for pcm in self.tts.stream(event.speech, event.language):
+                async for pcm in self._speech(event.speech, event.language):
                     self.player.enqueue(pcm, on_start=mark_first_audio if first_chunk else None)
                     first_chunk = False
 
@@ -482,7 +587,7 @@ class VoiceSession:
             self.player.enqueue(pcm)
 
     async def _say_text(self, text: str) -> None:
-        async for pcm in self.tts.stream(speech_text(text, self.language), self.language):
+        async for pcm in self._speech(speech_text(text, self.language), self.language):
             self.player.enqueue(pcm)
         await self.send_json({"type": "agent_text", "text": text})
         await self.player.wait_done()
@@ -540,7 +645,7 @@ class VoiceSession:
     async def _say_then_resume(self, text: str, language: str, question: str | None) -> None:
         self._agent_text = text
         await self.send_json({"type": "agent_text", "text": text})
-        async for pcm in self.tts.stream(speech_text(text, language), language):
+        async for pcm in self._speech(speech_text(text, language), language):
             self.player.enqueue(pcm)
         self._agent_audio_started = True
         if question:  # prepared while "you are verified" plays: queued right behind it, so no gap

@@ -1,0 +1,158 @@
+"""One call's Pipecat pipeline, built from the settings.
+
+    transport.input()  (+ noise filter: none | RNNoise | Hush | Krisp)
+    -> VADProcessor(Silero)                (every mode; in sarvam_vad mode only a sensor: levels, timing, noise)
+    -> speech-to-text                      (Sarvam Saaras realtime WebSocket | Sarvam REST | Groq Whisper)
+    -> UserTurnProcessor                   (Pipecat's turn strategies: Smart Turn v3 | silence | Sarvam VAD)
+    -> TurnTaker                           (our call manners + the brain link)
+    -> Sarvam Bulbul WebSocket TTS         (voice and language switched per sentence)
+    -> transport.output()  (+ CallMixer: ducking, hold music, desk audio, recording tap)
+"""
+
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.frames.frames import TTSUpdateSettingsFrame
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.processors.audio.vad_processor import VADProcessor
+from pipecat.transcriptions.language import Language
+from pipecat.turns.user_start import (
+    ExternalUserTurnStartStrategy,
+    TranscriptionUserTurnStartStrategy,
+    VADUserTurnStartStrategy,
+)
+from pipecat.turns.user_stop import (
+    ExternalUserTurnStopStrategy,
+    SpeechTimeoutUserTurnStopStrategy,
+    TurnAnalyzerUserTurnStopStrategy,
+)
+from pipecat.turns.user_turn_processor import UserTurnProcessor
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+from voice_agent.assets import hint_for, terms_for
+from voice_agent.config import Settings
+from voice_agent.turn_taker import TurnTaker
+
+VAD_STOP_SECS = 0.2  # Pipecat's recommended Silero stop time with turn strategies
+TTS_LANG = {"en": Language.EN_IN, "hi": Language.HI_IN, "hinglish": Language.HI_IN}  # as the brain's Sarvam adapter
+
+
+def make_vad(s: Settings) -> SileroVADAnalyzer:
+    return SileroVADAnalyzer(sample_rate=s.audio_rate, params=VADParams(start_secs=s.vad_start_ms / 1000,
+                                                                       stop_secs=VAD_STOP_SECS))
+
+
+def make_stt(s: Settings):
+    if s.stt_provider == "groq":
+        from pipecat.services.groq.stt import GroqSTTService
+
+        return GroqSTTService(api_key=s.groq_api_key.get_secret_value(), model=s.stt_model,
+                              prompt=hint_for(s.stt_vocabulary), include_prob_metrics=True, push_empty_transcripts=True)
+    if s.stt_provider == "sarvam_http":  # per utterance, like the built-in engine (for comparison)
+        from pipecat.services.sarvam.stt import SarvamHttpSTTService
+
+        return SarvamHttpSTTService(api_key=s.sarvam_api_key.get_secret_value(), mode=s.sarvam_stt_mode,
+                                    keyterms=terms_for(s.stt_vocabulary)[:50], sample_rate=s.audio_rate)
+    from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
+
+    return SarvamRealtimeSTTService(
+        api_key=s.sarvam_api_key.get_secret_value(), sample_rate=s.audio_rate,
+        endpointing="vad" if s.turn_mode == "sarvam_vad" else "manual",
+        keyterms=terms_for(s.stt_vocabulary)[:50], should_interrupt=s.barge_in == "pipecat",
+        settings=SarvamRealtimeSTTService.Settings(model=s.sarvam_stt_model, language=None, mode=s.sarvam_stt_mode,
+                                                   stream_type=s.sarvam_stt_stream, **sarvam_vad_tuning(s)))
+
+
+def sarvam_vad_tuning(s: Settings) -> dict:
+    """turn_mode=sarvam_vad: optional tuning of Sarvam's own end-of-speech detection (unset = Sarvam's defaults)."""
+    if s.turn_mode != "sarvam_vad":
+        return {}
+    out = {}
+    if s.sarvam_vad_silence_ms > 0:
+        out["silence_duration_ms"] = s.sarvam_vad_silence_ms
+    if 0 < s.sarvam_vad_threshold < 1:
+        out["threshold"] = s.sarvam_vad_threshold
+    return out
+
+
+def make_tts(s: Settings, language: str = "hi"):
+    from pipecat.services.sarvam.tts import SarvamTTSService
+
+    return SarvamTTSService(api_key=s.sarvam_api_key.get_secret_value(), sample_rate=s.audio_rate,
+                            settings=SarvamTTSService.Settings(model=s.sarvam_tts_model, voice=_speaker(s, language),
+                                                               language=TTS_LANG.get(language, Language.EN_IN),
+                                                               pace=s.sarvam_pace))
+
+
+def _speaker(s: Settings, language: str) -> str:
+    speakers = s.speakers
+    return speakers.get(language) or speakers.get("en") or next(iter(speakers.values()))
+
+
+def tts_switch(s: Settings):
+    """Before a sentence in another language: change the voice and language without reconnecting."""
+    from pipecat.services.sarvam.tts import SarvamTTSService
+
+    def switch(language: str):
+        return TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(voice=_speaker(s, language),
+                                                                     language=TTS_LANG.get(language, Language.EN_IN)))
+
+    return switch
+
+
+def make_filter(s: Settings):
+    if s.noise_filter == "rnnoise":
+        from pipecat.audio.filters.rnnoise_filter import RNNoiseFilter
+
+        return RNNoiseFilter()
+    if s.noise_filter == "hush":
+        from voice_agent.hush import HushFilter
+
+        return HushFilter(s.hush_lib_path, s.hush_model_path)
+    if s.noise_filter == "krisp":
+        from pipecat.audio.filters.krisp_viva_filter import KrispVivaFilter
+
+        return KrispVivaFilter()  # needs KRISP_VIVA_FILTER_MODEL_PATH and KRISP_VIVA_API_KEY (a Krisp licence)
+    return None
+
+
+def make_turn_strategies(s: Settings, smart_turn=None) -> UserTurnStrategies:
+    interrupt = s.barge_in == "pipecat"  # classify: TurnTaker decides; pipecat: any speech stops the agent at once
+    if s.turn_mode == "sarvam_vad":
+        return UserTurnStrategies(start=[ExternalUserTurnStartStrategy(enable_interruptions=interrupt)],
+                                  stop=[ExternalUserTurnStopStrategy(timeout=0.2)])
+    start = [VADUserTurnStartStrategy(enable_interruptions=interrupt),
+             TranscriptionUserTurnStartStrategy(enable_interruptions=interrupt)]
+    if s.turn_mode == "silence":
+        stop = [SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=max(0.1, s.end_silence_ms / 1000 - VAD_STOP_SECS))]
+    else:
+        from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
+        from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+
+        analyzer = smart_turn or LocalSmartTurnAnalyzerV3(
+            params=SmartTurnParams(stop_secs=(s.smart_turn_stop_ms or s.incomplete_wait_ms) / 1000))
+        stop = [TurnAnalyzerUserTurnStopStrategy(turn_analyzer=analyzer)]
+    return UserTurnStrategies(start=start, stop=stop)
+
+
+def build(transport, s: Settings, link, ready: dict, mixer, *, stt=None, tts=None, vad=None, smart_turn=None,
+          switch=None) -> tuple[PipelineWorker, TurnTaker]:
+    language = ready.get("language", "hi")
+    stt = stt or make_stt(s)
+    tts = tts or make_tts(s, language)
+    streaming = type(stt).__name__ == "SarvamRealtimeSTTService"
+    turn_taker = TurnTaker(link=link, mixer=mixer, settings=s, vad_stop_secs=VAD_STOP_SECS,
+                           tts_switch=switch if switch is not None else tts_switch(s), barge_mode=s.barge_in,
+                           streaming_stt=streaming, greeting=ready.get("greeting"), session_id=ready.get("session_id", ""))
+    turn_taker._tts_language = language
+    # Silero runs in every mode. With sarvam_vad, Sarvam decides where turns start and end, and Silero is only a sensor:
+    # the caller's loudness (a TV vs the caller), when speech really stopped (timing), noise with no words, and the
+    # VAD frames Pipecat's Sarvam service times its latency from.
+    steps = [transport.input(), VADProcessor(vad_analyzer=vad or make_vad(s)), stt,
+             UserTurnProcessor(user_turn_strategies=make_turn_strategies(s, smart_turn)), turn_taker, tts,
+             transport.output()]
+    worker = PipelineWorker(Pipeline(steps), params=PipelineParams(audio_in_sample_rate=s.audio_rate,
+                                                                   audio_out_sample_rate=s.audio_rate,
+                                                                   enable_metrics=True),
+                            enable_rtvi=False, idle_timeout_secs=None, conversation_id=ready.get("session_id"))
+    return worker, turn_taker

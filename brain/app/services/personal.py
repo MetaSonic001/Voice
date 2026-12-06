@@ -264,35 +264,53 @@ def _listing(items, lang: str, label, noun: str) -> str:
     return _cap(joined)
 
 
-def _accounts(customer: Customer, hint: str, lang: str, default_all: bool = False):
-    """The account(s) the caller means, or a question back when it's unclear. `default_all`: no account named
-    means every account (searches like "was my salary credited", "UPI spend this week")."""
+def pick_accounts(customer: Customer, hint: str, default_all: bool = False) -> tuple[list | None, str, list]:
+    """Which account(s) the caller means, without the wording: (accounts, status, accounts to list in a question).
+    status: ok | which (ask which one) | no_salary (asked for a salary account they don't have) | no_match.
+    `default_all`: no account named means every account (searches like "UPI spend this week")."""
     accounts = customer.accounts
-    listing = _listing(accounts, lang, lambda a: a.type, "account")
     h = hint.strip().lower()
     recognised = (h in ("all", "both", "every", "first", "second", "third") or "salary" in h
                   or any(ch.isdigit() for ch in h) or any(k in h for k in _KNOWN_TYPES))
     if len(accounts) == 1 or h in ("all", "both", "every") or (default_all and not recognised):
-        return accounts, None
+        return accounts, "ok", []
     if not recognised:
-        return None, PersonalAnswer([t("which", lang, n=len(accounts), list=listing)], "clarify")
+        return None, "which", accounts
     digits = "".join(ch for ch in h if ch.isdigit())
     if digits:
         picked = [a for a in accounts if a.number.endswith(digits)]
     elif "salary" in h:
         picked = [a for a in accounts if a.is_salary]
         if not picked:
-            return None, PersonalAnswer([t("no_salary", lang), t("which", lang, n=len(accounts), list=listing)], "clarify")
+            return None, "no_salary", accounts
     elif h in ("first", "second", "third"):
         i = ("first", "second", "third").index(h)
         picked = accounts[i:i + 1]
     else:
         picked = [a for a in accounts if a.type.lower() in h or h in a.type.lower()]
     if not picked:
-        return None, PersonalAnswer([t("no_match", lang, list=listing)], "clarify")
+        return None, "no_match", accounts
     if len(picked) > 1 and h not in ("all", "both"):
-        return None, PersonalAnswer([t("which", lang, n=len(picked), list=_listing(picked, lang, lambda a: a.type, "account"))], "clarify")
-    return picked, None
+        return None, "which", picked
+    return picked, "ok", []
+
+
+def account_listing(accounts: list, lang: str) -> str:
+    """"the first is your Value account ending 4521, and the second ..." for a which-account question."""
+    return _listing(accounts, lang, lambda a: a.type, "account")
+
+
+def _accounts(customer: Customer, hint: str, lang: str, default_all: bool = False):
+    """The account(s) the caller means, or a question back when it's unclear (the wording for pick_accounts)."""
+    picked, status, listed = pick_accounts(customer, hint, default_all)
+    if status == "ok":
+        return picked, None
+    listing = account_listing(listed, lang)
+    if status == "which":
+        return None, PersonalAnswer([t("which", lang, n=len(listed), list=listing)], "clarify")
+    if status == "no_salary":
+        return None, PersonalAnswer([t("no_salary", lang), t("which", lang, n=len(listed), list=listing)], "clarify")
+    return None, PersonalAnswer([t("no_match", lang, list=listing)], "clarify")
 
 
 def _pick(items: list, hint: str, lang: str, what: tuple, label, keys) -> tuple[list | None, PersonalAnswer | None]:

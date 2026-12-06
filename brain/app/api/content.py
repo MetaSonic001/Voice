@@ -148,3 +148,139 @@ def reference():
         "tests": {"smoke": _pack("smoke"), "regression": _pack("regression"),
                   "golden_count": len(yaml.safe_load(golden.read_text(encoding="utf-8")) or []) if golden.is_file() else 0},
     }
+
+
+# ───────── the journey platform (ADR 0035): tests, simulation, the code comparison, routing, copilot, requests ─────────
+
+class RunTests(BaseModel):
+    journey: str | None = Field(None, max_length=60, description="one journey's tests; none = all (kept as evidence)")
+
+
+@router.post("/tests/run")
+async def run_tests(body: RunTests, c: Container = Depends(container)):
+    """Run the saved tests on the draft as it is now (synthetic customers, actions simulated, no LLM)."""
+    return await asyncio.to_thread(_releases(c).run_tests, body.journey)
+
+
+class Simulate(BaseModel):
+    journey: str = Field(max_length=60)
+    caller: str = Field("9000000101", max_length=20)
+    language: str = Field("en", max_length=20)
+    request: dict | None = Field(None, description="the first turn: the request as understood (topic, detail, account...)")
+    reply: str = Field("", max_length=500, description="later turns: what the caller says back")
+    run: dict | None = Field(None, description="the `run` the last turn returned (the question waiting)")
+
+
+@router.post("/simulate")
+async def simulate(body: Simulate, c: Container = Depends(container)):
+    """One turn of a test conversation on the draft, with the trace of every step and rule."""
+    from app.services import flowtests
+
+    catalog = await asyncio.to_thread(_releases(c).draft_catalog)
+    return await asyncio.to_thread(flowtests.simulate, catalog, c.bank, c.settings.demo_today, body.journey, body.caller,
+                                   body.language, body.request, body.reply, body.run)
+
+
+class Journey(BaseModel):
+    journey: str = Field(max_length=60)
+
+
+@router.post("/parity")
+async def parity(body: Journey, c: Container = Depends(container)):
+    """The draft flow vs the code, on every demo caller x request x language (the migration check)."""
+    return await asyncio.to_thread(_releases(c).parity, body.journey)
+
+
+class RoutingCheck(BaseModel):
+    intents: list[str] | None = Field(None, max_length=40)
+    limit: int = Field(20, ge=1, le=60, description="examples to run (each is one LLM call)")
+
+
+@router.post("/intents/check")
+async def check_routing(body: RoutingCheck, c: Container = Depends(container)):
+    """Run intent examples through the real understanding step on the draft and report which intent each reached.
+    Uses the LLM: one call per example (at most `limit`)."""
+    from app.services import content as catalogue
+    from app.services.runtime import match_intent
+
+    catalog = await asyncio.to_thread(_releases(c).draft_catalog, True)  # as a preview: draft intents count as live
+    todo = [(iid, lang, ex) for iid, it in catalog.intents.items() if not body.intents or iid in body.intents
+            for lang, examples in (it.get("examples") or {}).items() for ex in examples][:body.limit]
+    catalogue.use(catalog)
+    results = []
+    try:
+        for iid, lang, example in todo:
+            try:
+                u, meta = await c.conversation.understand(example, [])
+                got = match_intent(u, meta, catalog)
+                results.append({"intent": iid, "language": lang, "example": example, "got": got, "ok": got == iid})
+            except Exception as e:  # one failure (a rate limit) must not lose the rest
+                results.append({"intent": iid, "language": lang, "example": example, "got": "", "ok": False,
+                                "error": type(e).__name__})
+    finally:
+        catalogue.use(None)
+    return {"checked": len(results), "right": sum(x["ok"] for x in results), "results": results}
+
+
+@router.post("/copilot/review")
+async def copilot_review(body: Journey, c: Container = Depends(container)):
+    """The AI reviewer: missing branches, untested paths, unclear wording, open questions, proposed tests (one LLM call)."""
+    from app.services import copilot
+
+    catalog = await asyncio.to_thread(_releases(c).draft_catalog)
+    try:
+        return await copilot.review(c.llm, c.settings.answer_model, catalog, body.journey)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+class Brief(BaseModel):
+    brief: str = Field(min_length=20, max_length=2000)
+    domain: str = Field("", max_length=60)
+
+
+@router.post("/copilot/draft")
+async def copilot_draft(body: Brief, c: Container = Depends(container)):
+    """The AI drafter: a proposed journey (a change set to accept or edit), checked by code first (one LLM call)."""
+    from app.services import copilot
+
+    catalog = await asyncio.to_thread(_releases(c).draft_catalog)
+    return await copilot.draft(c.llm, c.settings.answer_model, catalog, body.brief, body.domain)
+
+
+@router.get("/requests")
+async def list_requests(journey: str | None = None, c: Container = Depends(container)):
+    return await asyncio.to_thread(_releases(c).requests, journey)
+
+
+class NewRequest(BaseModel):
+    journey: str = Field("", max_length=60)
+    step: str = Field("", max_length=60)
+    need: str = Field(min_length=10, max_length=2000)
+    sample: str = Field("", max_length=4000)
+    expected: str = Field("", max_length=2000)
+    missing: str = Field("", max_length=1000)
+    author: str = Field("", max_length=80)
+
+
+@router.post("/requests")
+async def add_request(body: NewRequest, c: Container = Depends(container)):
+    """Ask engineering for something the platform can't do yet; it stays visible on the journey."""
+    try:
+        return await asyncio.to_thread(_releases(c).request_add, body.model_dump(), body.author)
+    except ReleaseError as e:
+        return _error(e)
+
+
+class RequestStatus(BaseModel):
+    status: str
+    note: str = Field("", max_length=2000)
+    author: str = Field("", max_length=80)
+
+
+@router.patch("/requests/{request_id}")
+async def update_request(request_id: int, body: RequestStatus, c: Container = Depends(container)):
+    try:
+        return await asyncio.to_thread(_releases(c).request_update, request_id, body.status, body.note, body.author)
+    except ReleaseError as e:
+        return _error(e)

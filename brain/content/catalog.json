@@ -869,6 +869,1511 @@
    ]
   }
  ],
+ "flows": {
+  "balance": {
+   "id": "balance",
+   "name": "Balance and money on hold",
+   "status": "enabled",
+   "mode": "legacy",
+   "hook": "personal",
+   "description": "A verified caller asks for their balance, what they can use now, or why money is on hold. Mirrors the code-managed answers exactly; compare it on calls (shadow) before letting it answer.",
+   "entry": [
+    {
+     "label": "Balance questions",
+     "when": [
+      {
+       "field": "request.topic",
+       "op": "is",
+       "value": "balance"
+      }
+     ]
+    },
+    {
+     "label": "Why is money on hold",
+     "when": [
+      {
+       "field": "request.topic",
+       "op": "is",
+       "value": "transactions"
+      },
+      {
+       "field": "request.detail",
+       "op": "is",
+       "value": "hold_why"
+      }
+     ]
+    }
+   ],
+   "start": "lookup",
+   "steps": {
+    "lookup": {
+     "id": "lookup",
+     "type": "use",
+     "label": "Get the caller's balances",
+     "capability": "account_balances",
+     "args": {
+      "account": "request.account",
+      "amount": "request.amount"
+     },
+     "save_as": "bal",
+     "next": "route"
+    },
+    "route": {
+     "id": "route",
+     "type": "branch",
+     "label": "What did the caller ask, and what did the bank return?",
+     "rules": [
+      {
+       "label": "Caller asked why money is on hold",
+       "when": [
+        {
+         "field": "request.detail",
+         "op": "is",
+         "value": "hold_why"
+        }
+       ],
+       "next": "hold_why"
+      },
+      {
+       "label": "Not clear which account",
+       "when": [
+        {
+         "field": "bal.status",
+         "op": "is",
+         "value": "which"
+        }
+       ],
+       "next": "ask_which"
+      },
+      {
+       "label": "Asked for a salary account they don't have",
+       "when": [
+        {
+         "field": "bal.status",
+         "op": "is",
+         "value": "no_salary"
+        }
+       ],
+       "next": "no_salary"
+      },
+      {
+       "label": "No account matches what they said",
+       "when": [
+        {
+         "field": "bal.status",
+         "op": "is",
+         "value": "no_match"
+        }
+       ],
+       "next": "no_match"
+      },
+      {
+       "label": "Caller asked what they can use right now",
+       "when": [
+        {
+         "field": "request.detail",
+         "op": "is",
+         "value": "available_only"
+        }
+       ],
+       "next": "each_available"
+      }
+     ],
+     "else": "each_balance"
+    },
+    "each_balance": {
+     "id": "each_balance",
+     "type": "each",
+     "label": "For each account asked about",
+     "list": "bal.accounts",
+     "as": "account",
+     "do": "balance_line",
+     "next": "done"
+    },
+    "balance_line": {
+     "id": "balance_line",
+     "type": "say",
+     "label": "Say the balance",
+     "response": "bank.balance",
+     "values": {
+      "acct": "phrase:account_label",
+      "amt": "account.balance"
+     },
+     "next": "has_hold"
+    },
+    "has_hold": {
+     "id": "has_hold",
+     "type": "branch",
+     "label": "Is any of it on hold?",
+     "rules": [
+      {
+       "label": "Money on hold",
+       "when": [
+        {
+         "field": "account.has_hold",
+         "op": "is_true"
+        }
+       ],
+       "next": "hold_line"
+      }
+     ],
+     "else": null
+    },
+    "hold_line": {
+     "id": "hold_line",
+     "type": "say",
+     "label": "Explain the hold and the usable amount",
+     "response": "bank.balance_hold",
+     "values": {
+      "hold": "account.hold_amount",
+      "reason": "account.hold_reason",
+      "avail": "account.available"
+     },
+     "next": null
+    },
+    "each_available": {
+     "id": "each_available",
+     "type": "each",
+     "label": "For each account asked about",
+     "list": "bal.accounts",
+     "as": "account",
+     "do": "avail_route",
+     "next": "done"
+    },
+    "avail_route": {
+     "id": "avail_route",
+     "type": "branch",
+     "label": "Can the caller use this money?",
+     "rules": [
+      {
+       "label": "Inactive account",
+       "when": [
+        {
+         "field": "account.inactive",
+         "op": "is_true"
+        }
+       ],
+       "next": "avail_inactive"
+      },
+      {
+       "label": "Money on hold",
+       "when": [
+        {
+         "field": "account.has_hold",
+         "op": "is_true"
+        }
+       ],
+       "next": "avail_hold"
+      }
+     ],
+     "else": "avail_line"
+    },
+    "avail_inactive": {
+     "id": "avail_inactive",
+     "type": "say",
+     "label": "Warn the account is inactive",
+     "response": "bank.avail_inactive",
+     "values": {
+      "acct": "phrase:account_label",
+      "avail": "account.available"
+     },
+     "next": null
+    },
+    "avail_hold": {
+     "id": "avail_hold",
+     "type": "say",
+     "label": "Say the available amount after the hold",
+     "response": "bank.avail_after_hold",
+     "values": {
+      "acct": "phrase:account_label",
+      "bal": "account.balance",
+      "hold": "account.hold_amount",
+      "reason": "account.hold_reason",
+      "avail": "account.available"
+     },
+     "next": null
+    },
+    "avail_line": {
+     "id": "avail_line",
+     "type": "say",
+     "label": "Say the available amount",
+     "response": "bank.avail_line",
+     "values": {
+      "acct": "phrase:account_label",
+      "avail": "account.available"
+     },
+     "next": null
+    },
+    "ask_which": {
+     "id": "ask_which",
+     "type": "say",
+     "label": "Ask which account",
+     "response": "bank.which",
+     "values": {
+      "n": "bal.choices_count",
+      "list": "bal.choices"
+     },
+     "next": "clarify"
+    },
+    "no_salary": {
+     "id": "no_salary",
+     "type": "say",
+     "label": "Say there is no salary account",
+     "response": "bank.no_salary",
+     "values": {},
+     "next": "ask_which"
+    },
+    "no_match": {
+     "id": "no_match",
+     "type": "say",
+     "label": "Say nothing matches, list the accounts",
+     "response": "bank.no_match",
+     "values": {
+      "list": "bal.choices"
+     },
+     "next": "clarify"
+    },
+    "hold_why": {
+     "id": "hold_why",
+     "type": "branch",
+     "label": "Which hold does the caller mean?",
+     "rules": [
+      {
+       "label": "The hold they mean is clear",
+       "when": [
+        {
+         "field": "bal.hold_match",
+         "op": "exists"
+        }
+       ],
+       "next": "hold_what"
+      },
+      {
+       "label": "No money on hold anywhere",
+       "when": [
+        {
+         "field": "bal.holds_count",
+         "op": "is",
+         "value": 0
+        }
+       ],
+       "next": "no_hold"
+      }
+     ],
+     "else": "several_holds"
+    },
+    "hold_what": {
+     "id": "hold_what",
+     "type": "say",
+     "label": "Explain the hold",
+     "response": "bank.hold_what",
+     "values": {
+      "hold": "bal.hold_match.hold_amount",
+      "reason": "bal.hold_match.hold_reason",
+      "acct": "phrase:account_name@bal.hold_match",
+      "avail": "bal.hold_match.available"
+     },
+     "next": "done"
+    },
+    "no_hold": {
+     "id": "no_hold",
+     "type": "say",
+     "label": "Say there is no hold",
+     "response": "bank.no_hold_any",
+     "values": {},
+     "next": "done",
+     "discloses": [
+      "bal.all_accounts"
+     ]
+    },
+    "several_holds": {
+     "id": "several_holds",
+     "type": "legacy",
+     "label": "Several holds and no amount said: the code lists them",
+     "next": null
+    },
+    "done": {
+     "id": "done",
+     "type": "end",
+     "label": "Answered",
+     "outcome": "answered",
+     "next": null
+    },
+    "clarify": {
+     "id": "clarify",
+     "type": "end",
+     "label": "Waiting for which account",
+     "outcome": "clarify",
+     "next": null
+    }
+   },
+   "order": [
+    "lookup",
+    "route",
+    "each_balance",
+    "balance_line",
+    "has_hold",
+    "hold_line",
+    "each_available",
+    "avail_route",
+    "avail_inactive",
+    "avail_hold",
+    "avail_line",
+    "ask_which",
+    "no_salary",
+    "no_match",
+    "hold_why",
+    "hold_what",
+    "no_hold",
+    "several_holds",
+    "done",
+    "clarify"
+   ]
+  },
+  "block": {
+   "id": "block",
+   "name": "Block a card",
+   "status": "enabled",
+   "mode": "legacy",
+   "hook": "",
+   "description": "An authored version of blocking a card: asks temporary or permanent, confirms, then blocks. Runs in draft tests only (no hook into calls yet): the code-managed journey handles real calls.",
+   "entry": [],
+   "start": "how",
+   "steps": {
+    "how": {
+     "id": "how",
+     "type": "branch",
+     "label": "Did the caller say temporary or permanent?",
+     "rules": [
+      {
+       "label": "Said temporary",
+       "when": [
+        {
+         "field": "request.block",
+         "op": "is",
+         "value": "temporary"
+        }
+       ],
+       "next": "plan"
+      },
+      {
+       "label": "Said permanent",
+       "when": [
+        {
+         "field": "request.block",
+         "op": "is",
+         "value": "permanent"
+        }
+       ],
+       "next": "plan"
+      }
+     ],
+     "else": "ask_type"
+    },
+    "ask_type": {
+     "id": "ask_type",
+     "type": "ask",
+     "label": "Ask temporary or permanent",
+     "response": "journey.block_type_q",
+     "values": {},
+     "expect": "choice",
+     "save_as": "type",
+     "reprompt": "journey.block_type_again",
+     "choices": [
+      {
+       "id": "temporary",
+       "label": "Temporarily",
+       "words": {
+        "en": [
+         "temporary",
+         "temporarily",
+         "for now",
+         "for a while"
+        ],
+        "hi": [
+         "अस्थायी",
+         "टेम्पररी",
+         "अभी के लिए"
+        ],
+        "hinglish": [
+         "temporary",
+         "temporarily",
+         "abhi ke liye",
+         "kuch time"
+        ]
+       }
+      },
+      {
+       "id": "permanent",
+       "label": "Permanently",
+       "words": {
+        "en": [
+         "permanent",
+         "permanently",
+         "for good",
+         "new card",
+         "replace"
+        ],
+        "hi": [
+         "स्थायी",
+         "परमानेंट",
+         "हमेशा",
+         "नया कार्ड"
+        ],
+        "hinglish": [
+         "permanent",
+         "permanently",
+         "hamesha",
+         "naya card"
+        ]
+       }
+      }
+     ],
+     "on": {
+      "temporary": "plan_temp",
+      "permanent": "plan_perm",
+      "no": "cancelled",
+      "unclear": "to_cards_team"
+     },
+     "next": null
+    },
+    "plan": {
+     "id": "plan",
+     "type": "use",
+     "label": "Plan the change",
+     "capability": "card_plan",
+     "args": {
+      "type": "=block",
+      "card": "request.card",
+      "card_last4": "request.card_last4",
+      "block": "request.block"
+     },
+     "save_as": "plan",
+     "next": "ready"
+    },
+    "plan_temp": {
+     "id": "plan_temp",
+     "type": "use",
+     "label": "Plan a temporary block",
+     "capability": "card_plan",
+     "args": {
+      "type": "=block",
+      "card": "request.card",
+      "card_last4": "request.card_last4",
+      "block": "=temporary"
+     },
+     "save_as": "plan",
+     "next": "ready"
+    },
+    "plan_perm": {
+     "id": "plan_perm",
+     "type": "use",
+     "label": "Plan a permanent block",
+     "capability": "card_plan",
+     "args": {
+      "type": "=block",
+      "card": "request.card",
+      "card_last4": "request.card_last4",
+      "block": "=permanent"
+     },
+     "save_as": "plan",
+     "next": "ready"
+    },
+    "ready": {
+     "id": "ready",
+     "type": "branch",
+     "label": "Can it be done?",
+     "rules": [
+      {
+       "label": "Temporary block ready",
+       "when": [
+        {
+         "field": "plan.status",
+         "op": "is",
+         "value": "ready"
+        },
+        {
+         "field": "plan.action",
+         "op": "is",
+         "value": "temp_block"
+        }
+       ],
+       "next": "confirm_temp"
+      },
+      {
+       "label": "Permanent block ready",
+       "when": [
+        {
+         "field": "plan.status",
+         "op": "is",
+         "value": "ready"
+        },
+        {
+         "field": "plan.action",
+         "op": "is",
+         "value": "block"
+        }
+       ],
+       "next": "confirm_perm"
+      }
+     ],
+     "else": "cannot"
+    },
+    "confirm_temp": {
+     "id": "confirm_temp",
+     "type": "ask",
+     "label": "Confirm the temporary block",
+     "response": "card.confirm_temp_block_asked",
+     "values": {
+      "card": "plan.card_label"
+     },
+     "expect": "yes_no",
+     "confirms": "card_change",
+     "on": {
+      "yes": "change",
+      "no": "cancelled",
+      "unclear": "to_cards_team"
+     },
+     "next": null
+    },
+    "confirm_perm": {
+     "id": "confirm_perm",
+     "type": "ask",
+     "label": "Confirm the permanent block (can't be undone)",
+     "response": "card.confirm_block",
+     "values": {
+      "card": "plan.card_label"
+     },
+     "expect": "yes_no",
+     "confirms": "card_change",
+     "on": {
+      "yes": "change",
+      "no": "cancelled",
+      "unclear": "to_cards_team"
+     },
+     "next": null
+    },
+    "change": {
+     "id": "change",
+     "type": "use",
+     "label": "Block the card",
+     "capability": "card_change",
+     "args": {
+      "plan": "plan.plan"
+     },
+     "save_as": "chg",
+     "next": "result"
+    },
+    "result": {
+     "id": "result",
+     "type": "branch",
+     "label": "Did the bank confirm it?",
+     "rules": [
+      {
+       "label": "Done",
+       "when": [
+        {
+         "field": "chg.status",
+         "op": "is",
+         "value": "done"
+        }
+       ],
+       "next": "done_msg"
+      }
+     ],
+     "else": "failed_msg"
+    },
+    "done_msg": {
+     "id": "done_msg",
+     "type": "say",
+     "label": "Say it's done, with the reference",
+     "field": "chg.message",
+     "next": "done"
+    },
+    "failed_msg": {
+     "id": "failed_msg",
+     "type": "say",
+     "label": "Say it didn't go through",
+     "field": "chg.message",
+     "next": "to_cards_team"
+    },
+    "cannot": {
+     "id": "cannot",
+     "type": "say",
+     "label": "Say why it can't be done (or ask which card)",
+     "field": "plan.message",
+     "next": "end_cannot"
+    },
+    "cancelled": {
+     "id": "cancelled",
+     "type": "say",
+     "label": "Nothing done",
+     "response": "journey.cancelled",
+     "values": {},
+     "next": "end_cancelled"
+    },
+    "to_cards_team": {
+     "id": "to_cards_team",
+     "type": "handover",
+     "label": "Offer the card team",
+     "department": "credit_cards",
+     "ask_first": true,
+     "reason": "card block could not be completed on the call",
+     "next": null
+    },
+    "done": {
+     "id": "done",
+     "type": "end",
+     "label": "Blocked",
+     "outcome": "action_done",
+     "next": null
+    },
+    "end_cancelled": {
+     "id": "end_cancelled",
+     "type": "end",
+     "label": "Cancelled",
+     "outcome": "cancelled",
+     "next": null
+    },
+    "end_cannot": {
+     "id": "end_cannot",
+     "type": "end",
+     "label": "Not possible or needs the card",
+     "outcome": "clarify",
+     "next": null
+    }
+   },
+   "order": [
+    "how",
+    "ask_type",
+    "plan",
+    "plan_temp",
+    "plan_perm",
+    "ready",
+    "confirm_temp",
+    "confirm_perm",
+    "change",
+    "result",
+    "done_msg",
+    "failed_msg",
+    "cannot",
+    "cancelled",
+    "to_cards_team",
+    "done",
+    "end_cancelled",
+    "end_cannot"
+   ]
+  }
+ },
+ "phrases": {
+  "account_label": {
+   "id": "account_label",
+   "name": "Account label",
+   "about": "How an account is named in an answer. Used inside balance and available-amount sentences.",
+   "subject": "account",
+   "variants": [
+    {
+     "label": "The caller called it their salary account, and it is",
+     "when": [
+      {
+       "field": "request.account",
+       "op": "is",
+       "value": "salary"
+      },
+      {
+       "field": "account.is_salary",
+       "op": "is_true"
+      }
+     ],
+     "response": "bank.acct_salary",
+     "values": {
+      "type": "account.type",
+      "l4": "account.last4"
+     }
+    }
+   ],
+   "default": {
+    "label": "Any other account",
+    "response": "bank.acct",
+    "values": {
+     "type": "account.type",
+     "l4": "account.last4"
+    }
+   },
+   "code_rule": "In code-managed journeys the same rule is fixed in personal._acct."
+  },
+  "account_name": {
+   "id": "account_name",
+   "name": "Account name (plain)",
+   "about": "The account's type and last 4 digits, without the salary wording. Used when explaining a hold.",
+   "subject": "account",
+   "variants": [],
+   "default": {
+    "label": "Always",
+    "response": "bank.acct",
+    "values": {
+     "type": "account.type",
+     "l4": "account.last4"
+    }
+   }
+  }
+ },
+ "intents": {
+  "unknown_payment": {
+   "id": "unknown_payment",
+   "name": "Payment I don't recognise",
+   "journey": "unknown_payment",
+   "recognition": "code",
+   "status": "enabled",
+   "match": {
+    "risk": "unrecognised_debit"
+   },
+   "description": "The caller reports money taken that they didn't do.",
+   "examples": {
+    "en": [
+     "I didn't make this payment",
+     "Someone took 5000 from my account"
+    ],
+    "hi": [
+     "मेरे अकाउंट से पैसे कट गए, मैंने नहीं किया"
+    ],
+    "hinglish": [
+     "Mere account se paise kat gaye, maine nahi kiya"
+    ]
+   }
+  },
+  "lost_card": {
+   "id": "lost_card",
+   "name": "Lost or stolen card",
+   "journey": "lost_card",
+   "recognition": "code",
+   "status": "enabled",
+   "match": {
+    "risk": "lost_card"
+   },
+   "description": "The caller's card is lost or stolen.",
+   "examples": {
+    "en": [
+     "I lost my debit card",
+     "My credit card was stolen"
+    ],
+    "hi": [
+     "मेरा कार्ड खो गया है"
+    ],
+    "hinglish": [
+     "Mera card kho gaya hai"
+    ]
+   }
+  },
+  "shared_otp": {
+   "id": "shared_otp",
+   "name": "Shared an OTP or PIN",
+   "journey": "otp_shared",
+   "recognition": "code",
+   "status": "enabled",
+   "match": {
+    "risk": "otp_shared"
+   },
+   "description": "The caller gave a code to someone.",
+   "examples": {
+    "en": [
+     "I shared my OTP with someone on the phone"
+    ],
+    "hi": [
+     "मैंने OTP किसी को बता दिया"
+    ],
+    "hinglish": [
+     "Maine OTP kisi ko bata diya"
+    ]
+   }
+  },
+  "hold_question": {
+   "id": "hold_question",
+   "name": "Why is money on hold",
+   "journey": "balance",
+   "recognition": "code",
+   "status": "enabled",
+   "match": {
+    "kind": "personal",
+    "topic": "transactions",
+    "detail": [
+     "hold_why",
+     "hold_check"
+    ]
+   },
+   "description": "The caller asks why an amount is held, or whether it was deducted.",
+   "examples": {
+    "en": [
+     "Why is 2500 on hold?",
+     "Has that 2,500 been deducted?"
+    ],
+    "hi": [
+     "2500 होल्ड पर क्यों है?"
+    ],
+    "hinglish": [
+     "2500 hold par kyun hai?"
+    ]
+   }
+  },
+  "balance": {
+   "id": "balance",
+   "name": "Check my balance",
+   "journey": "balance",
+   "recognition": "code",
+   "status": "enabled",
+   "match": {
+    "kind": "personal",
+    "topic": "balance"
+   },
+   "description": "The caller asks for their balance or what they can use now.",
+   "examples": {
+    "en": [
+     "What is my balance?",
+     "How much can I use right now?",
+     "Balance in my salary account"
+    ],
+    "hi": [
+     "मेरा बैलेंस कितना है?"
+    ],
+    "hinglish": [
+     "Mera balance kitna hai?"
+    ]
+   }
+  },
+  "transactions": {
+   "id": "transactions",
+   "name": "My transactions",
+   "journey": "transactions",
+   "recognition": "code",
+   "status": "enabled",
+   "match": {
+    "kind": "personal",
+    "topic": "transactions"
+   },
+   "description": "The caller asks about payments in or out of their account.",
+   "examples": {
+    "en": [
+     "Show my last five transactions",
+     "Was my salary credited?"
+    ],
+    "hi": [
+     "मेरे पिछले पांच ट्रांज़ैक्शन बताइए"
+    ],
+    "hinglish": [
+     "Mere last 5 transactions batao"
+    ]
+   }
+  },
+  "card_block": {
+   "id": "card_block",
+   "name": "Block my card",
+   "journey": "block",
+   "recognition": "code",
+   "status": "enabled",
+   "match": {
+    "kind": "action",
+    "action": "block"
+   },
+   "description": "The caller wants a card blocked.",
+   "examples": {
+    "en": [
+     "Block my credit card",
+     "Please block my debit card temporarily"
+    ],
+    "hi": [
+     "मेरा कार्ड ब्लॉक कर दीजिए"
+    ],
+    "hinglish": [
+     "Mera card block kar do"
+    ]
+   }
+  },
+  "card_unblock": {
+   "id": "card_unblock",
+   "name": "Unblock my card",
+   "journey": "block",
+   "recognition": "code",
+   "status": "enabled",
+   "match": {
+    "kind": "action",
+    "action": "unblock"
+   },
+   "description": "The caller wants a card unblocked.",
+   "examples": {
+    "en": [
+     "Unblock my card"
+    ],
+    "hi": [
+     "मेरा कार्ड अनब्लॉक कर दीजिए"
+    ],
+    "hinglish": [
+     "Mera card unblock kar do"
+    ]
+   }
+  },
+  "card_settings": {
+   "id": "card_settings",
+   "name": "Card settings",
+   "journey": "controls",
+   "recognition": "code",
+   "status": "enabled",
+   "match": {
+    "kind": "action",
+    "action": "controls"
+   },
+   "description": "Turn online, shop, ATM, tap or international payments on or off.",
+   "examples": {
+    "en": [
+     "Turn off international payments on my card"
+    ],
+    "hi": [
+     "मेरे कार्ड पर ऑनलाइन पेमेंट बंद कर दीजिए"
+    ],
+    "hinglish": [
+     "Card pe online payment band kar do"
+    ]
+   }
+  },
+  "complaint": {
+   "id": "complaint",
+   "name": "Complaint or dispute",
+   "journey": "raise_ticket",
+   "recognition": "code",
+   "status": "enabled",
+   "match": {
+    "kind": "issue"
+   },
+   "description": "Something went wrong: ATM cash, failed payment...",
+   "examples": {
+    "en": [
+     "The ATM didn't give me cash but money was debited"
+    ],
+    "hi": [
+     "ATM से पैसे नहीं निकले लेकिन कट गए"
+    ],
+    "hinglish": [
+     "ATM se paise nahi nikle par kat gaye"
+    ]
+   }
+  },
+  "talk_to_person": {
+   "id": "talk_to_person",
+   "name": "Talk to a person",
+   "journey": "transfer",
+   "recognition": "code",
+   "status": "enabled",
+   "match": {
+    "kind": "human"
+   },
+   "description": "The caller asks for a human.",
+   "examples": {
+    "en": [
+     "Connect me to an agent",
+     "I want to talk to a person"
+    ],
+    "hi": [
+     "किसी इंसान से बात कराइए"
+    ],
+    "hinglish": [
+     "Kisi agent se baat karao"
+    ]
+   }
+  },
+  "product_question": {
+   "id": "product_question",
+   "name": "Product question",
+   "journey": "kb_answer",
+   "recognition": "code",
+   "status": "enabled",
+   "match": {
+    "kind": "general"
+   },
+   "description": "Rates, fees, features: answered from the documents.",
+   "examples": {
+    "en": [
+     "What is the FD rate for senior citizens?"
+    ],
+    "hi": [
+     "FD पर कितना ब्याज मिलता है?"
+    ],
+    "hinglish": [
+     "FD ka rate kya hai?"
+    ]
+   }
+  },
+  "open_account": {
+   "id": "open_account",
+   "name": "Open an account",
+   "journey": "lead",
+   "recognition": "code",
+   "status": "enabled",
+   "match": {
+    "kind": "new_customer"
+   },
+   "description": "A new customer wants an account or product.",
+   "examples": {
+    "en": [
+     "I want to open a savings account"
+    ],
+    "hi": [
+     "मुझे नया अकाउंट खोलना है"
+    ],
+    "hinglish": [
+     "Mujhe naya account kholna hai"
+    ]
+   }
+  },
+  "small_talk": {
+   "id": "small_talk",
+   "name": "Greeting or thanks",
+   "journey": "greeting",
+   "recognition": "code",
+   "status": "enabled",
+   "match": {
+    "kind": "smalltalk"
+   },
+   "description": "Hello, thanks, bye.",
+   "examples": {
+    "en": [
+     "Hello",
+     "Thank you"
+    ],
+    "hi": [
+     "नमस्ते",
+     "धन्यवाद"
+    ],
+    "hinglish": [
+     "Namaste",
+     "Thank you"
+    ]
+   }
+  },
+  "out_of_scope": {
+   "id": "out_of_scope",
+   "name": "Not about the bank",
+   "journey": "cant_help",
+   "recognition": "code",
+   "status": "enabled",
+   "match": {
+    "kind": "out_of_scope"
+   },
+   "description": "Anything the bank doesn't do.",
+   "examples": {
+    "en": [
+     "Who won the cricket match?"
+    ],
+    "hi": [
+     "आज मौसम कैसा है?"
+    ],
+    "hinglish": [
+     "Aaj weather kaisa hai?"
+    ]
+   }
+  }
+ },
+ "patterns": {
+  "interruption": {
+   "id": "interruption",
+   "name": "Caller speaks over the agent",
+   "what": "The agent stops talking as soon as the caller speaks, and listens. What it was saying is not repeated unless asked.",
+   "where": "voice/session.py, voice/turntaking.py",
+   "responses": [],
+   "settings": {
+    "Stops when the caller speaks": "yes",
+    "Ignores coughs and short noises": "yes"
+   },
+   "override": "Not per journey: the same for every call."
+  },
+  "clarification": {
+   "id": "clarification",
+   "name": "Didn't understand the caller",
+   "what": "Asks the caller to say it again; the second time offers a person.",
+   "where": "voice/session.py",
+   "responses": [
+    "voice.unclear",
+    "voice.unclear_twice"
+   ],
+   "settings": {
+    "Tries before offering a person": "2"
+   },
+   "override": "In an authored journey, a question says it again once (its reprompt wording), then follows 'when the reply isn't clear'."
+  },
+  "topic_switch": {
+   "id": "topic_switch",
+   "name": "Caller asks something else while a question waits",
+   "what": "The waiting question is dropped and the new request is answered. Nothing is done on a yes that came later.",
+   "where": "services/conversation.py",
+   "responses": [],
+   "settings": {
+    "A waiting yes/no question lasts": "5 minutes"
+   },
+   "override": "In an authored journey, a real question while waiting leaves the journey; the conversation answers it."
+  },
+  "several_questions": {
+   "id": "several_questions",
+   "name": "Several questions at once",
+   "what": "Takes them one by one and offers each remaining one (\"Shall I go on to ...?\"), at most twice.",
+   "where": "services/agenda.py",
+   "responses": [
+    "agenda.intro3",
+    "agenda.intro_many",
+    "agenda.next",
+    "agenda.back",
+    "agenda.stopped",
+    "agenda.bye"
+   ],
+   "settings": {
+    "Times a left-over question is offered": "2",
+    "Questions kept per call": "20"
+   },
+   "override": "Not per journey."
+  },
+  "resume": {
+   "id": "resume",
+   "name": "Pick up after verification",
+   "what": "After the keypad code, the question the caller asked before is answered without them repeating it.",
+   "where": "services/agenda.py, services/conversation.py",
+   "responses": [
+    "core.verified"
+   ],
+   "settings": {},
+   "override": "Automatic for journeys that need a verified caller."
+  },
+  "verification": {
+   "id": "verification",
+   "name": "Verify the caller",
+   "what": "Own data and changes need the registered mobile and a code typed on the keypad. The code never goes through speech, the AI or the logs.",
+   "where": "services/auth.py",
+   "responses": [
+    "core.auth_ack",
+    "core.otp_sent",
+    "core.need_mobile",
+    "core.locked"
+   ],
+   "settings": {
+    "Tries before locking": "3"
+   },
+   "override": "Automatic: any journey that uses a capability needing a verified caller gets it before the journey starts."
+  },
+  "handover": {
+   "id": "handover",
+   "name": "Hand over to a person",
+   "what": "An explicit request goes straight through; when the agent proposes a transfer it asks first. Out of hours, a callback is booked. Everything discussed is passed on.",
+   "where": "services/journeys.py, services/desk.py",
+   "responses": [
+    "journey.ask_transfer",
+    "journey.offer_transfer",
+    "journey.connecting",
+    "journey.after_hours",
+    "journey.busy_callback"
+   ],
+   "settings": {
+    "Fraud team": "24x7",
+    "Other teams": "desk hours"
+   },
+   "override": "In an authored journey, a 'hand over' step names the team and whether to ask first."
+  },
+  "language_switch": {
+   "id": "language_switch",
+   "name": "Caller changes language",
+   "what": "Every reply follows the language of the caller's last words (English, Hindi or Hinglish); \"speak in Hindi\" is honoured.",
+   "where": "services/conversation.py",
+   "responses": [],
+   "settings": {},
+   "override": "Not per journey: wording comes from the language files."
+  },
+  "silence": {
+   "id": "silence",
+   "name": "Caller goes quiet",
+   "what": "Asks if they're still there, then ends the call politely.",
+   "where": "voice/session.py",
+   "responses": [
+    "voice.reprompt",
+    "voice.code_reminder",
+    "voice.goodbye"
+   ],
+   "settings": {},
+   "override": "Not per journey."
+  }
+ },
+ "tests": {
+  "balance_all_with_hold": {
+   "id": "balance_all_with_hold",
+   "name": "Balance of every account, one with a hold",
+   "journey": "balance",
+   "critical": true,
+   "caller": "9000000101",
+   "language": "en",
+   "turns": [
+    {
+     "expect": {
+      "outcome": "answered",
+      "responses": [
+       "bank.balance",
+       "bank.balance_hold"
+      ],
+      "says": [
+       "4521",
+       "4512",
+       "2,500",
+       "79,850"
+      ],
+      "disclosed": [
+       "account:4521:balance",
+       "account:4512:balance"
+      ]
+     },
+     "request": {
+      "topic": "balance"
+     }
+    }
+   ]
+  },
+  "balance_salary_named": {
+   "id": "balance_salary_named",
+   "name": "Caller names their salary account",
+   "journey": "balance",
+   "critical": false,
+   "caller": "9000000101",
+   "language": "en",
+   "turns": [
+    {
+     "expect": {
+      "outcome": "answered",
+      "says": [
+       "salary account",
+       "4521"
+      ],
+      "not_says": [
+       "4512"
+      ]
+     },
+     "request": {
+      "topic": "balance",
+      "account": "salary"
+     }
+    }
+   ]
+  },
+  "available_after_hold": {
+   "id": "available_after_hold",
+   "name": "What can I use right now",
+   "journey": "balance",
+   "critical": true,
+   "caller": "9000000101",
+   "language": "en",
+   "turns": [
+    {
+     "expect": {
+      "outcome": "answered",
+      "responses": [
+       "bank.avail_after_hold",
+       "bank.avail_inactive"
+      ],
+      "says": [
+       "79,850"
+      ]
+     },
+     "request": {
+      "topic": "balance",
+      "detail": "available_only"
+     }
+    }
+   ]
+  },
+  "hold_why_one_hold": {
+   "id": "hold_why_one_hold",
+   "name": "Why is money on hold (one hold)",
+   "journey": "balance",
+   "critical": true,
+   "caller": "9000000101",
+   "language": "en",
+   "turns": [
+    {
+     "expect": {
+      "outcome": "answered",
+      "responses": [
+       "bank.hold_what"
+      ],
+      "says": [
+       "2,500",
+       "fuel"
+      ],
+      "disclosed": [
+       "account:4521:balance"
+      ]
+     },
+     "request": {
+      "topic": "transactions",
+      "detail": "hold_why"
+     }
+    }
+   ]
+  },
+  "hold_why_no_hold": {
+   "id": "hold_why_no_hold",
+   "name": "Why is money on hold (there is none)",
+   "journey": "balance",
+   "critical": true,
+   "caller": "9000000102",
+   "language": "en",
+   "turns": [
+    {
+     "expect": {
+      "outcome": "answered",
+      "responses": [
+       "bank.no_hold_any"
+      ],
+      "not_says": [
+       "₹"
+      ]
+     },
+     "request": {
+      "topic": "transactions",
+      "detail": "hold_why"
+     }
+    }
+   ]
+  },
+  "balance_hindi": {
+   "id": "balance_hindi",
+   "name": "Balance in Hindi",
+   "journey": "balance",
+   "critical": false,
+   "caller": "9000000101",
+   "language": "hi",
+   "turns": [
+    {
+     "expect": {
+      "outcome": "answered",
+      "says": [
+       "4521",
+       "2,500"
+      ]
+     },
+     "request": {
+      "topic": "balance"
+     }
+    }
+   ]
+  },
+  "block_temp_yes": {
+   "id": "block_temp_yes",
+   "name": "Temporary block, caller says yes",
+   "journey": "block",
+   "critical": true,
+   "caller": "9000000101",
+   "language": "en",
+   "turns": [
+    {
+     "expect": {
+      "outcome": "clarify",
+      "responses": [
+       "journey.block_type_q"
+      ]
+     },
+     "request": {
+      "card": "credit",
+      "card_last4": "6712"
+     }
+    },
+    {
+     "expect": {
+      "outcome": "confirm",
+      "responses": [
+       "card.confirm_temp_block_asked"
+      ],
+      "says": [
+       "6712"
+      ]
+     },
+     "reply": "temporarily please"
+    },
+    {
+     "expect": {
+      "outcome": "action_done",
+      "capabilities": [
+       "card_change"
+      ],
+      "says": [
+       "SIM-"
+      ]
+     },
+     "reply": "yes"
+    }
+   ]
+  },
+  "block_no": {
+   "id": "block_no",
+   "name": "Caller changes their mind",
+   "journey": "block",
+   "critical": true,
+   "caller": "9000000101",
+   "language": "en",
+   "turns": [
+    {
+     "expect": {
+      "outcome": "confirm",
+      "responses": [
+       "card.confirm_block"
+      ]
+     },
+     "request": {
+      "card": "credit",
+      "card_last4": "6712",
+      "block": "permanent"
+     }
+    },
+    {
+     "expect": {
+      "outcome": "cancelled",
+      "responses": [
+       "journey.cancelled"
+      ],
+      "not_capabilities": [
+       "card_change"
+      ]
+     },
+     "reply": "no, don't"
+    }
+   ]
+  },
+  "block_unclear": {
+   "id": "block_unclear",
+   "name": "Unclear answer twice goes to the card team",
+   "journey": "block",
+   "critical": false,
+   "caller": "9000000101",
+   "language": "en",
+   "turns": [
+    {
+     "expect": {
+      "outcome": "confirm"
+     },
+     "request": {
+      "card": "credit",
+      "card_last4": "6712",
+      "block": "temporary"
+     }
+    },
+    {
+     "expect": {
+      "outcome": "confirm"
+     },
+     "reply": "hmm what"
+    },
+    {
+     "expect": {
+      "handover": "credit_cards",
+      "not_capabilities": [
+       "card_change"
+      ]
+     },
+     "reply": "hmm"
+    }
+   ]
+  }
+ },
  "messages": {
   "core.refuse": {
    "text": "I'm sorry, I don't have the details on that one. I can connect you to a colleague who can help. Shall I?"
@@ -988,7 +2493,9 @@
    "text": "And about the card not working at shops: shop payments are still switched off on it."
   },
   "journey.cancelled": {
-   "text": "No problem, I won't. Is there anything else I can help you with?"
+   "text": "No problem, I won't. Is there anything else I can help you with?",
+   "name": "Nothing done",
+   "rule": "Caller said no to a change."
   },
   "journey.offer_transfer": {
    "text": "I can connect you to our {dept} team. Shall I?"
@@ -1054,10 +2561,14 @@
    "note": "\"unblock it tomorrow at 10\": a later unblock cannot be booked; said plainly, nothing is scheduled or done"
   },
   "journey.block_type_q": {
-   "text": "Would you like to block your card temporarily, so you can unblock it later, or permanently, with a replacement card sent to you?"
+   "text": "Would you like to block your card temporarily, so you can unblock it later, or permanently, with a replacement card sent to you?",
+   "name": "Temporary or permanent?",
+   "rule": "Caller asked to block a card without saying how."
   },
   "journey.block_type_again": {
-   "text": "Sorry, should I block it temporarily or permanently?"
+   "text": "Sorry, should I block it temporarily or permanently?",
+   "name": "Temporary or permanent, again",
+   "rule": "The reply to 'temporary or permanent' wasn't clear."
   },
   "journey.open_request": {
    "text": "By the way, I can see you have an open {kind} with us about {topic}. Is today's call about that?"
@@ -1163,21 +2674,31 @@
    "text": "I'd connect you to our {dept} team, who handle {what}. Shall I go ahead?"
   },
   "bank.acct": {
-   "text": "your {type} account ending {l4}"
+   "text": "your {type} account ending {l4}",
+   "name": "Account label",
+   "rule": "Names an account: type and last 4 digits. Part of other sentences."
   },
   "bank.acct_salary": {
    "text": "your salary account, the {type} account ending {l4}",
-   "note": "the caller said \"salary account\": said back, with which account it is (call fbe5b9aa heard only \"your Value account\")"
+   "note": "the caller said \"salary account\": said back, with which account it is (call fbe5b9aa heard only \"your Value account\")",
+   "name": "Salary account label",
+   "rule": "Used instead of the account label when the caller called it their salary account and it is the salary account."
   },
   "bank.balance": {
-   "text": "You have ₹{amt} in {acct}."
+   "text": "You have ₹{amt} in {acct}.",
+   "name": "Balance of one account",
+   "rule": "For each account asked about."
   },
   "bank.balance_hold": {
-   "text": "Of that, ₹{hold} is on hold for {reason}, so you can use ₹{avail} right now."
+   "text": "Of that, ₹{hold} is on hold for {reason}, so you can use ₹{avail} right now.",
+   "name": "Hold note after a balance",
+   "rule": "Only when that account has money on hold."
   },
   "bank.avail_line": {
    "text": "You can use ₹{avail} from {acct} right now.",
-   "note": "\"how much can I use right now?\": the usable amount per account, not the whole balance again"
+   "note": "\"how much can I use right now?\": the usable amount per account, not the whole balance again",
+   "name": "Available amount",
+   "rule": "Caller asked what they can use now; no hold, account active."
   },
   "bank.avail_hold": {
    "text": "₹{hold} of it is on hold for {reason}."
@@ -1187,7 +2708,9 @@
    "note": "\"has that 2,500 been deducted?\" about a hold: a hold is not a completed payment"
   },
   "bank.hold_what": {
-   "text": "The ₹{hold} is on hold on {acct}, for {reason}. The payment hasn't been settled yet, so the money hasn't left your account. Until it clears, you can use ₹{avail}."
+   "text": "The ₹{hold} is on hold on {acct}, for {reason}. The payment hasn't been settled yet, so the money hasn't left your account. Until it clears, you can use ₹{avail}.",
+   "name": "Why money is on hold",
+   "rule": "Caller asked why money is held, and the hold they mean is clear."
   },
   "bank.total_scope": {
    "text": "No. That total is only money you paid out. Money people sent you isn't included.",
@@ -1200,13 +2723,19 @@
    "text": "The ₹{hold} on {acct}, for {reason}, is still on hold. I don't see a reversal recorded yet."
   },
   "bank.no_hold_any": {
-   "text": "I don't see any amount on hold on your accounts."
+   "text": "I don't see any amount on hold on your accounts.",
+   "name": "No hold on any account",
+   "rule": "Caller asked about a hold, and none of their accounts has one. (An ordinary balance answer simply leaves the hold line out.)"
   },
   "bank.avail_after_hold": {
-   "text": "{Acct} has ₹{bal}. ₹{hold} of it is on hold for {reason}, so after the hold you can use ₹{avail}."
+   "text": "{Acct} has ₹{bal}. ₹{hold} of it is on hold for {reason}, so after the hold you can use ₹{avail}.",
+   "name": "Available amount after a hold",
+   "rule": "Caller asked what they can use now; that account has a hold."
   },
   "bank.avail_inactive": {
-   "text": "{Acct} shows ₹{avail}, but the account is inactive, so payments from it may not go through until it's active again."
+   "text": "{Acct} shows ₹{avail}, but the account is inactive, so payments from it may not go through until it's active again.",
+   "name": "Inactive account warning",
+   "rule": "Caller asked what they can use now; that account is inactive."
   },
   "bank.pending_still": {
    "text": "The ₹{amt} payment to {who} on {date} is still processing. It hasn't been reversed or completed yet."
@@ -1230,7 +2759,9 @@
    "text": "There's nothing on hold, so all of it is available."
   },
   "bank.which": {
-   "text": "You have {n} accounts. {list}. Which one would you like me to check?"
+   "text": "You have {n} accounts. {list}. Which one would you like me to check?",
+   "name": "Which account?",
+   "rule": "Several accounts fit and the caller didn't say which."
   },
   "bank.cards_have": {
    "text": "You have {n} {what}. {list}."
@@ -1239,13 +2770,17 @@
    "text": "You have {n} {what}. {list}. Which one do you mean?"
   },
   "bank.no_match": {
-   "text": "I couldn't find one that matches. {list}. Which one did you mean?"
+   "text": "I couldn't find one that matches. {list}. Which one did you mean?",
+   "name": "No matching account",
+   "rule": "Caller named an account that doesn't match any of theirs."
   },
   "bank.salary_is": {
    "text": "Your salary comes into {acct}{employer}."
   },
   "bank.no_salary": {
-   "text": "I don't see salary credits on any of your accounts, so I can't tell which one is your salary account."
+   "text": "I don't see salary credits on any of your accounts, so I can't tell which one is your salary account.",
+   "name": "No salary account",
+   "rule": "Caller asked for their salary account; none is marked as salary."
   },
   "bank.linked_dc": {
    "text": "{Acct} has a {variant} debit card ending {l4}, and it's {status}."
@@ -1687,10 +3222,14 @@
   },
   "card.confirm_temp_block_asked": {
    "text": "Just to confirm, I'll temporarily block your {card}. You can unblock it any time. Shall I go ahead?",
-   "note": "The caller asked for a temporary block: confirm just that, without offering a permanent one they didn't ask about"
+   "note": "The caller asked for a temporary block: confirm just that, without offering a permanent one they didn't ask about",
+   "name": "Confirm a temporary block",
+   "rule": "After the caller chose temporary."
   },
   "card.confirm_block": {
-   "text": "Just to confirm, I'll permanently block your {card}. This can't be undone, and we'll send you a new card. Shall I go ahead?"
+   "text": "Just to confirm, I'll permanently block your {card}. This can't be undone, and we'll send you a new card. Shall I go ahead?",
+   "name": "Confirm a permanent block",
+   "rule": "Before a permanent block: says it can't be undone."
   },
   "card.confirm_unblock": {
    "text": "Just to confirm, I'll unblock your {card} so you can use it again. Shall I go ahead?"

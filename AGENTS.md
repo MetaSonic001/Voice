@@ -24,9 +24,11 @@ growing into a production proof of concept for the bank. The owner builds it; AU
 |---|---|
 | `brain/` | Python 3.12 FastAPI service: text and voice agent, RAG (bge-m3 embeddings, pgvector + Postgres full-text, RRF; reranker only with a GPU), mock bank, call audit, evals. All API routes under `/api/v1/...` |
 | `brain/content/` | The journey catalogue: every fixed sentence (domain > journey > step), prompts, team settings. Edited by the PM on `/journeys` as releases (ADR 0032) |
-| `ui/` | Next.js + shadcn test console, built as static files served by nginx: `/` console, `/kb`, `/calls`, `/desk`, `/fixes`, `/bench`, `/journeys` |
+| `ui/` | Next.js + shadcn test console, built as static files served by nginx: `/` console, `/kb`, `/calls`, `/desk`, `/fixes`, `/bench`, `/journeys`, `/voicetest` |
+| `pipecat/` | A second voice engine on Pipecat 1.17 (own venv, port 8100): WebRTC, Silero, Smart Turn v3, Sarvam streaming STT/TTS. Only the voice layer; it reaches the brain over `WS /api/v1/voice/link`. UI page `/pipecat`. Comparison: `pipecat/COMPARISON.md` |
+| `voicetest/` | The engine test: the same recorded calls played into the built-in engine, Pipecat + Smart Turn and Pipecat + Sarvam VAD (all on the same Sarvam WebSockets, ADR 0036). Results on the UI page `/voicetest` |
 | `deploy/` | `eks/` (Kubernetes files), `database/` (RDS SQL), `README.md` (UAT steps, IAM role, updates) |
-| `compose.yaml` | Laptop: Postgres + pgvector, brain and UI in Docker (`compose.gpu.yaml` adds an NVIDIA GPU) |
+| `compose.yaml` | Laptop: Postgres + pgvector, brain, Pipecat and UI in Docker; `voicetest` with `--profile test` (`compose.gpu.yaml` adds an NVIDIA GPU) |
 
 ## Read before doing anything
 
@@ -99,10 +101,13 @@ python -m evals.golden_run             # rarely: 105 questions, paced, cached
 python -m app.cli clean-slate          # delete all recorded calls (KB kept, mock bank re-seeded); asks for DELETE
 python -m app.cli content-export       # write the live /journeys release into brain/content/ (then review and commit)
 python scripts/download_models.py      # the search models (--embed-only without a GPU)
+python -m voice_agent                  # (pipecat/, its own .venv) the Pipecat voice service on :8100
+python -m pytest                       # (pipecat/) 16 tests on the real Pipecat pipeline, offline, ~55 s
 bun run dev                            # UI on http://localhost:3000
 bun run build                          # UI production build; must pass after UI changes
 docker compose up -d db                # (repo root) Postgres 16 + pgvector; DATABASE_URL in brain/.env points at it
-docker compose up -d --build           # (repo root) database + brain + UI (add -f compose.gpu.yaml with a GPU)
+docker compose up -d --build           # (repo root) database + brain + Pipecat + UI (add -f compose.gpu.yaml with a GPU)
+docker compose --profile test run --rm voicetest --repeat 3   # (repo root) the three-way engine test; results on /voicetest
 ```
 
 No uv: plain `python` and `pip` everywhere (the office laptop blocks uv). Demo callers (mock bank): mobiles `9000000101`–`9000000107`

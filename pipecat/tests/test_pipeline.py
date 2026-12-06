@@ -1,0 +1,182 @@
+"""The real Pipecat pipeline, offline: the same call behaviours the built-in engine is tested for
+(brain/tests/test_voice_session.py), with fake speech and a fake brain.
+
+'Speech' is a loud tone and the VAD is a loudness stand-in, so these tests check *our* behaviour on top of Pipecat
+(turns, barge-in decisions, keypad, hold, desk, reprompts), not Silero or Smart Turn. bench/ measures those on real
+recorded speech. Each test plays audio in real time, so the file takes about a minute.
+"""
+
+import asyncio
+
+from voice_agent.config import load
+from voice_agent.testing import FakeLink, LoudnessVAD, PipecatHarness, silence, tone
+
+Q = "What is the minimum balance for a savings account?"
+LONG = ["The minimum balance is ten thousand rupees for urban branches and five thousand for semi urban ones."] * 3
+
+
+class Script:
+    """What the caller says, by time on the bench clock: [(start_s, end_s, text)]."""
+
+    def __init__(self):
+        self.lines: list[tuple[float, float, str]] = []
+
+    def say(self, h: PipecatHarness, ms: int, text: str):
+        start = h.clock()
+        self.lines.append((start, start + ms / 1000, text))
+        return h.feed(tone(ms))
+
+    def __call__(self, start: float, end: float) -> str:
+        return " ".join(t for a, b, t in self.lines if a < end + 0.05 and b > start - 0.05)
+
+
+def run(coro):
+    return asyncio.run(asyncio.wait_for(coro, 90))
+
+
+def settings(**kw):
+    return load(**{"turn_mode": "silence", "barge_in": "classify", "noise_filter": "none", "no_input_s": 30.0, **kw})
+
+
+async def _harness(link=None, **kw):
+    script = Script()
+    h = PipecatHarness(settings(**kw), link=link, oracle=script, vad=LoudnessVAD.make())
+    await h.start()
+    return h, script
+
+
+def test_a_question_is_answered_and_timed():
+    async def go():
+        h, script = await _harness()
+        await h.quiet(200)
+        await script.say(h, 1000, Q)
+        await h.quiet(2500)
+        await h.stop()
+        assert h.link.questions == [Q]
+        assert h.played_seconds() > 0.2
+        t = h.link.timings[0]
+        assert t["engine"] == "pipecat" and 600 <= t["endpoint_ms"] <= 1100 and t["voice_to_voice_ms"] > 0
+        assert h.link.caller_bytes > 16000 * 2  # caller audio went to the brain (recording)
+        assert h.link.agent_bytes > 0  # and what was played, aligned at playback time
+
+    run(go())
+
+
+def test_backchannel_while_agent_talks_does_not_interrupt():
+    async def go():
+        h, script = await _harness(FakeLink({Q: LONG}))
+        await script.say(h, 900, Q)
+        await h.quiet(1500)  # the agent is talking now
+        await script.say(h, 400, "haan")
+        await h.quiet(4500)
+        await h.stop()
+        assert h.link.questions == [Q]  # "haan" was not a new question
+        checks = [m for m in h.messages if m["type"] == "barge_in_check"]
+        assert checks and checks[0]["verdict"] == "backchannel"
+        assert "interrupted" not in h.kinds()
+
+    run(go())
+
+
+def test_real_interruption_stops_the_agent_and_is_answered():
+    async def go():
+        h, script = await _harness(FakeLink({Q: LONG}))
+        await script.say(h, 900, Q)
+        await h.quiet(1500)
+        await script.say(h, 900, "ruko, what about senior citizens?")
+        await h.quiet(2500)
+        await h.stop()
+        assert "interrupted" in h.kinds()
+        assert h.link.questions[-1].endswith("what about senior citizens?")
+        assert h.link.cancelled  # the brain's turn for the old answer was stopped
+        assert h.played_seconds() < len(" ".join(LONG).split()) * 0.1  # the long answer was cut short
+
+    run(go())
+
+
+def test_unfinished_sentence_waits_for_the_rest():
+    async def go():
+        h, script = await _harness()
+        await script.say(h, 900, "I want to know about FD rates and")
+        await h.quiet(1300)  # a pause longer than the normal end of turn
+        await script.say(h, 700, "for senior citizens too")
+        await h.quiet(2500)
+        await h.stop()
+        assert h.link.questions == ["I want to know about FD rates and for senior citizens too"]
+        assert "waiting_for_more" in h.kinds()
+
+    run(go())
+
+
+def test_noise_is_ignored():
+    async def go():
+        h, script = await _harness()
+        await script.say(h, 500, "")  # loud, but the recogniser hears nothing
+        await h.quiet(2000)
+        await h.stop()
+        assert h.link.questions == []
+        assert any(m.get("reason") == "noise" for m in h.messages)
+
+    run(go())
+
+
+def test_keypad_code_goes_to_the_brain_and_the_waiting_question_is_answered():
+    async def go():
+        from pipecat.frames.frames import InputTransportMessageFrame
+
+        h, script = await _harness()
+        await h.transport.input().push_frame(InputTransportMessageFrame(message={"type": "otp", "code": "123456"}))
+        await h.quiet(2500)
+        await h.stop()
+        assert h.link.codes == ["123456"]
+        assert h.link.questions == ["What is my balance?"]  # the pending question, right after "you are verified"
+        assert not any("123456" in str(m) for m in h.messages if m["type"] != "auth")
+
+    run(go())
+
+
+def test_silence_reprompts_then_says_goodbye():
+    async def go():
+        h, script = await _harness(no_input_s=1.0)
+        await h.quiet(5000)
+        spoken = list(h.tts.spoken)
+        await h.stop()
+        assert "phrase reprompt" in spoken and "phrase goodbye" in spoken
+        assert h.turn_taker.end_reason == "no_input"
+
+    run(go())
+
+
+def test_transfer_plays_hold_music_and_the_desk_person_is_heard():
+    async def go():
+        link = FakeLink({"connect me to a person": ["Connecting you to the fraud team."]})
+        link.handoff_after.add("connect me to a person")
+        h, script = await _harness(link)
+        await script.say(h, 900, "connect me to a person")
+        await h.quiet(2500)
+        assert h.turn_taker.mode == "hold" and h.mixer.hold
+        before = h.played_seconds()
+        await h.quiet(1000)
+        assert h.played_seconds() > before + 0.5  # hold music is playing
+        await h.turn_taker.agent_joined({"agent": "Asha"})
+        h.mixer.feed_desk(tone(500, freq=600, amplitude=4000))
+        await h.quiet(1000)
+        await h.stop()
+        assert h.turn_taker.mode == "human" and not h.mixer.hold
+        assert any(m.get("status") == "active" for m in h.messages if m["type"] == "handoff")
+
+    run(go())
+
+
+def test_pipecat_mode_stops_on_any_speech():
+    """PIPECAT_BARGE_IN=pipecat: Pipecat's own behaviour, for comparison. Even "haan" stops the agent."""
+    async def go():
+        h, script = await _harness(FakeLink({Q: LONG}), barge_in="pipecat")
+        await script.say(h, 900, Q)
+        await h.quiet(1500)
+        await script.say(h, 400, "haan")
+        await h.quiet(2000)
+        await h.stop()
+        assert h.played_seconds() < len(" ".join(LONG).split()) * 0.1
+
+    run(go())
