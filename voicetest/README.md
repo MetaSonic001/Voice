@@ -57,7 +57,7 @@ still get a real pause. Clips already in `recordings/` are kept (your own record
 brain\.venv\Scripts\python voicetest\synthesize.py                   # every missing clip
 brain\.venv\Scripts\python voicetest\synthesize.py --force           # make them all again
 brain\.venv\Scripts\python voicetest\synthesize.py --voices female --only en_stop,hi_ruko
-docker compose run --rm --no-deps -v ./voicetest:/voicetest brain python /voicetest/synthesize.py   # Docker only
+docker compose run --rm --no-deps -v "${PWD}/voicetest:/voicetest" brain python /voicetest/synthesize.py   # Docker only
 ```
 
 Behind the office proxy add `USE_SYSTEM_CERTS=true`, as for the brain. Synthetic voices are cleaner and steadier than

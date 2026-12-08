@@ -5,7 +5,7 @@
     brain\\.venv\\Scripts\\python voicetest\\synthesize.py --voices female --only en_stop,hi_ruko
 
 In Docker (the brain image has the same packages):
-    docker compose run --rm --no-deps -v ./voicetest:/voicetest brain python /voicetest/synthesize.py
+    docker compose run --rm --no-deps -v "${PWD}/voicetest:/voicetest" brain python /voicetest/synthesize.py
 
 Writes voicetest/recordings/<clip>.wav (16 kHz mono), the folder run.py / prepare.py read. Where a script line has
 "...", the words before and after are spoken separately and the pause named in the clip's note ("1.5 seconds",

@@ -2,12 +2,13 @@
 
     pipecat\\.venv\\Scripts\\python gateway\\test_call.py                 call as demo caller Ravi (9000000101)
     pipecat\\.venv\\Scripts\\python gateway\\test_call.py --from 9000000105 --digits 123456 --seconds 20
+    docker compose run --rm --no-deps -v "${PWD}/gateway:/gateway" -w /gateway pipecat python test_call.py   (Docker)
 
 What happens, step by step (each is printed):
-  1. a temporary outbound trunk "au-loopback-test" pointing at GATEWAY_IP:5060 (the gateway's own SIP port);
-  2. this script joins a test room "tester-..." and LiveKit SIP places a SIP call from it to GATEWAY_IP:5060, with the
-     caller ID given by --from: real SIP signalling and RTP audio, exactly the path CUBE's calls take;
-  3. the inbound trunk accepts it (GATEWAY_IP / Docker's network must be in CUBE_ADDRESSES), the dispatch rule makes a
+  1. a temporary outbound trunk "au-loopback-test" pointing at the gateway's own SIP port (--via);
+  2. this script joins a test room "tester-..." and LiveKit SIP places a SIP call from it to that port, with the
+     caller ID given by --from: real SIP signalling and RTP audio, the same handling as CUBE's calls;
+  3. the inbound trunk accepts it (Docker's network, 172.16.0.0/12, must be in CUBE_ADDRESSES), the dispatch rule makes a
      room "call-...", the gateway sends the webhook, the Pipecat service joins and greets;
   4. the agent's voice comes back over SIP into the test room: the script measures how many seconds of it it heard;
   5. optionally it presses keys (--digits) as RFC 4733 DTMF, as a caller's keypad would;
@@ -35,6 +36,10 @@ async def main() -> None:
     ap = argparse.ArgumentParser(description="A loopback phone call through the gateway")
     ap.add_argument("--from", dest="caller", default="9000000101", help="the caller ID the call presents")
     ap.add_argument("--to", default="1800", help="the number dialled")
+    ap.add_argument("--via", default="au-voice-gateway-sip-1:5060",
+                    help="where the gateway sends the test call: its own SIP container on Docker's network (default; "
+                         "Docker Desktop can't reliably loop a container's UDP back to itself through GATEWAY_IP). On a "
+                         "Linux server with host networking use GATEWAY_IP:5060")
     ap.add_argument("--digits", default="", help="keys to press after the greeting, e.g. 123456 (sent as DTMF)")
     ap.add_argument("--seconds", type=float, default=15, help="how long to stay on the line")
     args = ap.parse_args()
@@ -50,9 +55,9 @@ async def main() -> None:
             if t.name == TEST_TRUNK:
                 await lk.sip.delete_trunk(api.DeleteSIPTrunkRequest(sip_trunk_id=t.sip_trunk_id))
         trunk = await lk.sip.create_outbound_trunk(api.CreateSIPOutboundTrunkRequest(trunk=api.SIPOutboundTrunkInfo(
-            name=TEST_TRUNK, address=f"{ip}:5060", numbers=[f"+91{args.caller}"],
+            name=TEST_TRUNK, address=args.via, numbers=[f"+91{args.caller}"],
             transport=api.SIPTransport.SIP_TRANSPORT_UDP)))
-        print(f"1. test trunk {trunk.sip_trunk_id} -> sip:{args.to}@{ip}:5060 as +91{args.caller}")
+        print(f"1. test trunk {trunk.sip_trunk_id} -> sip:{args.to}@{args.via} as +91{args.caller}")
 
         room = rtc.Room()
         heard: list[tuple[float, float]] = []  # (when, seconds) of loud agent audio, per frame

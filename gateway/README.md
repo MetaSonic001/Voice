@@ -42,9 +42,74 @@ the gateway is ours. They talk SIP to each other.
 | Pipecat's own SIP transport | SIP handled inside the Pipecat process | Couples telephony to the voice engine; less proven for an SBC like CUBE |
 | Cloud SIP (Twilio, Exotel, LiveKit Cloud) | Someone else hosts the gateway | Call audio leaves AU's network: unlikely to pass the bank's review |
 
-## Try it on a laptop (softphone, no CUBE)
+## Office laptop: set up, run and check (Docker only)
 
-Needs Docker Desktop. Any SIP softphone works as a stand-in for CUBE (for example MicroSIP on Windows or Linphone).
+Everything runs in Docker; no Python venv is needed. Run the commands in PowerShell.
+
+**Once: settings**
+
+1. `cd gateway`, then `copy .env.example .env`, and open `gateway\.env`:
+   - `GATEWAY_IP` = the laptop's IPv4 address (`ipconfig`, the Wi-Fi or Ethernet adapter, e.g. `10.20.30.40`);
+   - `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` = a new pair. Make one with:
+     ```powershell
+     python -c "import secrets; print('AU' + secrets.token_hex(6)); print(secrets.token_urlsafe(32))"
+     ```
+   - `CUBE_ADDRESSES` = your laptop's subnet **and** Docker's, e.g. `10.20.30.0/24,172.16.0.0/12` (the test call
+     comes from Docker's network).
+2. Add the **same** key pair to `brain\.env` (the Pipecat container reads it). Leave `LIVEKIT_URL` out: Docker
+   Compose sets it to `ws://host.docker.internal:7880`.
+   ```
+   LIVEKIT_API_KEY=AU...
+   LIVEKIT_API_SECRET=...
+   ```
+
+**Every time: start**
+
+```powershell
+cd gateway; docker compose up -d; cd ..          # the gateway (LiveKit server, LiveKit SIP, Redis)
+docker compose up -d --build                     # the app (database, brain, Pipecat, UI), as before
+```
+
+**Once after the first start: tell the gateway which calls to take** (from the repository root; run again if
+`CUBE_ADDRESSES` changes. Keep `${PWD}`: with a relative `./gateway`, `docker compose run` mounts an empty folder)
+
+```powershell
+docker compose run --rm --no-deps -v "${PWD}/gateway:/gateway" -w /gateway pipecat python setup_trunk.py
+```
+
+**Check it**
+
+- http://localhost:8100/health shows `"phone_calls": true`.
+- A real SIP call, with no softphone (the gateway dials itself, the agent answers, the keys are sent as keypad tones):
+  ```powershell
+  docker compose run --rm --no-deps -v "${PWD}/gateway:/gateway" -w /gateway pipecat python test_call.py --digits 123456
+  ```
+  It ends with `PASS`. The call is then listed on http://localhost:3000/calls (engine `pipecat`, caller
+  `90•••••101`), with its recording.
+
+**Use it**
+
+- Phone calls: point a softphone (below) or, later, CUBE at `sip:<number>@<GATEWAY_IP>:5060`.
+- Browser calls: the Test console's **Live call** now goes through Pipecat (the badge says "Live · Pipecat"). To go
+  back to the built-in engine, put `VOICE_ENGINE=builtin` in `brain\.env` and `docker compose up -d` again.
+- Stop the gateway: `cd gateway; docker compose down`. The app works without it (phone calls are then off).
+
+**If the test call says FAIL**
+
+| What you see | Cause | Fix |
+|---|---|---|
+| `403` / call rejected | The call's address isn't in `CUBE_ADDRESSES` | Add Docker's `172.16.0.0/12`, run `setup_trunk.py` again |
+| `sip request timed out` (408) | The test call was sent to `GATEWAY_IP` (`--via`): Docker Desktop doesn't reliably loop a container's UDP back to itself | Leave `--via` at its default (the SIP container's name). A softphone or CUBE calling `GATEWAY_IP` is not affected |
+| `python: can't open file '/gateway/...'` | The folder was mounted with a relative path | `-v "${PWD}/gateway:/gateway"`, from the repository root |
+| Answered, no agent audio; `docker compose logs pipecat` shows nothing about the webhook | The gateway can't reach Pipecat | `PIPECAT_WEBHOOK_URL` in `gateway\.env`; Pipecat must publish port 8100 |
+| `docker compose logs pipecat` shows `401` on `/api/v1/livekit/webhook` | Key pairs differ | Same pair in `gateway\.env` and `brain\.env`, then restart both |
+| `404` on the webhook | The key pair isn't in `brain\.env` | Add it, `docker compose up -d` |
+| Agent joins but no audio comes back | WebRTC can't reach `GATEWAY_IP` | Check `GATEWAY_IP` is the laptop's current IPv4 (it changes between networks), then `docker compose up -d` in `gateway` |
+
+## Try it with Python instead of Docker (owner's laptop)
+
+Needs Docker Desktop for the gateway itself. Any SIP softphone works as a stand-in for CUBE (for example MicroSIP on
+Windows or Linphone).
 
 1. `copy .env.example .env` in this folder. Set `GATEWAY_IP` to this laptop's IPv4 (`ipconfig`), make a key pair
    (the command is in the file), and set `CUBE_ADDRESSES` to your own subnet (e.g. `192.168.1.0/24`).
@@ -62,8 +127,7 @@ Needs Docker Desktop. Any SIP softphone works as a stand-in for CUBE (for exampl
    docker compose up -d
    ..\pipecat\.venv\Scripts\python setup_trunk.py
    ```
-   (With only Docker: `docker compose run --rm --no-deps -v ./gateway:/gateway pipecat python /gateway/setup_trunk.py`
-   from the repo root, with `LIVEKIT_URL=http://host.docker.internal:7880`.)
+   (Docker only: see "Office laptop" above.)
 4. Start (or restart) the Pipecat service so it reads `LIVEKIT_URL`. `http://127.0.0.1:8100/health` then shows
    `"phone_calls": true`.
 5. Check it with a real SIP call, no softphone needed (the gateway dials itself; `CUBE_ADDRESSES` must include your
@@ -91,6 +155,7 @@ large UDP port ranges, which fit a VM much better than Kubernetes pods.
 | Firewall (security group) | SIP 5060 (UDP/TCP, or 5061 TLS) and RTP 10000–10100/udp **from CUBE's addresses only**. 7880 and 50000–50100/udp **from the app's subnet only** (Pipecat). Nothing from the internet |
 | Secrets | The key pair from Secrets Manager into `.env` on the server and into the Pipecat pod (as for the other keys) |
 | Pipecat | Runs where the brain runs (EKS), with `LIVEKIT_URL=ws://<gateway private IP>:7880`. It must be reachable from the gateway for the webhook |
+| Check | After set-up, `test_call.py --via <GATEWAY_IP>:5060` on the server (host networking, so no container name) |
 | Logs | Container logs to CloudWatch. LiveKit SIP logs SIP headers, which include the caller's number: keep its level at `info` and the log group access-controlled |
 
 Capacity: each call uses one Pipecat pipeline (Sarvam STT/TTS are remote, so this is light) and one RTP port pair.
@@ -113,12 +178,13 @@ Capacity: each call uses one Pipecat pipeline (Sarvam STT/TTS are remote, so thi
 
 ## Not done yet (say so in reviews)
 
-- **Verified on 9 Dec (owner's laptop, Docker Desktop):** `test_call.py` placed real SIP calls through LiveKit SIP;
-  Pipecat answered in the `call-` room only, the caller ID reached the brain (call record: caller `90•••••101`,
+- **Verified on 9 Dec (owner's laptop, Docker Desktop):** `test_call.py` placed real SIP calls through LiveKit SIP,
+  with Pipecat run both with Python and **in its Docker image** (`setup_trunk.py` and `test_call.py` also run through
+  `docker compose run`, as on the office laptop). Pipecat answered in the `call-` room only, the caller ID reached the brain (call record: caller `90•••••101`,
   engine `pipecat`), the greeting came back over SIP (first audio 2.7 s after answer, the greeting is spoken by
   Sarvam), keypad presses got a spoken reply, hang-up ended the call ("caller hung up") and the recording was saved;
-  no keypad digit appears in any log or record. **Not yet:** a call from CUBE itself, a softphone, Pipecat running in
-  Docker (it ran with Python here), and a full "code sent → code keyed → verified" pass (it needs a personal question,
+  no keypad digit appears in any log or record. **Not yet:** a call from CUBE itself, a softphone, the brain in Docker
+  together with Pipecat in Docker (the brain ran with Python here), and a full "code sent → code keyed → verified" pass (it needs a personal question,
   i.e. the LLM).
 - Check on the first call: the keypad digits arrive as DTMF events and the tones are **not** heard in the call audio
   (or the call recording). With RFC 4733 from CUBE they should not be; if they are, CUBE is sending tones in-band.

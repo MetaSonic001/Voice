@@ -53,7 +53,11 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
   brain: PASS. Agent audio came back over SIP (first at 2.7 s), the caller ID reached the brain, keys got a reply, and
   the hang-up was recorded. It found one bug, now fixed: Pipecat also answered SIP participants in other rooms (now
   only `call-` rooms);
-- **not verified:** a call from CUBE or a softphone, Pipecat inside Docker, a full keypad-verified pass (needs the LLM),
+- **Docker check:** the same PASS with Pipecat in its Docker image and `setup_trunk.py` / `test_call.py` run through
+  `docker compose run` (office-laptop steps in `gateway/README.md`). Fixed: `-v ./folder` mounts an empty folder with
+  `docker compose run` (now `${PWD}`, also in voicetest); the test call goes to the SIP container's name, because
+  Docker Desktop's UDP loop back to `GATEWAY_IP` stalled after a few calls;
+- **not verified:** a call from CUBE or a softphone, brain and Pipecat both in Docker together, a full keypad-verified pass (needs the LLM),
   the console's Pipecat switch clicked through in a browser.
 
 Brain restart needed (`VOICE_ENGINE`, new route `GET /api/v1/voice/engine`). Pipecat service restart needed (phone
