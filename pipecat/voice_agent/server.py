@@ -3,14 +3,15 @@
     GET   /health              liveness, live calls, the modes in use
     POST  /api/v1/offer        a browser call: WebRTC offer (SDP) + call details -> answer. Starts the call.
     PATCH /api/v1/offer        late ICE candidates (trickle), if the browser sends them
+    POST  /api/v1/livekit/webhook   a phone call from the media gateway (gateway/, phone.py); on when LIVEKIT_URL is set
 
 The browser talks to this service over WebRTC (SmallWebRTCTransport: audio both ways plus a data channel for
 events, keypad codes and typed text). WebRTC gives the browser's own echo cancellation, noise suppression and
 gain control on the microphone, and jitter handling both ways. Each call opens its own link to the brain first,
 so a brain that is down or busy is refused before any audio flows.
 
-Telephony later: the same pipeline takes a telephony transport instead (Pipecat ships Exotel, Twilio, Plivo,
-Genesys, Asterisk and FreeSWITCH serializers, and a native SIP transport); nothing else changes.
+Phone calls: Cisco CUBE -> the media gateway (LiveKit SIP) -> a LiveKit room per call -> this service joins it with
+LiveKitTransport and runs the same pipeline (phone.py, ADR 0037). Browser and phone calls share the line limit.
 """
 
 import asyncio
@@ -28,7 +29,7 @@ from pipecat.transports.smallwebrtc.request_handler import (
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 from pipecat.workers.runner import WorkerRunner
 
-from voice_agent import logs
+from voice_agent import logs, phone
 from voice_agent.brain_link import BrainLink, BrainUnavailable
 from voice_agent.config import get_settings, load
 from voice_agent.mixer import CallMixer
@@ -46,6 +47,8 @@ app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.co
 handler = SmallWebRTCRequestHandler()
 CALLS: dict[str, dict] = {}  # pc_id -> {"task", "turn_taker", "started"}
 _tasks: set[asyncio.Task] = set()
+
+app.include_router(phone.make_router(CALLS, _tasks, settings, lambda s: _modes(s)))
 
 CHOICES = {"turn_mode": ("smart_turn", "silence", "sarvam_vad"), "barge_in": ("classify", "pipecat"),
            "noise_filter": ("none", "rnnoise", "hush", "krisp"), "stt_provider": ("sarvam", "sarvam_http", "groq")}
@@ -65,7 +68,7 @@ def _check_key(request: Request) -> None:
 @app.get("/health")
 def health():
     return {"status": "ok", "engine": "pipecat", "live_calls": len(CALLS), "max_live_calls": settings.max_live_calls,
-            "modes": _modes(settings), "brain": settings.brain_url}
+            "modes": _modes(settings), "brain": settings.brain_url, "phone_calls": phone.enabled(settings)}
 
 
 @app.post("/api/v1/offer")

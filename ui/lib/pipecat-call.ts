@@ -34,7 +34,7 @@ export class PipecatCall {
 
   constructor(private onEvent: (event: PipecatEvent) => void) {}
 
-  async start(opts: { callerNumber: string | null; language: string; modes: PipecatModes }) {
+  async start(opts: { callerNumber: string | null; language: string; modes: PipecatModes; sessionId?: string }) {
     try {
       await this.open(opts);
     } catch (err) {
@@ -43,7 +43,7 @@ export class PipecatCall {
     }
   }
 
-  private async open({ callerNumber, language, modes }: { callerNumber: string | null; language: string; modes: PipecatModes }) {
+  private async open({ callerNumber, language, modes, sessionId }: { callerNumber: string | null; language: string; modes: PipecatModes; sessionId?: string }) {
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
@@ -83,7 +83,7 @@ export class PipecatCall {
       headers: { "content-type": "application/json", ...(KEY ? { "x-api-key": KEY } : {}) },
       body: JSON.stringify({
         sdp: pc.localDescription!.sdp, type: "offer",
-        request_data: { caller_number: callerNumber, language, modes },
+        request_data: { caller_number: callerNumber, language, modes, session_id: sessionId }, // session: continue the console's
       }),
     });
     if (!r.ok) throw new Error((await r.json().catch(() => null))?.detail ?? `${r.status} ${r.statusText}`);
@@ -103,6 +103,13 @@ export class PipecatCall {
   text(text: string) { this.send({ type: "text", text }); }
 
   setMuted(muted: boolean) { this.stream?.getAudioTracks().forEach((t) => { t.enabled = !muted; }); }
+
+  // The same names as LiveCall (live-call.ts), so the Test console can use either engine.
+  sendCode(c: string) { this.code(c); }
+
+  sendText(t: string) { this.text(t); }
+
+  setFocus(_on: boolean) { /* the built-in engine's voice gate; Pipecat uses its noise filter setting instead */ }
 
   stop() {
     this.send({ type: "end" });

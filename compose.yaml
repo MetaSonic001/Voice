@@ -71,6 +71,11 @@ services:
       PIPECAT_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
       STT_PROVIDER: ${STT_PROVIDER:-sarvam_realtime}  # read as "sarvam" (the realtime socket) by this service
       PIPECAT_TURN_MODE: ${PIPECAT_TURN_MODE:-smart_turn}  # the browser page and voicetest can pick per call
+      # Phone calls through the media gateway (gateway/, started on its own). On only when LIVEKIT_API_KEY and
+      # LIVEKIT_API_SECRET are also in brain/.env; the gateway's webhook reaches this service on port 8100.
+      LIVEKIT_URL: ${PIPECAT_GATEWAY_URL:-ws://host.docker.internal:7880}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # the gateway on this machine (Docker Desktop has it already)
     ports:
       - "127.0.0.1:8100:8100"
     depends_on:

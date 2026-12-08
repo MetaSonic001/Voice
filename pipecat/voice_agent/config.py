@@ -74,6 +74,15 @@ class Settings(BaseModel):
     code_wait_s: float = 30.0
     handoff_wait_s: int = 180
     log_level: str = "INFO"
+
+    # phone calls through the media gateway (gateway/: LiveKit server + LiveKit SIP, ADR 0037). Empty URL = off.
+    livekit_url: str = ""  # e.g. ws://10.0.1.20:7880 (the gateway server); the service joins each call's room there
+    livekit_api_key: SecretStr = SecretStr("")  # the gateway's key pair: signs room tokens, checks its webhooks
+    livekit_api_secret: SecretStr = SecretStr("")
+    # Only rooms the gateway's inbound dispatch rule makes are answered (gateway/setup_trunk.py: "call-"); a SIP
+    # participant elsewhere (an outbound call, a test) is not a caller for this service
+    phone_room_prefix: str = "call-"
+    phone_language: str = "hi"  # the language a phone call starts in (the caller can switch; the brain follows)
     use_system_certs: bool = False  # the brain's setting: trust the OS certificate store (office proxy)
 
     @property
@@ -96,6 +105,7 @@ _FIELDS = {
     "incomplete_rule": "PIPECAT_INCOMPLETE_RULE", "smart_turn_stop_ms": "PIPECAT_SMART_TURN_STOP_MS", "hush_lib_path": "PIPECAT_HUSH_LIB", "hush_model_path": "PIPECAT_HUSH_MODEL",
     "sarvam_stt_stream": ("PIPECAT_SARVAM_STREAM", "SARVAM_STT_STREAM"), "log_level": "PIPECAT_LOG_LEVEL",
     "sarvam_vad_silence_ms": "PIPECAT_SARVAM_SILENCE_MS", "sarvam_vad_threshold": "PIPECAT_SARVAM_THRESHOLD",
+    "phone_language": "PIPECAT_PHONE_LANGUAGE", "phone_room_prefix": "PIPECAT_PHONE_ROOM_PREFIX",
 }
 
 

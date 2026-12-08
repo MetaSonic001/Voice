@@ -111,3 +111,12 @@ def test_stats_report_stage_latency_percentiles(client, container):
     stats = client.get("/api/v1/stats?hours=1").json()
     assert "total_ms" in stats["stages_ms"] and {"p50", "p95", "p99"} <= set(stats["stages_ms"]["total_ms"])
     assert set(stats["llm_retries_and_fallbacks"]) == {"rate_limit_retries", "fallback_used", "router_repaired_in_code", "router_retried"}
+
+
+def test_the_console_learns_which_voice_engine_to_use(client, container):
+    assert client.get("/api/v1/voice/engine").json() == {"engine": "pipecat", "fallback": "builtin"}
+    container.settings.voice_engine = "builtin"
+    try:
+        assert client.get("/api/v1/voice/engine").json() == {"engine": "builtin", "fallback": None}
+    finally:
+        container.settings.voice_engine = "pipecat"

@@ -12,7 +12,7 @@ Two ways to run it:
 |---|---|---|
 | **Brain only** (RAG bot, text) | `VOICE_ENABLED=false` | documents, `/api/v1/ask`, evals. No voice models or routes. |
 | **Brain + voice** (default) | `VOICE_ENABLED=true` | everything above + `/api/v1/voice/*` (REST + live WebSocket call) |
-| **Brain + Pipecat voice** | either | `WS /api/v1/voice/link` is always on: the Pipecat voice service (`pipecat/`) carries the audio, the brain keeps all the logic. With `VOICE_ENABLED=false` it is the only voice engine. See `pipecat/README.md` |
+| **Brain + Pipecat voice** (default engine) | either; `VOICE_ENGINE=pipecat` | `WS /api/v1/voice/link` is always on: the Pipecat voice service (`pipecat/`) carries the audio, the brain keeps all the logic. With `VOICE_ENABLED=false` it is the only voice engine. The Test console's live call uses Pipecat when `VOICE_ENGINE=pipecat` (default) and the service is up, else the built-in engine; `VOICE_ENGINE=builtin` goes back to our own engine. See `pipecat/README.md` |
 
 ## What it does
 

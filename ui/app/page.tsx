@@ -19,6 +19,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { Textarea } from "@/components/ui/textarea";
 import { api, type Auth, type Caller, type Citation, desk, type Doc, type HandoffRef, kb } from "@/lib/api";
 import { type CallEvent, LiveCall } from "@/lib/live-call";
+import { PipecatCall, pipecatHealth } from "@/lib/pipecat-call";
 import { cn } from "@/lib/utils";
 
 type Message = {
@@ -60,7 +61,8 @@ export default function Console() {
   const [testDraft, setTestDraft] = useState(false);
   const testDraftRef = useRef(false);
   const recorder = useRef<MediaRecorder | null>(null);
-  const call = useRef<LiveCall | null>(null);
+  const call = useRef<LiveCall | PipecatCall | null>(null);
+  const [engine, setEngine] = useState<"pipecat" | "builtin" | "">(""); // the engine carrying the current live call
   const bottom = useRef<HTMLDivElement>(null);
 
   const add = useCallback((m: Message) => setMessages((prev) => [...prev, m]), []);
@@ -327,10 +329,26 @@ export default function Console() {
     }
     try {
       setMuted(false); // every call starts unmuted
-      call.current = new LiveCall(onCallEvent);
-      await call.current.start(sessionId, language === "en" ? "en" : "hi", focus);
+      const lang = language === "en" ? "en" : "hi";
+      // VOICE_ENGINE on the brain picks the engine; Pipecat not reachable -> our own engine, if it is there
+      const choice = await api.voiceEngine().catch(() => ({ engine: "builtin" as const, fallback: null }));
+      let use: "pipecat" | "builtin" = choice.engine;
+      if (use === "pipecat" && choice.fallback && !(await pipecatHealth())) {
+        use = "builtin";
+        add({ role: "note", text: "The Pipecat voice service isn't reachable: this call uses the built-in engine." });
+      }
+      if (use === "pipecat") {
+        const c = new PipecatCall(onCallEvent);
+        call.current = c;
+        await c.start({ callerNumber: caller && caller !== WITHHELD ? caller : null, language: lang, modes: {}, sessionId });
+      } else {
+        const c = new LiveCall(onCallEvent);
+        call.current = c;
+        await c.start(sessionId, lang, focus);
+      }
+      setEngine(use);
       setLive(true);
-      add({ role: "note", text: "Live call started: just speak. Use headphones so the agent doesn't hear itself." });
+      add({ role: "note", text: `Live call started (${use === "pipecat" ? "Pipecat" : "built-in"} engine): just speak. Use headphones so the agent doesn't hear itself.` });
     } catch (e) {
       setError(`Live call: ${(e as Error).message}`);
     }
@@ -405,7 +423,7 @@ export default function Console() {
         </label>
         <div className="ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
           {testDraft && sessionId && <Badge variant="outline" className="border-warning/40 text-warning">Draft · actions simulated</Badge>}
-          {live &&<Badge className="gap-1.5 bg-destructive text-white"><span className="size-1.5 animate-pulse rounded-full bg-white" /> Live</Badge>}
+          {live &&<Badge className="gap-1.5 bg-destructive text-white"><span className="size-1.5 animate-pulse rounded-full bg-white" /> Live{engine === "pipecat" ? " · Pipecat" : engine === "builtin" ? " · built-in" : ""}</Badge>}
           {verifiedAs && <Badge variant="outline" className="border-success/40 text-success"><ShieldCheck /> <span className="max-w-32 truncate">{verifiedAs}</span></Badge>}
           {sessionId && (
             <Link href={`/calls?id=${sessionId}`} className="hidden whitespace-nowrap hover:text-foreground hover:underline md:inline">

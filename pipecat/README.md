@@ -84,20 +84,43 @@ running. If the page never connects, turn on host networking in Docker Desktop (
 | `SARVAM_STT_MODEL`, `SARVAM_STT_STREAM` | the brain's names: `saaras:v4` / `saaras:v3`; `fast` / `balanced` (`PIPECAT_SARVAM_STREAM` overrides) | `saaras:v4`, `fast` |
 | Timings | `END_SILENCE_MS`, `INCOMPLETE_WAIT_MS`, `NO_INPUT_S`, `CODE_WAIT_S`, `HANDOFF_WAIT_S` | the brain's values |
 
+## Phone calls (the media gateway)
+
+Phone calls from AU's Cisco CUBE come in through the media gateway in `gateway/` (LiveKit SIP + LiveKit server,
+ADR 0037; set-up and the "why" in `gateway/README.md`). Each call is a LiveKit room. The gateway calls
+`POST /api/v1/livekit/webhook` here when a phone caller joins; this service checks the signature, joins the room as
+the agent with Pipecat's `LiveKitTransport` and runs the same pipeline and brain link as a browser call
+(`voice_agent/phone.py`). The caller's number (from SIP) is passed to the brain as for a browser call; the keypad code
+arrives as phone DTMF. When the call ends, the room is deleted and the gateway hangs up.
+
+| Setting (in `brain/.env`) | |
+|---|---|
+| `LIVEKIT_URL` | The gateway, e.g. `ws://127.0.0.1:7880`. Docker Compose sets `ws://host.docker.internal:7880` (`PIPECAT_GATEWAY_URL` to change it) |
+| `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | The same pair as `gateway/.env`. Phone calls are off unless all three are set (`/health` shows `phone_calls`) |
+| `PIPECAT_PHONE_LANGUAGE` | The greeting's language for phone callers (default `hi`; the caller can switch) |
+
+Browser and phone calls share one line limit (`MAX_LIVE_CALLS`); a phone call over it is hung up at once.
+
+**Switching engines for phone calls.** The gateway only knows "send a webhook, then someone joins the room". Another
+engine that does the same takes over by changing `PIPECAT_WEBHOOK_URL` in `gateway/.env`; the brain does not change.
+The built-in engine has no LiveKit bridge yet, so today only Pipecat answers the phone.
+
 ## Switching between engines, or removing one
 
 Both engines run side by side against one brain. Nothing in the brain's logic knows which engine carries a call.
 
 | You want | Do |
 |---|---|
-| Use both (compare) | Run the brain, the UI and this service. Test console = built-in; Pipecat call = Pipecat |
+| **Pipecat by default, ours as the fallback** (the default) | `VOICE_ENGINE=pipecat` in `brain/.env`. The Test console's live call goes through this service (same session, keypad, desk hand-off and audit); if the service isn't reachable the call uses the built-in engine and says so. The "Live" badge shows which engine carries the call |
+| **Back to our own engine** | `VOICE_ENGINE=builtin` in `brain/.env` and restart the brain. Nothing else changes; the `/pipecat` page still reaches this service |
+| Use both (compare) | Run the brain, the UI and this service. `/pipecat` always uses Pipecat; `voicetest/` plays the same calls into both |
 | **Only Pipecat** | Set `VOICE_ENABLED=false` in `brain/.env` (the built-in voice routes and audio libraries are not loaded; the link still works). To delete the code too: remove `brain/app/voice/`, `brain/app/api/voice.py`, the `/` page's live-call and voice-note parts and `ui/lib/live-call.ts`, `mic.ts`, `worklets.ts`, `echo-safe-output.ts`; remove `brain/tests/test_voice_session.py`, `test_voice_api.py`. The desk, the audit and the link do not import `app/voice/` (the live-call registry is in `app/services/live_calls.py`). `pipecat/tests/test_parts.py` skips its "same rules" check when the brain's copy is gone |
 | **Only the built-in engine** | Stop this service and delete `pipecat/`, `ui/app/pipecat/`, `ui/lib/pipecat-call.ts` and the nav entry in `ui/components/app-shell.tsx`. Optionally remove `brain/app/api/voice_link.py`, its two lines in `brain/app/main.py` and `brain/tests/test_voice_link.py` (harmless to keep: nothing connects to it) |
 
 ## Tests and the bench
 
 ```powershell
-.venv\Scripts\python -m pytest -q                                    # 14 tests, about 50 s, no network
+.venv\Scripts\python -m pytest -q                                    # pipeline + phone tests, about 1 min, no network
 brain\.venv\Scripts\python pipecat\bench\make_audio.py               # once: the caller clips (Edge TTS, free)
 brain\.venv\Scripts\python pipecat\bench\run_bench.py builtin        # 70 scenarios, ~12 min, no LLM / STT cost
 pipecat\.venv\Scripts\python pipecat\bench\run_bench.py pipecat --turn smart_turn --barge classify
@@ -108,17 +131,18 @@ pipecat\.venv\Scripts\python pipecat\bench\live_e2e.py               # real call
 ## Security notes
 
 - Keys: read from `brain/.env` as `SecretStr`, never logged. The service sends the brain's `API_KEY` on the link.
-- Keypad codes: page message or DTMF → the brain's `verify` over the link. Never STT, never the LLM, never our logs.
+- Keypad codes: page message or DTMF (phone keypad via the gateway) → the brain's `verify` over the link. Never STT, never the LLM, never our logs.
 - Logs: Pipecat writes transcripts at DEBUG; we run at INFO and mask 4+ digit numbers and e-mails on every line.
+  Lines about keypad tones (DTMF) are dropped altogether. The phone webhook only accepts calls signed by the gateway.
 - Pipecat's OpenTelemetry tracing is **off** (its spans would carry transcripts). Turn it on only with a redacting exporter.
 - Hush: the native library is a binary from a small publisher. Build it from its Rust source or get it reviewed first.
 - New dependencies: Pipecat core (~20 packages incl. `openai`, `loguru`, `onnxruntime`) + aiortc/PyAV (WebRTC) +
-  the Sarvam SDK + Groq SDK. RNNoise is optional because it drags in matplotlib and OpenCV.
+  the Sarvam SDK + Groq SDK + the LiveKit SDKs (`livekit`, `livekit-api`; Apache 2.0, for phone calls). RNNoise is optional because it drags in matplotlib and OpenCV.
 
 ## Not done (and why)
 
-- **Telephony transport** (Cisco): unknown details. Pipecat ships Exotel/Twilio/Plivo/Genesys/Asterisk/FreeSWITCH
-  serializers and a native SIP transport (Linux/macOS); the pipeline is transport-agnostic.
+- **Real phone call**: tested offline (`tests/test_phone.py`) and with real SIP calls through the gateway
+  (`gateway/test_call.py`), not yet from CUBE. Transfer back to Cisco agents (SIP REFER) is not built.
 - **Edge TTS** (the brain's free dev voice): Pipecat has no Edge service; this engine always uses Sarvam Bulbul.
 - **Phrase audio cache**: fixed phrases are synthesised each time (Sarvam WebSocket TTS starts in ~0.3 s).
 - **Speculative replies** (Pipecat's eager end of turn): possible with the link's `cancel`, not built.

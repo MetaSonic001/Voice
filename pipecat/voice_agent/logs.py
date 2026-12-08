@@ -5,7 +5,8 @@ sentence. Those can hold account numbers, phone numbers or a code read out by mi
 - the level is INFO unless PIPECAT_LOG_LEVEL says otherwise;
 - every line, at every level, goes through `redact()`: runs of 4 or more digits (codes, card, account and phone
   numbers) and e-mail addresses are masked before anything is written;
-- keypad digits are never logged by our code at all (the brain does the check; see turn_taker.py).
+- keypad digits are never logged by our code at all (the brain does the check; see turn_taker.py), and Pipecat's own
+  lines about keypad tones (the LiveKit transport writes each phone digit at DEBUG) are dropped at every level.
 """
 
 import re
@@ -27,8 +28,13 @@ def _patch(record) -> None:
         record["extra"]["redacted"] = True
 
 
+def keep(record) -> bool:
+    """False for any line about keypad tones: a code typed on a phone arrives one digit per DTMF event."""
+    return "dtmf" not in record["message"].lower()
+
+
 def setup(level: str = "INFO") -> None:
     logger.remove()
     logger.configure(patcher=_patch)
-    logger.add(sys.stderr, level=level.upper(), backtrace=False, diagnose=False,
+    logger.add(sys.stderr, level=level.upper(), backtrace=False, diagnose=False, filter=keep,
                format="<green>{time:HH:mm:ss.SSS}</green> {level: <7} <cyan>{name}</cyan> {message}")

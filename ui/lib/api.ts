@@ -148,6 +148,7 @@ export const api = {
   trace: (id: string) => call<Trace>(`/v1/traces/${id}`),
   feedback: (id: string, verdict: "correct" | "wrong") => post<unknown>(`/v1/traces/${id}/feedback`, { verdict, note: "" }),
   callers: () => call<Caller[]>("/v1/demo/callers"),
+  voiceEngine: () => call<{ engine: "pipecat" | "builtin"; fallback: "builtin" | null }>("/v1/voice/engine"),
   newSession: (caller_number: string | null, language: string, draft = false) =>
     post<{ id: string; draft?: boolean }>("/v1/sessions", { caller_number, language, draft }),
   ask: (question: string, session_id: string) => post<Reply>("/v1/ask", { question, session_id }),

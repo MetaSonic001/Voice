@@ -31,7 +31,7 @@ What is left, in three lists. Tick items here and log them in `progress-tracker.
 | # | Item | Why |
 |---|---|---|
 | C1 | One keypad-code secret and rate limits shared by all brain copies (today in memory) | Needed for 2+ copies; Secrets Manager or Postgres. Decide Redis with it (ADR 0021) |
-| C2 | Cisco telephony adapter (audio in and out, keypad digits, transfer back with call variables) | Needs AU's Cisco details |
+| C2 | Cisco telephony: media gateway **built** (`gateway/`, ADR 0037; audio in and out, keypad digits). Left: first softphone and CUBE test, transfer back with call variables (SIP REFER) | Needs AU's Cisco details (`gateway/README.md`) |
 | C3 | Sarvam STT as a live stream (and WebSocket TTS) | Today each utterance is uploaded after it ends (adds delay) |
 | C4 | Tune voice detection and turn-taking on 8 kHz phone audio | Browser tests use 16 kHz |
 | C5 | Real AU bank adapter with selective reads (ADR 0025) | Replaces the mock bank |

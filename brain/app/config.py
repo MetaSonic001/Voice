@@ -4,6 +4,8 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
+from typing import Literal
+
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -97,6 +99,10 @@ class Settings(BaseSettings):
 
     # ── Voice (only loaded when voice_enabled) ──
     voice_enabled: bool = True
+    # Which engine carries the Test console's live call: pipecat (the Pipecat service, pipecat/, ADR 0034; phone calls
+    # always use it) | builtin (this process, app/voice/). With pipecat, the console falls back to builtin when the
+    # Pipecat service can't be reached, so setting builtin is the way back to our own engine.
+    voice_engine: Literal["pipecat", "builtin"] = "pipecat"
     # sarvam_realtime / sarvam_ws: one WebSocket each per call, streamed (the same Sarvam APIs as the Pipecat engine)
     stt_provider: str = "groq"  # groq (Whisper API) | sarvam (REST per utterance) | sarvam_realtime (WebSocket, streaming)
     tts_provider: str = "edge"  # edge (free, dev only) | sarvam (HTTP streaming) | sarvam_ws (WebSocket)

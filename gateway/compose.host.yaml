@@ -1,0 +1,21 @@
+# Production on a Linux server: host networking, as LiveKit recommends for SIP and RTP (no Docker NAT in the audio
+# path, no thousands of mapped ports). Use with compose.yaml:
+#
+#   docker compose -f compose.yaml -f compose.host.yaml up -d
+#
+# and in gateway/.env:  REDIS_ADDRESS=127.0.0.1:6379   LIVEKIT_INTERNAL_URL=ws://127.0.0.1:7880
+# The server's firewall / security group decides who may reach 5060 and the RTP ports (only CUBE): README.md.
+
+services:
+  redis:
+    network_mode: host
+    command: ["redis-server", "--bind", "127.0.0.1", "--save", "", "--appendonly", "no"]
+
+  livekit:
+    network_mode: host
+    ports: !reset []
+    extra_hosts: !reset []
+
+  sip:
+    network_mode: host
+    ports: !reset []

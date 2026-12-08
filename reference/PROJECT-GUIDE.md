@@ -98,7 +98,7 @@ The old `ROADMAP.md`, `PHASE-4-PLAN.md`, `reference/voice-agent-playbook.md` and
 | **Hand-over to people** | ✅ Ten teams, a waiting list each, a brief and an AI summary for the person | "Connect me to the fraud team" → transfer straight away |
 | **Post-call review** | ✅ Code checks on every call, an LLM judge, a fix list | `/calls`, `/fixes` |
 | **Other Indian languages** | ❌ Detected as "other" and answered in English (plan in section 27) | |
-| **Real phone calls** | ❌ Browser only today; Cisco is a production item (section 26) | |
+| **Real phone calls** | 🟡 Media gateway built (`gateway/`, LiveKit SIP → Pipecat, ADR 0037), tested offline; no real call yet (section 26.3) | |
 
 There are three ways to talk to it: **type**, record a **voice note**, or hold a **live call** in the browser. All three use the same brain.
 
@@ -1354,6 +1354,8 @@ AU's Cisco contact centre already receives the bank's calls. **Confirm which pro
 | **A. SIP from CUBE to our media gateway** (recommended in the 11 Nov plan) | Cisco routes "AI agent" calls as SIP to a media gateway in AWS (over Direct Connect); the gateway turns RTP audio into PCM for our voice engine | Works with on-prem UCCE and Webex; standard; full control of latency; our `voice/` code fits as is | We run the media gateway (FreeSWITCH, Asterisk or LiveKit SIP: a mature stack, not SIP written by us) |
 | **B. Cisco's own virtual-agent streaming** (Webex CC "Bring Your Own Virtual Agent" over gRPC; CVP streaming) | Cisco streams call audio to our service and plays our audio back; a "Virtual Agent Voice" step hands the call to us and back. Cisco publishes a Python gateway sample | No SIP layer to run | Product-specific; tied to Cisco's API, licences and limits; needs a TLS endpoint reachable by Webex |
 | C. Amazon Connect or a cloud telephony provider (Exotel etc.) | Move or duplicate the contact centre | | AU already runs Cisco; not recommended |
+
+**Built (9 Dec, ADR 0037): option A with LiveKit SIP.** `gateway/` runs LiveKit server + LiveKit SIP + Redis on its own server; each CUBE call becomes a room; a signed webhook makes the Pipecat engine join it (`pipecat/voice_agent/phone.py`) with the same pipeline and brain link as a browser call; keypad digits arrive as DTMF. Tested offline only. Set-up, production placement and the questions for AU: `gateway/README.md`. Not built: transfer back to Cisco (SIP REFER), the built-in engine on the phone.
 
 **For AU's Cisco team** (open): UCCE/CVP versions; Cloud Connect and the Webex region where audio is processed; BYOVA licences; SIP trunk details if BYOVA isn't possible.
 

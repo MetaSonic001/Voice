@@ -16,6 +16,7 @@ speech settings is easy to spot.
 | File | What |
 |---|---|
 | `calls.py` | The clips to record (exact words) and the 22 test calls built from them |
+| `synthesize.py` | Makes all the clips with Edge TTS instead of recording them (section 1b) |
 | `prepare.py` | Your recordings → 16 kHz clips with the silence trimmed and the same loudness; noise beds (run.py calls it when needed) |
 | `run.py` | Plays every call into the three set-ups and records what the caller hears |
 | `report.py` | The numbers (P50 / P90 / P99, stages, turn-taking, interruptions, correctness, audio) and the verdict |
@@ -44,6 +45,23 @@ The full list, with the exact words, is `CLIPS` in `calls.py`:
 | Optional noise, 30 s each, nobody talking into the mic | `noise_tv` (TV or radio with talk, 2-3 m away), `noise_office` (people talking around you) |
 
 Without the two noise files, generated stand-ins are used (pink noise, and babble mixed from your own clips).
+
+## 1b. Or let Edge TTS speak them (2 minutes, no recording)
+
+`synthesize.py` reads every clip's words from `calls.py` and speaks them with Microsoft Edge's free voices (an
+Indian-English and a Hindi voice, male by default so the caller never sounds like the agent). Where a line has `...`,
+the two parts are spoken separately with the pause from the clip's note between them, so the paused-question tests
+still get a real pause. Clips already in `recordings/` are kept (your own recordings win) unless you add `--force`.
+
+```powershell
+brain\.venv\Scripts\python voicetest\synthesize.py                   # every missing clip
+brain\.venv\Scripts\python voicetest\synthesize.py --force           # make them all again
+brain\.venv\Scripts\python voicetest\synthesize.py --voices female --only en_stop,hi_ruko
+docker compose run --rm --no-deps -v ./voicetest:/voicetest brain python /voicetest/synthesize.py   # Docker only
+```
+
+Behind the office proxy add `USE_SYSTEM_CERTS=true`, as for the brain. Synthetic voices are cleaner and steadier than
+real callers: good for comparing the three set-ups with each other, less so for absolute numbers. Then run as below.
 
 ## 2. Run (office laptop, Docker)
 

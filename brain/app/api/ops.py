@@ -17,6 +17,15 @@ def health():
     return {"status": "ok"}
 
 
+@api_router.get("/v1/voice/engine")
+def voice_engine(c: Container = Depends(container)):
+    """Which voice engine the Test console uses for a live call (VOICE_ENGINE), and whether the built-in one is there
+    to fall back to. Read by the UI at the start of each call, so a change needs only a brain restart."""
+    builtin = c.settings.voice_enabled and c.voice is not None
+    engine = c.settings.voice_engine if builtin else "pipecat"
+    return {"engine": engine, "fallback": "builtin" if builtin and engine == "pipecat" else None}
+
+
 @router.get("/health/ready")
 def ready(response: Response, c: Container = Depends(container)):
     checks = {}

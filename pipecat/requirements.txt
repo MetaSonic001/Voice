@@ -9,7 +9,9 @@
 #   webrtc  - SmallWebRTCTransport (aiortc): the browser call
 #   websocket - the brain link client and telephony websocket transports
 #   groq    - Whisper on Groq (STT_PROVIDER=groq, the owner's laptop)
-pipecat-ai[sarvam,silero,webrtc,websocket,groq,local-smart-turn-v3]==1.17.0
+#   livekit - LiveKitTransport: phone calls arrive as LiveKit rooms from the media gateway (gateway/, ADR 0037).
+#             Adds LiveKit's official SDKs (livekit, livekit-api; Apache 2.0) plus pyjwt and tenacity.
+pipecat-ai[sarvam,silero,webrtc,websocket,groq,local-smart-turn-v3,livekit]==1.17.0
 fastapi==0.165.0
 uvicorn==0.55.0
 

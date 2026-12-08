@@ -44,7 +44,32 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
 | First audio of the real answer (voice) | 3.6 s typical, 5.8 s slow | 12 Nov, Groq + Edge. Re-measure on Bedrock (`/bench`) |
 | Search on CPU | rerank 16 passages 13–37 s; one query embedding ~0.2 s | 20 Nov |
 
-## Latest change: 5 Dec, same Sarvam WebSockets for every voice engine; three-way engine test (ADR 0036)
+## Latest change: 9 Dec, phone calls through a media gateway (ADR 0037); Pipecat as the default engine; Edge TTS clips
+
+**Status:**
+- offline tests: brain **496 pass**; Pipecat **34 pass** (17 new phone tests + the pipeline on the LiveKit transport);
+  `bun run build` passes;
+- **live check (owner's laptop, Docker):** `gateway/test_call.py`, real SIP calls through LiveKit SIP → Pipecat →
+  brain: PASS. Agent audio came back over SIP (first at 2.7 s), the caller ID reached the brain, keys got a reply, and
+  the hang-up was recorded. It found one bug, now fixed: Pipecat also answered SIP participants in other rooms (now
+  only `call-` rooms);
+- **not verified:** a call from CUBE or a softphone, Pipecat inside Docker, a full keypad-verified pass (needs the LLM),
+  the console's Pipecat switch clicked through in a browser.
+
+Brain restart needed (`VOICE_ENGINE`, new route `GET /api/v1/voice/engine`). Pipecat service restart needed (phone
+webhook, LiveKit packages: `pip install -r requirements-lock.txt`). No migration.
+
+| What | Change |
+|---|---|
+| Media gateway | New `gateway/`: LiveKit server + LiveKit SIP + Redis, own compose (`compose.host.yaml` for a Linux server), `test_call.py` (a real SIP call, PASS / FAIL), `setup_trunk.py` (calls only from `CUBE_ADDRESSES`; a room per call, named after the number dialled, never the caller's). README: why CUBE still needs it, laptop test with a softphone, production placement, questions for AU |
+| Pipecat phone calls | `voice_agent/phone.py`: signed webhook `POST /api/v1/livekit/webhook` → join the room with `LiveKitTransport` → same pipeline and brain link. Caller's number from SIP; keypad code as DTMF; keypad-tone log lines dropped; shared line limit; room deleted at the end (hangs up). On only with `LIVEKIT_URL` + key pair (`/health` `phone_calls`) |
+| Engine switch | `VOICE_ENGINE=pipecat` (default) \| `builtin`. The Test console's live call uses Pipecat (same session) and falls back to the built-in engine when Pipecat is down; the Live badge names the engine |
+| Voice test clips | `voicetest/synthesize.py`: all 31 clips from `calls.py` with Edge TTS (pauses kept). 31 made, 0 failed; `prepare.py`: 22/22 calls can run |
+
+**Next:** send AU the questions in `gateway/README.md`, then a call from CUBE. Run the voicetest comparison (Pipecat
+vs built-in) on the office laptop.
+
+## Earlier: 5 Dec, same Sarvam WebSockets for every voice engine; three-way engine test (ADR 0036)
 
 **Status:**
 - offline tests: brain **495 pass, 0 fail** (138 s; 20 streaming, 6 results API); Pipecat **16 pass** (55 s);
