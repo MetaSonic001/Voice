@@ -109,7 +109,9 @@ def select_sources(question: str, context: list[Hit], today: date) -> tuple[list
     kept = []
     for h in context:
         tags = h.doc_tags or {}
-        if tags.get("superseded_by") or (tags.get("effective_to") and str(tags["effective_to"]) < today.isoformat()):
+        if h.effective_from and str(h.effective_from) > today.isoformat():
+            notes.append(f"dropped {h.document_title}: not effective yet")
+        elif tags.get("superseded_by") or (tags.get("effective_to") and str(tags["effective_to"]) < today.isoformat()):
             notes.append(f"dropped {h.document_title}: expired or superseded")
         elif tags.get("instruction_flag") and _looks_like_instruction(h.text):
             notes.append(f"dropped a passage of {h.document_title}: it tries to instruct the assistant")

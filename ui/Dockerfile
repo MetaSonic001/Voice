@@ -11,11 +11,23 @@
 #   http://localhost:8000    running both images on a laptop (pass --build-arg NEXT_PUBLIC_API_URL=...).
 
 # ── 1. Build the static pages (Node runs Next.js; Bun installs the exact versions in bun.lock) ──
-FROM node:22-bookworm-slim AS build
+FROM node:22-bookworm-slim AS dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY scripts/install_corporate_ca.sh /usr/local/bin/install-corporate-ca
+RUN --mount=type=secret,id=corporate_ca sh /usr/local/bin/install-corporate-ca
+ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
 COPY --from=oven/bun:1.3.14 /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /ui
 COPY ui/package.json ui/bun.lock ./
-RUN bun install --frozen-lockfile
+RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile
+
+# Local development only. Source is bind-mounted; Linux dependencies and .next stay in Docker volumes.
+FROM dependencies AS dev
+ENV NEXT_TELEMETRY_DISABLED=1
+EXPOSE 8080
+CMD ["sh", "-c", "bun install --frozen-lockfile && bun run dev --hostname 0.0.0.0 --port 8080"]
+
+FROM dependencies AS build
 COPY ui/ ./
 ARG NEXT_PUBLIC_API_URL=/
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \

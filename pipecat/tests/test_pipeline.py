@@ -53,6 +53,7 @@ def test_a_question_is_answered_and_timed():
         await h.quiet(2500)
         await h.stop()
         assert h.link.questions == [Q]
+        assert h.link.prepared == [Q]  # read during the end-of-turn wait: the same words the turn then sent
         assert h.played_seconds() > 0.2
         t = h.link.timings[0]
         assert t["engine"] == "pipecat" and 600 <= t["endpoint_ms"] <= 1100 and t["voice_to_voice_ms"] > 0
@@ -104,6 +105,9 @@ def test_unfinished_sentence_waits_for_the_rest():
         await h.stop()
         assert h.link.questions == ["I want to know about FD rates and for senior citizens too"]
         assert "waiting_for_more" in h.kinds()
+        # read early while it waited, dropped when the caller went on, then the whole turn read early again
+        assert h.link.prepared[0] == "I want to know about FD rates and" and "" in h.link.prepared
+        assert h.link.prepared[-1] == h.link.questions[0]
 
     run(go())
 

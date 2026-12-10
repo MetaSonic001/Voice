@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field
 
 import numpy as np
 
-from app.api.deps import container, require_key
+from app.api.deps import container, require_session, socket_origin_allowed
 from app.container import Container
 from app.metrics import CALLS_REFUSED, LIVE_CALLS, observe_turn
 from app.services.audit import mask_number
@@ -81,7 +81,7 @@ def providers(c: Container = Depends(container)):
             "audio": {"format": "pcm_s16le", "channels": 1, "sample_rate": s.audio_rate}}
 
 
-@router.post("/stt", dependencies=[Depends(require_key)])
+@router.post("/stt")
 async def stt(file: UploadFile = File(...), c: Container = Depends(container)):
     v = _voice(c)
     pcm = await _read_audio(file, c.settings.audio_rate)
@@ -95,7 +95,7 @@ class TTSBody(BaseModel):
     language: str = Field("en", pattern="^(en|hi|hinglish)$")
 
 
-@router.post("/tts", dependencies=[Depends(require_key)])
+@router.post("/tts")
 async def tts(body: TTSBody, c: Container = Depends(container)):
     v = _voice(c)
     start, first = time.perf_counter(), None
@@ -108,7 +108,7 @@ async def tts(body: TTSBody, c: Container = Depends(container)):
                              "x-total-ms": str(round((time.perf_counter() - start) * 1000))})
 
 
-@router.post("/turn", dependencies=[Depends(require_key)])
+@router.post("/turn", dependencies=[Depends(require_session)])
 async def turn(background: BackgroundTasks, file: UploadFile = File(...), session_id: str | None = Form(None),
                c: Container = Depends(container)):
     """One full voice turn from a file. Same brain, sentence streaming and TTS as the live call."""
@@ -150,8 +150,7 @@ async def turn(background: BackgroundTasks, file: UploadFile = File(...), sessio
 @router.websocket("/stream")
 async def stream(ws: WebSocket):
     c: Container = ws.app.state.container
-    expected = c.settings.api_key
-    if expected and (ws.headers.get("x-api-key") or ws.query_params.get("key")) != expected:
+    if not socket_origin_allowed(ws):
         await ws.close(code=4401)
         return
     if not c.voice:
@@ -193,6 +192,13 @@ async def stream(ws: WebSocket):
                 await ws.close(code=4400)
                 return
             session_id = first.get("session_id")
+            if session_id and c.settings.session_tokens_required and not await asyncio.to_thread(
+                    c.traces.owns_session, session_id, str(first.get("session_token") or "")):
+                await ws.close(code=4403)
+                return
+            if session_id in LIVE_SESSIONS:
+                await ws.close(code=4409)
+                return
             if session_id and not c.traces.session_exists(session_id):
                 session_id = None
             caller = first.get("caller_number")
@@ -236,6 +242,8 @@ async def stream(ws: WebSocket):
                         break
                     if event.get("type") == "flush":  # caller finished speaking (push-to-talk / end of file)
                         session.flush()
+                    if event.get("type") == "playback_cleared":
+                        session.playback_cleared(event.get("clear_id"))
                     if event.get("type") == "text" and event.get("text"):
                         await session.text_turn(str(event["text"])[:1000])
                     if event.get("type") == "otp" and c.auth:  # keypad code: straight to verification, never to STT/LLM

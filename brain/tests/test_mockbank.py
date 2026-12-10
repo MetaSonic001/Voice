@@ -199,7 +199,7 @@ def _timing_out(real):
     return request
 
 
-def test_a_clean_503_on_a_write_is_a_failure_with_nothing_changed(bank_env):
+def test_a_503_on_a_write_cannot_prove_nothing_changed(bank_env):
     cfg, _, bank = bank_env
     cif = _cif(bank, RAVI)
     customer = bank.customer(cif)
@@ -207,7 +207,8 @@ def test_a_clean_503_on_a_write_is_a_failure_with_nothing_changed(bank_env):
     cfg.faults = parse_faults("cc:5xx")
     plan = actions.CardAction("credit", card.id, card.last4, card.variant, "controls", {"international": not card.international})
     done, text, record = actions.execute(bank, customer, plan, "en")
-    assert not done and "nothing has been changed" in text
+    assert not done and record.get("unconfirmed") and "couldn't confirm" in text
+    assert "nothing has been changed" not in text
 
 
 def test_legacy_fail_words_still_work():

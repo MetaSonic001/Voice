@@ -1,7 +1,7 @@
 "use client";
 
 // Top bar shared by every page, and the live alerts (polled every few seconds, shown as toasts).
-import { AudioLines, BookOpen, Gauge, Headset, ListChecks, Menu, MessagesSquare, Route, Scale, ShieldCheck } from "lucide-react";
+import { BookOpen, Headset, ListChecks, Menu, MessagesSquare, Route, Scale, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -14,13 +14,11 @@ import { cn } from "@/lib/utils";
 
 const NAV = [
   { href: "/", label: "Test console", icon: MessagesSquare },
-  { href: "/pipecat", label: "Pipecat call", icon: AudioLines },
   { href: "/kb", label: "Knowledge base", icon: BookOpen },
   { href: "/desk", label: "Agent desk", icon: Headset },
   { href: "/calls", label: "Call audit", icon: ShieldCheck },
   { href: "/fixes", label: "Fix list", icon: ListChecks },
   { href: "/journeys", label: "Journeys", icon: Route },
-  { href: "/bench", label: "Speed & quality", icon: Gauge },
   { href: "/voicetest", label: "Engine test", icon: Scale },
 ];
 

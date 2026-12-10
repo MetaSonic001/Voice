@@ -76,12 +76,21 @@ reachable, and the brain must accept the UI's address. One ngrok tunnel + one Cl
 
 Put the brain behind ngrok instead and its free warning page breaks the API calls. `next.config.ts` already allows
 tunnel hostnames in dev (`allowedDevOrigins`). Anyone with the brain address can use the mock bank and your Groq quota:
-stop both tunnels when done, and set `API_KEY` in `brain/.env` (plus `NEXT_PUBLIC_API_KEY` in `ui/.env.local`) for longer shares.
+stop both tunnels when done. The brain's CORS and WebSocket origin checks should allow only the intended UI origin.
 
 
 ## Phase 4 additions (6 Nov 2026)
 
-- `/bench`: speed and quality of the setup the brain runs with (models, reasoning effort, speech, search, prompt) against a benchmark to beat: pinned (frozen) or the last other setup with 20+ real turns. p50 / p95 per stage, smoke / golden pass rate, judge score, grounding, KB answer confidence, cache share.
+For Docker development without host Node/Next.js, see [the office Docker guide](../docs/docker-development.md).
+`compose.dev.yaml` uses the `dev` Dockerfile target, source mounts and separate Linux dependency/build-cache volumes.
+
+25 Nov security update: session capabilities are kept in memory by `lib/api.ts`; reloading starts a new session.
+HTTP session requests send `X-Session-Token`, voice start frames carry `session_token`. The playback worklet acknowledges
+correlated buffer clears for interruption timing. The internal UAT UI relies on the private network boundary; do not expose it beyond AU's approved test network.
+This does not provide staff identity or roles. Add those before pilot or production use.
+
+- `/calls` → a call → **Speed & cost**: time to first audio (p50 / p90 / max, share under 1 s), the brain's time to the first sentence, the answer LLM's first token, where the time went per stage (end of speech, STT, PII model, understanding, search, bank, answer, voice out), each reply's slowest stage, tokens, cache share, tool (bank) calls, fallbacks, errors, interruption rate and a cost estimate (prices: `PRICE_*` in `brain/.env`). Computed by the brain from the stored turns (`services/call_metrics.py`).
+- Console **Voice** menu: the live-call engine (as configured by `VOICE_ENGINE`, Pipecat or built-in) and, for Pipecat, end of turn, interruptions and noise filter for the next call (they were the `/pipecat` page).
 - `/fixes`: the fix list - every problem the post-call judge found, with the call and turn, why it matters, the fix and where to make it; mark done / won't fix / reopen.
 - `/calls`: a score chip on every call (average of the judge's scores, "Critical", or "Check"), an "Only calls that need review"
   filter, and a **Quality review** panel on each call: the free checks, the judge's five scores, verified evidence quotes, a

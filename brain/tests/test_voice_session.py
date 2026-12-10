@@ -31,6 +31,24 @@ SCRIPT = {
 }
 
 
+@pytest.mark.asyncio
+async def test_playback_clear_ack_is_correlated_and_not_accepted_twice():
+    h = await Harness().start()
+    try:
+        await h.session._interrupt()
+        clear = next(e for e in h.events if e["type"] == "clear")
+        h.session.playback_cleared(None)
+        h.session.playback_cleared(True)
+        h.session.playback_cleared(clear["clear_id"] + 1)
+        h.session.playback_cleared(clear["clear_id"])
+        h.session.playback_cleared(clear["clear_id"])
+        await asyncio.sleep(0)
+        events = [e for e in h.events if e["type"] == "playback_metrics"]
+        assert len(events) == 1 and events[0]["barge_in_to_playback_clear_ack_ms"] >= 0
+    finally:
+        await h.session.close()
+
+
 class StubBrain:
     def __init__(self, think_s: float = 0.05, answers: dict | None = None):
         self.think_s, self.answers, self.questions = think_s, answers or {}, []

@@ -122,7 +122,7 @@ def _spawn(tasks: set, coro) -> asyncio.Task:
 
 async def _phone_call(s: Settings, room: str, caller: str | None, calls: dict, modes) -> None:
     """One phone call, start to end: brain link, join the room, run the pipeline, hang up."""
-    link = BrainLink(s.link_url, s.api_key.get_secret_value())
+    link = BrainLink(s.link_url)
     reason = "caller hung up"
     try:
         try:

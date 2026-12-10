@@ -27,8 +27,7 @@ BASE = os.environ.get("BRAIN_URL", "http://127.0.0.1:8000")
 
 
 def _client() -> httpx.Client:
-    headers = {"X-API-Key": os.environ["API_KEY"]} if os.environ.get("API_KEY") else {}
-    return httpx.Client(base_url=BASE, timeout=120, headers=headers)
+    return httpx.Client(base_url=BASE, timeout=120)
 
 
 def serve(args) -> None:
@@ -92,7 +91,9 @@ def ask(args) -> None:
 
 def chat(args) -> None:
     with _client() as c:
-        session = c.post("/api/v1/sessions", json={}).json()["id"]
+        created = c.post("/api/v1/sessions", json={}).json()
+        session = created["id"]
+        c.headers["X-Session-Token"] = created["session_token"]
         print(f"session {session} - type a question, empty line to quit")
         while True:
             q = input("\nyou> ").strip()
@@ -112,8 +113,7 @@ def status(args) -> None:
 
 
 def _ws_url(language: str | None) -> str:
-    url = BASE.replace("http", "ws", 1) + "/api/v1/voice/stream"
-    return url + (f"?key={os.environ['API_KEY']}" if os.environ.get("API_KEY") else "")
+    return BASE.replace("http", "ws", 1) + "/api/v1/voice/stream"
 
 
 def _show(event: dict, t0: float) -> None:
@@ -302,7 +302,6 @@ def clean_slate(args) -> None:
     finally:
         db.close()
 
-
 def content_export(args) -> None:
     """Write the live release of the journey catalogue (or --release N) into brain/content/, to commit it to git."""
     from app.config import get_settings
@@ -319,7 +318,6 @@ def content_export(args) -> None:
         print(f"release {release or 0} written to brain/content/: {changed} file(s) changed. Review with git diff, then commit.")
     finally:
         db.close()
-
 
 def main() -> None:
     p = argparse.ArgumentParser(prog="brain", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

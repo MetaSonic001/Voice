@@ -5,7 +5,7 @@ from dataclasses import asdict
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.api.deps import container
+from app.api.deps import container, require_session
 from app.container import Container
 from app.metrics import observe_turn
 
@@ -38,7 +38,7 @@ def create_session(body: SessionBody | None = None, c: Container = Depends(conta
     return session
 
 
-@router.get("/sessions/{session_id}")
+@router.get("/sessions/{session_id}", dependencies=[Depends(require_session)])
 def get_session(session_id: str, c: Container = Depends(container)):
     s = c.traces.session(session_id)
     if not s:
@@ -46,7 +46,7 @@ def get_session(session_id: str, c: Container = Depends(container)):
     return s
 
 
-@router.post("/ask")
+@router.post("/ask", dependencies=[Depends(require_session)])
 async def ask(body: AskBody, c: Container = Depends(container)):
     if body.session_id and not c.traces.session_exists(body.session_id):
         raise HTTPException(404, "session not found")

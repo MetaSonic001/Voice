@@ -214,7 +214,7 @@ This is the short map. **Section 33 explains every file in detail** (why it exis
 
 **Other brain folders:** `app/api/` (HTTP routes), `app/migrations/` (SQL 001–011), `evals/` (smoke and regression packs, golden set, replay cache, reports), `tests/` (offline tests; `fakes.py` holds stand-ins used only by tests), `scripts/download_models.py`, `requests.http` (every API call, ready to send), `.env` / `.env.example`, and run-time folders `data/`, `logs/`, `models/`.
 
-**`ui/`**: `app/page.tsx` (console), `app/kb`, `app/calls`, `app/desk`, `app/fixes`, `app/bench` (speed and quality per setup); `components/` (call record, review panel, quality summary, answer details, shadcn `ui/`); `lib/` (`api.ts`, `live-call.ts`, `worklets.ts`, `echo-safe-output.ts`, `desk-call.ts`).
+**`ui/`**: `app/page.tsx` (console), `app/kb`, `app/calls`, `app/desk`, `app/fixes`, `app/journeys`, `app/voicetest`; `components/` (call record, review panel, quality summary, answer details, shadcn `ui/`); `lib/` (`api.ts`, `live-call.ts`, `worklets.ts`, `echo-safe-output.ts`, `desk-call.ts`).
 
 ---
 
@@ -739,7 +739,7 @@ Further alerts researched but not built: complaint or fraud (critical), verifica
 | **Calls `/calls`** | Past calls; for each: the recording, the conversation with the "why" for every reply, sources, bank systems called, the audit trail, review panel and score chips, "needs review" filter, transcript download, delete; the quality summary when no call is open |
 | **Desk `/desk`** | The agent desk: team waiting lists; each case with a one-line headline, the deterministic brief, the figure-checked AI summary with the caller's mood, the full read-only transcript; accept, live audio bridge, chat, callbacks |
 | **Fixes `/fixes`** | The fix list from the judge's findings |
-| **Speed & quality `/bench`** | The running setup (models, reasoning effort, speech, search, prompt) against a benchmark to beat: p50 / p95 per stage incl. time to first sentence, eval pass rates, judge score, grounding, answer confidence (`services/benchmark.py`, 23 Nov 2026) |
+| **Speed & cost (a call on `/calls`)** | Per call: time to first audio (p50 / p90 / max, share under 1 s), time to the first sentence, answer first token, the share of time per stage (end of speech, STT, PII model, understanding, search, bank, answer, voice out), each reply's slowest stage, tokens and cache share, tool calls, fallbacks, interruption rate, cost estimate. `services/call_metrics.py`; the `/bench` page was removed (10 Dec); the `/v1/bench` API was removed too |
 
 All pages fit at 390 / 768 / 1024 px with no horizontal page scroll (measured 6 Nov). Alerts appear as toasts everywhere.
 
@@ -2031,7 +2031,7 @@ Unisona is another real-time voice agent, built on Pipecat. We studied how it wo
 | Pre-synthesise greeting and fillers; phrase cache | No TTS wait on fixed phrases (we do this) |
 | Streaming TTS decode | First audio without waiting for the full clip |
 | **End-of-turn patience 3 s → 1.2 s** | The biggest single saving: endpointing is the hidden latency |
-| Speculative retrieval before the turn commits | 150–300 ms (our version: speculative STT, and bank prefetch during understanding) |
+| Speculative retrieval before the turn commits | 150–300 ms (our version: speculative STT, bank prefetch during understanding, and on Pipecat calls **early understanding**: the words are read while the engine holds the turn open, and used only if the turn's understanding input is identical; 10 Dec) |
 | Database writes off the hot path | About 135 ms per round trip to a distant region |
 | `127.0.0.1`, not `localhost`, on Windows | Avoids a ~2 s IPv6 fallback |
 | Measure to **first audio**, not end of speech | Honest metrics (we report `voice_to_voice_ms`) |

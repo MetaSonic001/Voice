@@ -48,6 +48,15 @@ Everything runs in Docker; no Python venv is needed. Run the commands in PowerSh
 
 **Once: settings**
 
+The quick way, from the repository root (any Python; it finds this laptop's IP, makes a key pair, writes both files and
+never prints the secret). Run it again whenever the laptop changes network:
+
+```powershell
+python gateway\configure.py            # add --native if Pipecat runs with Python, not Docker
+```
+
+Or by hand:
+
 1. `cd gateway`, then `copy .env.example .env`, and open `gateway\.env`:
    - `GATEWAY_IP` = the laptop's IPv4 address (`ipconfig`, the Wi-Fi or Ethernet adapter, e.g. `10.20.30.40`);
    - `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` = a new pair. Make one with:

@@ -15,6 +15,8 @@ Pipeline per turn:
 """
 
 import asyncio
+import hashlib
+import json
 import logging
 import re
 import time
@@ -30,7 +32,7 @@ from app.adapters.llm import LLMError
 from app.ports import LLM, BankError
 from app.services.audit import AuditStore, grounding, log_turn
 from app.services.auth import AuthService
-from app.services.benchmark import setup_of
+from app.services.setups import setup_of
 from app.services.numbers import allowed_numbers, clean_markup, speech_text, spelled_figures, unsupported_numbers
 from app.services.guard import injection, unsafe_output
 from app.services.kbmeta import (mention_note, missing_products, named_products, product_of, provenance, select_sources,
@@ -114,6 +116,21 @@ def describe_pending(p: dict) -> str:
             "lead": "Would you like someone from our team to call you to help open an account?",
             "action_target": "Which card is it?", "block_type": "Block the card temporarily or permanently?", "check_own": p.get("text", ""),
             "charges_which": p.get("text", "")}.get(kind, "a yes or no question")
+
+
+EARLY_KEEP_S = 30.0  # an early reading nobody asked for is dropped after this
+
+
+def _understand_key(question: str, history: list, facts: dict | None, asked: str, focus: str) -> str:
+    """Everything the understanding prompt is built from (and the catalogue release it is built with): two equal keys
+    mean the LLM would get the same prompt, byte for byte."""
+    raw = json.dumps([question, history, facts or {}, asked, focus, release_of(current())], sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+async def _ready(value):
+    """An already-known value, awaitable like the database read it stands in for."""
+    return value
 
 
 def _corrected(u: Understanding, raw: str) -> Understanding:
@@ -409,9 +426,11 @@ class Conversation:
         self.llm, self.retriever, self.traces, self.s, self.auth, self.audit = llm, retriever, traces, settings, auth, audit
         self.journeys = journeys
         self.states = StateStore(traces.db)
-        self.setup_id, self.setup = setup_of(settings, PROMPT_VERSION)  # what /bench groups this brain's turns by
+        self.setup_id, self.setup = setup_of(settings, PROMPT_VERSION)  # recorded on every turn (grouped by setup)
         self.summariser = None  # set by the container; writes the AI handover summary in the background
         self.releases = None  # set by the container: keeps a call on its release across brain copies
+        self.masker = None  # set by the container when PII_GUARD=true (adapters/pii_model.py); else our rules alone
+        self._early: dict[str, tuple[str, asyncio.Task, float]] = {}  # session -> early understanding (prepare)
         self._background: set[asyncio.Task] = set()
 
     async def understand(self, question: str, history: list[dict], facts: dict | None = None, pending: str = "",
@@ -450,11 +469,59 @@ class Conversation:
                 reply = event.reply
         return reply
 
+    async def prepare(self, question: str, session_id: str) -> None:
+        """Early understanding (voice calls through Pipecat). While the engine waits to be sure the caller has finished
+        (Smart Turn heard "not finished", or the words end in "...and / aur"), the words so far are read now. The turn
+        that follows uses this reading only if its understanding input is the same, byte for byte (same words, history,
+        facts, open question, focus and release): then the LLM would have been sent the very same prompt. Anything
+        else and it is thrown away. Read-only: nothing is saved, nothing is said, no bank call. Empty text = drop it
+        (the caller spoke again)."""
+        self._drop_early(session_id)
+        raw = question.strip()
+        if (not self.s.early_understanding or not session_id or not raw or is_fragment(raw) or is_repeat(raw)
+                or injection(raw) or is_code_entry(raw)):  # these never reach the understanding step
+            return
+        use(for_session(session_id))
+        history, facts, waiting, state = await asyncio.to_thread(lambda: (
+            self.traces.history(session_id, self.s.history_turns), self.traces.facts(session_id),
+            self.traces.pending(session_id), self.states.load(session_id)))
+        if waiting:  # the agent asked something: code reads the reply first, and that decides the input
+            return
+        if self.releases:
+            again = await asyncio.to_thread(self.releases.restore, session_id, state.release)
+            if again is not None:
+                use(again)
+        question = await asyncio.to_thread(self.masker.mask, raw, True) if self.masker else redact(raw)
+        state.answered = []
+        agenda.settle(state)  # as the turn does before it reads the words
+        asked, focus = state.flow.get("question", ""), state.focus_text()
+        key = _understand_key(question, history, facts, asked, focus)
+        task = asyncio.create_task(self.understand(question, history, facts, asked, focus))
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())  # an unused failure is not an error
+        self._early[session_id] = (key, task, time.monotonic())
+
+    def _drop_early(self, session_id: str | None) -> None:
+        now = time.monotonic()
+        for sid, (_, task, at) in list(self._early.items()):
+            if sid == session_id or now - at > EARLY_KEEP_S:
+                self._early.pop(sid, None)
+                task.cancel()
+
+    def _take_early(self, session_id: str | None, key: str) -> asyncio.Task | None:
+        """The early reading for this exact input, or None (a different input: the reading is dropped)."""
+        if not session_id or session_id not in self._early:
+            return None
+        early_key, task, at = self._early.pop(session_id)
+        if early_key == key and time.monotonic() - at <= EARLY_KEEP_S:
+            return task
+        task.cancel()
+        return None
+
     async def turn(self, question: str, session_id: str | None = None,
                    extra_timings: dict | None = None) -> AsyncIterator[TurnEvent]:
         """Run one turn, yielding events as they become available. Always ends with a `done` event.
         Also times the first sentence of the reply on every path (`first_reply_ms`, the brain's time to first output),
-        which the /bench page compares across setups."""
+        shown on each call's Speed & cost tab."""
         use(for_session(session_id))  # the catalogue release this call is on (a canary or the main one), for the whole turn
         track()  # which sentences this turn uses, for the trace
         started = time.perf_counter()
@@ -489,9 +556,16 @@ class Conversation:
         channel = "call" if timings.get("input") in ("speech", "text", "after_verification") else "chat"
         state = CallState()
         try:
-            history, facts, waiting, state = (await asyncio.to_thread(lambda: (
+            loaded = asyncio.to_thread(lambda: (
                 self.traces.history(session_id, self.s.history_turns), self.traces.facts(session_id),
-                self.traces.pending(session_id), self.states.load(session_id)))) if session_id else ([], {}, None, state)
+                self.traces.pending(session_id), self.states.load(session_id))) if session_id else _ready(([], {}, None, state))
+            if self.masker:  # the PII model runs while the call's history loads, so it adds only what it takes beyond that
+                t = time.perf_counter()
+                question, (history, facts, waiting, state) = await asyncio.gather(
+                    asyncio.to_thread(self.masker.mask, raw, timings.get("input") == "speech"), loaded)
+                timings["pii_ms"] = _ms(t)
+            else:
+                history, facts, waiting, state = await loaded
             if self.releases and session_id:
                 again = await asyncio.to_thread(self.releases.restore, session_id, state.release)
                 if again is not None:
@@ -723,7 +797,16 @@ class Conversation:
         # turn, so a balance or transactions answer does not wait for the bank). A bank problem surfaces later, where it is handled.
         prefetch = asyncio.create_task(asyncio.to_thread(self.auth.verified_customer, session_id)) if (self.auth and session_id) else None
         asked = describe_pending(dropped) if dropped else state.flow.get("question", "")
-        u, meta = await self.understand(question, history, facts, asked, state.focus_text())
+        focus = state.focus_text()
+        u, meta = None, None
+        if early := self._take_early(session_id, _understand_key(question, history, facts, asked, focus)):
+            try:  # read while the caller paused, from the same input: the result the call below would give
+                u, meta = await early
+                meta = {**meta, "early": True}
+            except Exception:  # an outage or a cancelled reading: asked again, as if there had been none
+                u = None
+        if u is None:
+            u, meta = await self.understand(question, history, facts, asked, focus)
         if history:
             u.recent = f"Caller: {history[-1]['question']}\nYou: {_trim(history[-1]['answer'], 220)}"
         await warming

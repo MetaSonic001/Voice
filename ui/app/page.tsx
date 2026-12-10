@@ -2,7 +2,7 @@
 
 // Test console: talk to the agent by typing, a voice note, or a live call, as one of the test customers.
 // Every conversation is saved and can be reviewed (with recording, reasons and checks) under Call audit.
-import { KeyRound, Loader2, Mic, MicOff, PanelRight, Phone, PhoneOff, Plus, Send, ShieldCheck, Square, Trash2 } from "lucide-react";
+import { KeyRound, Loader2, Mic, MicOff, PanelRight, Phone, PhoneOff, Plus, Send, Settings2, ShieldCheck, Square, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -12,6 +12,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem,
+         DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -19,7 +21,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { Textarea } from "@/components/ui/textarea";
 import { api, type Auth, type Caller, type Citation, desk, type Doc, type HandoffRef, kb } from "@/lib/api";
 import { type CallEvent, LiveCall } from "@/lib/live-call";
-import { PipecatCall, pipecatHealth } from "@/lib/pipecat-call";
+import { PipecatCall, type PipecatModes, pipecatHealth } from "@/lib/pipecat-call";
 import { cn } from "@/lib/utils";
 
 type Message = {
@@ -34,6 +36,15 @@ type Message = {
 type Draft = { blob: Blob; url: string };
 type Transfer = HandoffRef & { status: string; position?: number; agent?: string | null; after: number };
 const PHRASES = new Set(["greeting", "filler", "reprompt", "code_reminder", "goodbye", "unclear"]); // canned lines, not answers
+
+// Live-call voice settings (were the /pipecat page). "server" = the brain's VOICE_ENGINE (Pipecat by default).
+type EngineChoice = "server" | "pipecat" | "builtin";
+const ENGINES: [EngineChoice, string][] = [["server", "As configured (VOICE_ENGINE)"], ["pipecat", "Pipecat"], ["builtin", "Built-in"]];
+const PIPECAT_MODES: { key: keyof PipecatModes; label: string; options: [string, string][] }[] = [
+  { key: "turn_mode", label: "End of turn", options: [["", "As configured"], ["smart_turn", "Smart Turn v3"], ["silence", "Silence (700 ms)"], ["sarvam_vad", "Sarvam VAD"]] },
+  { key: "barge_in", label: "Interruptions", options: [["", "As configured"], ["classify", "Check first"], ["pipecat", "Stop at once"]] },
+  { key: "noise_filter", label: "Noise filter", options: [["", "As configured"], ["none", "None"], ["rnnoise", "RNNoise"]] },
+];
 
 const OTHER_NUMBER = "9000000001"; // not registered: the agent asks for the registered mobile number
 const WITHHELD = "withheld";
@@ -55,6 +66,8 @@ export default function Console() {
   const [live, setLive] = useState(false);
   const [focus, setFocus] = useState(true);
   const [muted, setMuted] = useState(false);
+  const [engineChoice, setEngineChoice] = useState<EngineChoice>("server");
+  const [modes, setModes] = useState<PipecatModes>({});
   const [docs, setDocs] = useState<Doc[]>([]);
   const [transfer, setTransfer] = useState<Transfer | null>(null);
   // "Test the draft": the call uses the /journeys draft (wording and journeys), with card actions simulated
@@ -331,7 +344,9 @@ export default function Console() {
       setMuted(false); // every call starts unmuted
       const lang = language === "en" ? "en" : "hi";
       // VOICE_ENGINE on the brain picks the engine; Pipecat not reachable -> our own engine, if it is there
-      const choice = await api.voiceEngine().catch(() => ({ engine: "builtin" as const, fallback: null }));
+      const choice = engineChoice === "server"
+        ? await api.voiceEngine().catch(() => ({ engine: "builtin" as const, fallback: null }))
+        : { engine: engineChoice, fallback: engineChoice === "pipecat" ? ("builtin" as const) : null };
       let use: "pipecat" | "builtin" = choice.engine;
       if (use === "pipecat" && choice.fallback && !(await pipecatHealth())) {
         use = "builtin";
@@ -340,7 +355,8 @@ export default function Console() {
       if (use === "pipecat") {
         const c = new PipecatCall(onCallEvent);
         call.current = c;
-        await c.start({ callerNumber: caller && caller !== WITHHELD ? caller : null, language: lang, modes: {}, sessionId });
+        await c.start({ callerNumber: caller && caller !== WITHHELD ? caller : null, language: lang,
+                        modes: Object.fromEntries(Object.entries(modes).filter(([, v]) => v)), sessionId });
       } else {
         const c = new LiveCall(onCallEvent);
         call.current = c;
@@ -415,6 +431,26 @@ export default function Console() {
             <SelectItem value="hi">Hindi</SelectItem>
           </SelectContent>
         </Select>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" className="bg-background" disabled={live} aria-label="Voice settings"><Settings2 /> Voice</Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="max-h-[70vh] w-64 overflow-y-auto">
+            <DropdownMenuLabel>Live-call engine</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={engineChoice} onValueChange={(v) => setEngineChoice(v as EngineChoice)}>
+              {ENGINES.map(([v, l]) => <DropdownMenuRadioItem key={v} value={v}>{l}</DropdownMenuRadioItem>)}
+            </DropdownMenuRadioGroup>
+            {engineChoice !== "builtin" && PIPECAT_MODES.map(({ key, label, options }) => (
+              <div key={key}>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>Pipecat: {label}</DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={modes[key] ?? ""} onValueChange={(v) => setModes((m) => ({ ...m, [key]: v }))}>
+                  {options.map(([v, l]) => <DropdownMenuRadioItem key={v} value={v}>{l}</DropdownMenuRadioItem>)}
+                </DropdownMenuRadioGroup>
+              </div>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Button variant="outline" className="bg-background" onClick={() => void newSession(caller, language)}><Plus /> New call</Button>
         <label className="flex items-center gap-1.5 text-sm" title="Starts a new call that uses the unpublished /journeys draft. Card actions are only simulated.">
           <input type="checkbox" className="size-4 accent-primary" checked={testDraft} disabled={live}

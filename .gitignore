@@ -38,3 +38,6 @@ desktop.ini
 
 # Sarvam check audio (brain sarvam-check --out-dir)
 sarvam-check/
+
+# PII model weights (~560 MB): copied from the bank's approved store, never committed (pii_guard_v1/README.md)
+pii_guard_v1/models/

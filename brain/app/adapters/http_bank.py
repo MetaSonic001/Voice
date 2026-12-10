@@ -85,9 +85,10 @@ class HttpBank:
                 continue
             except httpx.HTTPError as e:
                 log_call(method, path, "unreachable", started, attempt + 1)
-                raise BankError(f"bank system unreachable: {type(e).__name__}") from e
+                cls = BankTimeout if method != "GET" else BankError
+                raise cls(f"bank system unreachable: {type(e).__name__}") from e
             if response.status_code >= 500:
-                cls = BankTimeout if response.status_code == 504 else BankError
+                cls = BankTimeout if method != "GET" or response.status_code == 504 else BankError
                 last = cls(f"bank system error {response.status_code} on {path.split('/')[1]}")
                 continue
             log_call(method, path, response.status_code, started, attempt + 1)

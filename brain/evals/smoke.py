@@ -179,7 +179,9 @@ async def run(only: list[str] | None, pack: str = "smoke", keep: bool = False) -
                 conn.execute("UPDATE corebank.credit_cards SET status = 'active' WHERE cif LIKE 'CIF9001%%' AND status = 'temp_blocked'")
                 _ravi_cards_active(conn)  # Ravi's cards are all active when seeded; a test may block one for good
             c.llm.inner = Down() if item.get("llm_down") else patient
-            sid = client.post("/api/v1/sessions", json={"caller_number": item["caller"]} if item["caller"] else {}).json()["id"]
+            created = client.post("/api/v1/sessions", json={"caller_number": item["caller"]} if item["caller"] else {}).json()
+            sid = created["id"]
+            client.headers["X-Session-Token"] = created["session_token"]
             sessions.append(sid)
             steps, ok_all = [], True
             for turn in item["turns"]:
@@ -222,7 +224,7 @@ async def run(only: list[str] | None, pack: str = "smoke", keep: bool = False) -
            "llm_requests_made": replay.misses, "cache_hits": replay.hits, "minutes": round((time.perf_counter() - started) / 60, 1),
            "turn_ms_p50": _p([x["total_ms"] for x in steps], 0.5), "turn_ms_p95": _p([x["total_ms"] for x in steps], 0.95),
            "understand_ms_p50": _p([x["understand_ms"] for x in steps], 0.5), "understand_ms_p95": _p([x["understand_ms"] for x in steps], 0.95)}
-    if not only:  # a whole run (not --only a few items) is the setup's accuracy on the /bench page
+    if not only:  # a whole run (not --only a few items) is the setup's accuracy (recorded with its setup id)
         import uuid
 
         with c.db.connection() as conn:

@@ -130,6 +130,7 @@ class TurnTaker(FrameProcessor):
         self._agent_text = ""
         self._last_question = ""
         self._pending_prefix = ""  # an unfinished turn waiting for its rest
+        self._prepared = ""  # words the brain is reading early (the turn is not over yet)
         self._pending_task: asyncio.Task | None = None
         self._no_input_task: asyncio.Task | None = None
         self._hold_task: asyncio.Task | None = None
@@ -205,6 +206,7 @@ class TurnTaker(FrameProcessor):
             return
         if isinstance(frame, VADUserStartedSpeakingFrame):
             self._in_speech = True
+            self._prepare("")  # they go on: the early reading will not match
         elif isinstance(frame, VADUserStoppedSpeakingFrame):
             self._in_speech = False
             self._speech_end = time.monotonic() - self.vad_stop_secs
@@ -313,6 +315,18 @@ class TurnTaker(FrameProcessor):
         if frame.language:
             turn.language = str(frame.language)
         turn.got_text.set()
+        if (turn is self._turn and not turn.stopped_at and not self._in_speech and self.mode == "ai"
+                and not turn.barge and not turn.ignored and not self.agent_active and turn.text
+                and not is_noise(turn.text, turn.no_speech)
+                and not unclear_speech(turn.text, turn.no_speech, turn.confidence, turn.compression)):
+            # the words are in but the turn is still held open (Smart Turn "not finished", or the silence timeout):
+            # the brain reads them now, as _decide would send them
+            self._prepare(" ".join(p for p in (self._pending_prefix, turn.text) if p).strip())
+
+    def _prepare(self, text: str) -> None:
+        if text != self._prepared:
+            self._prepared = text
+            self.brain.prepare(text)
 
     async def _decide(self, turn: Turn) -> None:
         if not turn.parts:  # the transcript can arrive just after the turn ends (it is queued behind it)
@@ -359,6 +373,7 @@ class TurnTaker(FrameProcessor):
         if self.s.incomplete_rule and incomplete(text):
             waited = time.monotonic() - (self._speech_end or turn.stopped_at)
             self._pending_prefix = text  # if the caller goes on, the rest is added to this
+            self._prepare(text)  # read now: if they say nothing more, this is the turn
             self._pending_task = self._spawn(self._finish_after(text, turn, max(0.0, self.s.incomplete_wait_ms / 1000 - waited)))
             await self.tell({"type": "waiting_for_more", "text": text})
             return
@@ -400,6 +415,7 @@ class TurnTaker(FrameProcessor):
             if self._reply_turn_id:
                 self.brain.cancel(self._reply_turn_id)
         self._reprompts = 0
+        self._prepared = ""  # the turn takes the early reading (or drops it)
         self._last_question = text
         self._reply_task = self._spawn(self._reply(text, turn, input_kind))
 

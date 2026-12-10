@@ -70,6 +70,14 @@ def _classify(match: re.Match) -> str:
 
 
 _RULES = [
+    (re.compile(rf"(?<![\wऀ-ॿ])(?:otp|pin|cvv|mpin|password|ओटीपी|पिन|सीवीवी|पासवर्ड)\s*(?:is|hai|है|:)?\s*(?:{_DIGIT_WORDS})(?:[\s,-]+{_DIGIT_WORDS}){{2,7}}", re.I), "[secret]"),
+    (re.compile(r"(?:ओटीपी|पिन|सीवीवी|पासवर्ड)\s*(?:है|:)?\s*\d[\d\s-]{1,9}\d", re.I), "[secret]"),
+    (re.compile(r"\b(?:my name is|i am called|mera naam)\s+[\w'-]+(?:\s+(?!(?:and|aur|hai|is|from|calling)\b)[\w'-]+){0,3}", re.I), "[name]"),
+    (re.compile(r"मेरा नाम\s+[\wऀ-ॿ]+(?:\s+(?!है|और)[\wऀ-ॿ]+){0,2}"), "[name]"),
+    (re.compile(r"\b(?:my (?:home |postal )?address is|mera address|मेरे घर का पता|मेरा पता)\s*[:=-]?\s*[^.!?\n।]{1,180}", re.I), "[address]"),
+    (re.compile(r"\b(?:date of birth|dob|जन्म तिथि|जन्मतिथि)\s*(?:is|hai|है|:)?\s*\d[\d\s/.-]{4,15}", re.I), "[dob]"),
+    (re.compile(r"\b(?:Bearer\s+)[A-Za-z0-9._~+/-]{12,}=*", re.I), "Bearer [secret]"),
+    (re.compile(r"\b(?:sk-|ABSK)[A-Za-z0-9_-]{12,}"), "[secret]"),
     # OTP / PIN / CVV followed by digits, in English or Hindi-ish phrasing
     (re.compile(r"\b(otp|o\.t\.p|pin|cvv|mpin|tpin|password|passcode)\b([^\d]{0,15}?)(\d[\d\s-]{2,9}\d)", re.I), r"\1\2[secret]"),
     (re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b"), "[pan]"),                              # PAN
@@ -104,3 +112,17 @@ def is_code_entry(text: str) -> bool:
     """True when the whole input is exactly six digits (a keypad code typed or sent as text) and nothing else."""
     digits = re.sub(r"[\s-]", "", text)
     return bool(_CODE.fullmatch(text)) and len(digits) == 6 and digits.isdigit()
+
+
+def model_answer(turn: dict) -> str:
+    """Customer-derived replies stay in the protected audit, never in model context.
+
+    This is data minimisation, not a claim that arbitrary natural speech can be
+    irreversibly anonymised with regex. It also covers mixed and repeated turns.
+    """
+    data = turn.get("data") or {}
+    if (turn.get("contains_customer_data") or data.get("contains_customer_data") or
+            data.get("personal") or data.get("journey") or turn.get("bank") or
+            turn.get("intent") in ("personal", "action", "issue", "fraud", "confirmation")):
+        return "(customer information handled by a verified deterministic banking workflow)"
+    return redact(turn.get("answer") or "")

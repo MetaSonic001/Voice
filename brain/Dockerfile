@@ -17,6 +17,11 @@ ARG PYTHON_IMAGE=python:3.12-slim-bookworm
 
 # ── 1. Build: Python packages and the search models ──
 FROM ${PYTHON_IMAGE} AS build
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY scripts/install_corporate_ca.sh /usr/local/bin/install-corporate-ca
+RUN --mount=type=secret,id=corporate_ca sh /usr/local/bin/install-corporate-ca
+ENV PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 RUN python -m venv /app/.venv
 ENV PATH="/app/.venv/bin:${PATH}" \
     PIP_DISABLE_PIP_VERSION_CHECK=1
@@ -55,6 +60,7 @@ FROM ${PYTHON_IMAGE} AS runtime
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin app
 WORKDIR /app
 COPY --from=build /app /app
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 # Code and models stay read-only (owned by root). The app writes only here: local database (when no DATABASE_URL),
 # uploaded files, recordings, logs and eval reports.
 RUN mkdir -p /app/data /app/logs /app/evals/reports \
@@ -69,6 +75,9 @@ ENV PATH="/app/.venv/bin:${PATH}" \
     BANK_DATA_FILE=/app/seed/Inbound_Voice_Agent_Dummy_Data.xlsx \
     LOG_CONSOLE=json \
     FORWARDED_ALLOW_IPS=*
+ENV AWS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+    REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
 # SageMaker starts an endpoint's container as `docker run <image> serve`: this command runs the search server in its
 # SageMaker mode (/ping, /invocations on port 8080). Written here, so no Windows line endings can break it.

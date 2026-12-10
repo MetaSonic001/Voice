@@ -1,7 +1,10 @@
 """Sessions and traces (one trace per question)."""
 
 import json
+import hashlib
+import hmac
 import re
+import secrets
 import uuid
 
 from app.db import Database
@@ -18,10 +21,20 @@ class TraceStore:
     def create_session(self, language: str | None = None, caller_number: str | None = None) -> dict:
         """`caller_number`: the number the call came from (telephony caller ID; picked in the test UI)."""
         session_id = str(uuid.uuid4())
+        access_token = secrets.token_urlsafe(32)
         with self.db.connection() as conn:
-            row = conn.execute("INSERT INTO sessions (id, language, caller_number) VALUES (%s, %s, %s) "
-                               "RETURNING id, language, created_at", (session_id, language, caller_number)).fetchone()
-        return row
+            row = conn.execute("INSERT INTO sessions (id, language, caller_number, access_hash) VALUES (%s, %s, %s, %s) "
+                               "RETURNING id, language, created_at", (session_id, language, caller_number,
+                               hashlib.sha256(access_token.encode()).hexdigest())).fetchone()
+        return dict(row) | {"session_token": access_token}
+
+    def owns_session(self, session_id: str, token: str) -> bool:
+        if not _is_uuid(session_id) or not token or len(token) > 128:
+            return False
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT access_hash, ended_at FROM sessions WHERE id = %s", (session_id,)).fetchone()
+        return bool(row and not row["ended_at"] and row["access_hash"] and
+                    hmac.compare_digest(row["access_hash"], hashlib.sha256(token.encode()).hexdigest()))
 
     def session_exists(self, session_id: str) -> bool:
         if not _is_uuid(session_id):
@@ -33,11 +46,14 @@ class TraceStore:
         """The last turns, for resolving follow-ups. Answers that disclosed account data are replaced by a
         placeholder: balances and transactions never go back to the LLM."""
         with self.db.connection() as conn:
-            rows = conn.execute("SELECT question, answer, language, intent, outcome FROM traces WHERE session_id = %s "
+            rows = conn.execute("SELECT question, answer, language, intent, outcome, data FROM traces WHERE session_id = %s "
                                 "AND outcome NOT IN ('error', 'interrupted') ORDER BY created_at DESC LIMIT %s",
                                 (session_id, turns)).fetchall()
         for r in rows:
-            if r["intent"] == "personal" and r["outcome"] == "answered":
+            data = r.pop("data", None) or {}
+            if data.get("contains_customer_data") or data.get("personal") or data.get("journey"):
+                r["answer"] = "(customer information was handled by the verified banking workflow)"
+            elif r["intent"] == "personal" and r["outcome"] == "answered":
                 r["answer"] = "(account details were given)"
             elif r["intent"] in ("action", "issue", "fraud", "confirmation"):
                 # keep what was being done (card ending 6712, a complaint) for "that card" / "it"; hide the money
@@ -70,6 +86,12 @@ class TraceStore:
             row = conn.execute("SELECT answer FROM traces WHERE session_id = %s AND answer <> '' AND outcome NOT IN "
                                "('error', 'interrupted') ORDER BY created_at DESC LIMIT 1", (session_id,)).fetchone()
         return row["answer"] if row else None
+
+    def last_answer_record(self, session_id: str) -> dict | None:
+        with self.db.connection() as conn:
+            return conn.execute("SELECT question, answer, intent, data FROM traces WHERE session_id = %s "
+                                "AND answer <> '' AND outcome NOT IN ('error', 'interrupted') "
+                                "ORDER BY created_at DESC LIMIT 1", (session_id,)).fetchone()
 
     def has_event(self, session_id: str, kind: str) -> bool:
         with self.db.connection() as conn:

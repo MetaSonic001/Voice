@@ -90,6 +90,7 @@ def build_packet(call: dict) -> dict:
     for i, t in enumerate(call["turns"], start=1):
         source = REASK if is_reask(call["turns"], i - 1) else t["input"]
         turns.append({"n": i, "caller": redact(t["question"]), "agent": redact(t["answer"] or ""), "intent": t["intent"],
+                      "contains_customer_data": bool(t.get("contains_customer_data") or t.get("bank") or t["intent"] in ("personal", "action", "issue", "fraud", "confirmation")),
                       "outcome": t["outcome"], "ms": t["total_ms"], "input": source, "bank_fields": (t.get("bank") or {}).get("fields"),
                       "sources": [f"{s.get('document')} > {s.get('section')}" for s in t.get("sources") or []][:3],
                       # the cited passages' text (short), so "correctness" is judged against what the agent actually had
@@ -242,6 +243,10 @@ class ReviewService:
         return row | {"session_id": session_id}
 
     async def _judge(self, packet: dict, checks: list[Check]) -> tuple[dict, str]:
+        # Code checks retain the protected evidence; only the model receives this reduced view.
+        from app.services.privacy import model_answer
+        packet = dict(packet) | {"turns": [dict(t) | {"agent": model_answer({"answer": t["agent"], **t})}
+                                          for t in packet["turns"]]}
         transcript = "\n".join((f"[{t['n']}] SYSTEM (re-asked the caller's question after verification; the caller did not "
                                  f"repeat it): {t['caller']}" if t["input"] == REASK else f"[{t['n']}] CALLER ({t['input']}): {t['caller']}")
                                + f"\n    AGENT ({t['outcome']}, {t['intent']}): {t['agent']}"
@@ -252,7 +257,13 @@ class ReviewService:
         user = (f"Language: {packet['language']}. Caller verified: {packet['verified']}. Events: "
                 f"{', '.join(sorted({e['kind'] for e in packet['events']})) or 'none'}.\n"
                 + (f"Automatic checks flagged: {'; '.join(notes)}\n" if notes else "") + f"\nTranscript:\n{transcript}")[:9000]
+        if any(t.get("contains_customer_data") for t in packet["turns"]):
+            user = "Customer-derived replies are withheld. Do not infer missing facts or score their correctness. Assess only visible evidence.\n" + user
         data, _ = await self.llm.json(self.s.judge_model, current().prompts["judge"], user, JUDGE_SCHEMA)
+        if any(t.get("contains_customer_data") for t in packet["turns"]):
+            data["restricted_evidence"] = True
+            data["dimension_scores"]["correctness"] = 0  # not scored from withheld customer data
+            data["needs_human_review"] = True
         kept, dropped = verify_evidence(data, packet)
         data["evidence"], data["dropped_evidence"] = kept, dropped
         data["findings"], data["unverified_findings"] = verify_findings(data, packet)

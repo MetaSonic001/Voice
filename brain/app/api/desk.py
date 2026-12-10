@@ -9,7 +9,7 @@
 Customer side of a handed-over chat (the test console):
   GET  /v1/handoffs/{session_id}             status, position in the waiting list, messages from the person
   POST /v1/handoffs/{session_id}/messages    the customer types to the person
-The desk sees customer details, so these need X-API-Key when API_KEY is set (production: SSO + roles).
+Staff access in synthetic UAT is restricted by the deployment network.
 """
 
 import asyncio
@@ -19,7 +19,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
-from app.api.deps import container, require_key
+from app.api.deps import container, require_session, socket_origin_allowed
 from app.container import Container
 from app.services.audit import mask_number
 from app.services.desk import DEPARTMENTS
@@ -45,7 +45,7 @@ def _view(h: dict) -> dict:
     return out
 
 
-@router.get("/desk/handoffs", dependencies=[Depends(require_key)])
+@router.get("/desk/handoffs")
 def board(c: Container = Depends(container)):
     from app.services.live_calls import LIVE_SESSIONS
 
@@ -55,7 +55,7 @@ def board(c: Container = Depends(container)):
     return {"handoffs": rows, "agents": AGENTS, "departments": {k: v[0] for k, v in DEPARTMENTS.items()}}
 
 
-@router.get("/desk/handoffs/{handoff_id}", dependencies=[Depends(require_key)])
+@router.get("/desk/handoffs/{handoff_id}")
 def get_handoff(handoff_id: str, c: Container = Depends(container)):
     h = _handoff(c, handoff_id)
     call = c.audit.call(str(h["session_id"]))
@@ -69,7 +69,7 @@ class Accept(BaseModel):
     agent_name: str = Field(..., min_length=1, max_length=60)
 
 
-@router.post("/desk/handoffs/{handoff_id}/accept", dependencies=[Depends(require_key)])
+@router.post("/desk/handoffs/{handoff_id}/accept")
 def accept(handoff_id: str, body: Accept, c: Container = Depends(container)):
     h = _handoff(c, handoff_id)
     if h["status"] not in ("waiting", "active"):
@@ -83,7 +83,7 @@ class Message(BaseModel):
     text: str = Field(..., min_length=1, max_length=2000)
 
 
-@router.post("/desk/handoffs/{handoff_id}/messages", dependencies=[Depends(require_key)])
+@router.post("/desk/handoffs/{handoff_id}/messages")
 def agent_message(handoff_id: str, body: Message, c: Container = Depends(container)):
     h = _handoff(c, handoff_id)
     if h["status"] != "active":
@@ -96,7 +96,7 @@ class Complete(BaseModel):
     notes: str = Field("", max_length=2000)
 
 
-@router.post("/desk/handoffs/{handoff_id}/complete", dependencies=[Depends(require_key)])
+@router.post("/desk/handoffs/{handoff_id}/complete")
 async def complete(handoff_id: str, body: Complete, c: Container = Depends(container)):
     from app.services.live_calls import LIVE_SESSIONS
 
@@ -112,7 +112,7 @@ async def complete(handoff_id: str, body: Complete, c: Container = Depends(conta
 
 # ── customer side (chat) ──
 
-@router.get("/handoffs/{session_id}")
+@router.get("/handoffs/{session_id}", dependencies=[Depends(require_session)])
 def customer_status(session_id: str, after: int = 0, c: Container = Depends(container)):
     h = c.handoffs.for_session(session_id) if _is_uuid(session_id) else None
     if not h:
@@ -123,7 +123,7 @@ def customer_status(session_id: str, after: int = 0, c: Container = Depends(cont
             "agent": h["agent_name"], "position": position, "messages": messages}
 
 
-@router.post("/handoffs/{session_id}/messages")
+@router.post("/handoffs/{session_id}/messages", dependencies=[Depends(require_session)])
 def customer_message(session_id: str, body: Message, c: Container = Depends(container)):
     h = c.handoffs.for_session(session_id) if _is_uuid(session_id) else None
     if not h or h["status"] not in ("waiting", "active"):
@@ -138,8 +138,7 @@ async def desk_stream(ws: WebSocket):
     from app.services.live_calls import LIVE_SESSIONS
 
     c: Container = ws.app.state.container
-    expected = c.settings.api_key
-    if expected and (ws.headers.get("x-api-key") or ws.query_params.get("key")) != expected:
+    if not socket_origin_allowed(ws):
         await ws.close(code=4401)
         return
     handoff_id, agent = ws.query_params.get("handoff_id", ""), (ws.query_params.get("agent") or "Agent")[:60]

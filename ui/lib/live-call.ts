@@ -5,7 +5,7 @@
 // (a WebRTC loopback, so the echo canceller removes the agent's voice from the mic) -> speakers.
 // The server decides turn-taking and barge-in; on {"type":"clear"} we drop any agent audio not yet played.
 
-import { wsUrl } from "./api";
+import { sessionToken, wsUrl } from "./api";
 import { echoSafeOutput, type EchoSafeOutput } from "./echo-safe-output";
 import { openMic } from "./mic";
 import { CAPTURE, moduleUrl, PLAYBACK } from "./worklets";
@@ -56,14 +56,19 @@ export class LiveCall {
     const ws = new WebSocket(wsUrl("/v1/voice/stream"));
     ws.binaryType = "arraybuffer";
     this.ws = ws;
-    ws.onopen = () => ws.send(JSON.stringify({ type: "start", session_id: sessionId, language, greet: true }));
+    this.player.port.onmessage = (msg) => {
+      if (msg.data?.cleared && Number.isInteger(msg.data.clear_id) && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "playback_cleared", clear_id: msg.data.clear_id }));
+      }
+    };
+    ws.onopen = () => ws.send(JSON.stringify({ type: "start", session_id: sessionId, session_token: sessionToken(sessionId), language, greet: true }));
     ws.onmessage = (msg) => {
       if (typeof msg.data !== "string") {
         this.player?.port.postMessage(msg.data, [msg.data as ArrayBuffer]);
         return;
       }
       const event = JSON.parse(msg.data) as CallEvent;
-      if (event.type === "clear") this.player?.port.postMessage({ clear: true }); // caller interrupted
+      if (event.type === "clear") this.player?.port.postMessage({ clear: true, clear_id: event.clear_id });
       this.onEvent(event);
     };
     ws.onclose = () => {

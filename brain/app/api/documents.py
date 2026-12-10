@@ -6,7 +6,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from pydantic import BaseModel
 
-from app.api.deps import container, require_key
+from app.api.deps import container
 from app.container import Container
 
 router = APIRouter(prefix="/v1", tags=["documents"])
@@ -21,7 +21,7 @@ def _options(sheets: str | None, product_prefixes: str | None) -> dict:
     return options
 
 
-@router.post("/documents", status_code=201, dependencies=[Depends(require_key)])
+@router.post("/documents", status_code=201)
 async def upload(
     file: UploadFile = File(..., description="PDF (with a text layer), DOCX, XLSX, CSV, MD or TXT"),
     title: str | None = Form(None, description="Defaults to the file name"),
@@ -61,18 +61,18 @@ class DocumentPatch(BaseModel):
     tags: dict | None = None  # doc_type, authority, effective_to, superseded_by (merged; "" clears a key)
 
 
-@router.patch("/documents/{doc_id}", dependencies=[Depends(require_key)])
+@router.patch("/documents/{doc_id}")
 def update_document(doc_id: str, body: DocumentPatch, c: Container = Depends(container)):
     return c.documents.update(doc_id, **body.model_dump())
 
 
-@router.delete("/documents/{doc_id}", dependencies=[Depends(require_key)])
+@router.delete("/documents/{doc_id}")
 def delete_document(doc_id: str, purge: bool = Query(False, description="true = remove files and chunks permanently"),
                     c: Container = Depends(container)):
     return c.documents.delete(doc_id, purge)
 
 
-@router.post("/documents/{doc_id}/versions", status_code=201, dependencies=[Depends(require_key)])
+@router.post("/documents/{doc_id}/versions", status_code=201)
 async def replace_document(doc_id: str, file: UploadFile = File(...), effective_from: date | None = Form(None),
                            sheets: str | None = Form(None), product_prefixes: str | None = Form(None),
                            c: Container = Depends(container)):
@@ -81,17 +81,17 @@ async def replace_document(doc_id: str, file: UploadFile = File(...), effective_
     return await asyncio.to_thread(c.documents.add_version, doc_id, file.filename or "upload", data, effective_from, options)
 
 
-@router.post("/documents/{doc_id}/versions/{version_no}/activate", dependencies=[Depends(require_key)])
+@router.post("/documents/{doc_id}/versions/{version_no}/activate")
 def activate_version(doc_id: str, version_no: int, c: Container = Depends(container)):
     return c.documents.activate(doc_id, version_no)
 
 
-@router.post("/documents/{doc_id}/reindex", dependencies=[Depends(require_key)])
+@router.post("/documents/{doc_id}/reindex")
 def reindex_document(doc_id: str, c: Container = Depends(container)):
     return c.documents.reindex(doc_id)
 
 
-@router.post("/reindex", dependencies=[Depends(require_key)])
+@router.post("/reindex")
 def reindex_all(c: Container = Depends(container)):
     return c.documents.reindex(None)
 

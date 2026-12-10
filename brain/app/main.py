@@ -55,7 +55,7 @@ def create_app(container: Container | None = None) -> FastAPI:
         rid = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
         request_id.set(rid)
         if request.url.path.startswith(LIMITED_PATHS) and not limiter.allow(
-                request.headers.get("x-api-key") or (request.client.host if request.client else "?")):
+                request.client.host if request.client else "?"):
             return JSONResponse(status_code=429, content={"detail": "rate limit exceeded"})
         started = time.perf_counter()
         try:
@@ -81,7 +81,7 @@ def create_app(container: Container | None = None) -> FastAPI:
     origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
     if origins:  # the browser test UI runs on another port
         app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "PATCH", "DELETE"],
-                           allow_headers=["content-type", "x-api-key", "x-request-id"])
+                           allow_headers=["content-type", "x-session-token", "x-request-id"])
 
     # Every API route is under /api (/api/v1/...), so one load balancer rule (/api/*) sends the API to the brain and
     # everything else to the UI. Health checks and metrics stay at the root: probes reach the pod directly.

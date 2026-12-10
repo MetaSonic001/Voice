@@ -105,6 +105,27 @@ async def test_bedrock_adapter_json_and_stream():
     assert text == "Hello world [1]." and meta["completion_tokens"] == 4 and meta["ttft_ms"] is not None
 
 
+@pytest.mark.parametrize("effort", ["low", "none"])
+async def test_luna_first_call_does_not_probe_unsupported_temperature(effort):
+    seen = []
+
+    class Client(StubBedrock):
+        def converse(self, **kw):
+            seen.append(kw)
+            response = super().converse(**kw)
+            response.update(metrics={"latencyMs": 900}, ResponseMetadata={"RetryAttempts": 1})
+            response["usage"]["cacheWriteInputTokens"] = 512
+            return response
+
+    llm = BedrockLLM("ap-south-1", client=Client())
+    _, meta = await llm.json("in.openai.gpt-5.6-luna", "sys", "user", {"type": "object"}, effort=effort)
+    assert len(seen) == 1 and "temperature" not in seen[0]["inferenceConfig"]
+    assert seen[0]["additionalModelRequestFields"] == {"reasoning": {"effort": effort}}
+    assert meta["server_latency_ms"] == 900 and meta["sdk_retries"] == 1
+    assert meta["adapter_retries"] == 0 and meta["retries"] == 1 and meta["cache_write_tokens"] == 512
+    assert llm._inference("another-model", 50) == {"temperature": 0, "maxTokens": 50}
+
+
 async def test_bedrock_sends_reasoning_effort_and_drops_it_if_refused():
     """GPT-6 models take additionalModelRequestFields.reasoning.effort; a model that refuses it is called without it."""
     seen = []
@@ -121,8 +142,9 @@ async def test_bedrock_sends_reasoning_effort_and_drops_it_if_refused():
     assert seen[-1] == {"reasoning": {"effort": "low"}}
     await llm.json("anthropic.claude-x", "sys", "user", {"type": "object"})
     assert seen[-1] is None  # only OpenAI models get the field
-    data, _ = await llm.json("in.openai.gpt-6-luna-refuses", "sys", "user", {"type": "object"})
+    data, meta = await llm.json("in.openai.gpt-6-luna-refuses", "sys", "user", {"type": "object"})
     assert data == {"intent": "general"} and seen[-2:] == [{"reasoning": {"effort": "low"}}, None]
+    assert meta["adapter_retries"] == 1 and meta["retries"] == 1
 
 
 def test_bedrock_api_key_from_settings_reaches_boto3(monkeypatch):

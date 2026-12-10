@@ -5,12 +5,13 @@ else stays here, exactly as for the built-in engine: the conversation (`Conversa
 fixed phrases from the call's content release, the call audit, the encrypted recording, the agent desk, the call
 review and the call record file. One WebSocket per call:
 
-  WS /v1/voice/link   (X-API-Key header when API_KEY is set)
+  WS /v1/voice/link
 
 Engine -> brain (JSON text):
-  {"type":"start","caller_number":..,"language":"en|hi","session_id":..,"engine":"pipecat"}   first message
+  {"type":"start","caller_number":..,"language":"en|hi","session_id":..,"session_token":..,"engine":"pipecat"}   first message
   {"type":"turn","id":..,"text":..,"timings":{..}}    the caller's words -> streamed "turn_event"s, then "turn_end"
   {"type":"cancel","id":..}                            the caller interrupted: stop that turn
+  {"type":"prepare","text":..}                         the caller paused, maybe not finished: read it early ("" = drop)
   {"type":"otp","code":..}                             keypad code -> "verified" (never STT, LLM or logs)
   {"type":"phrase","kind":..,"language":..}            a fixed line (greeting, reprompt, hold...) -> "phrase"
   {"type":"handoff_timeout","handoff_id":..,"language":..}   nobody picked up -> "handoff_timeout" (text to say)
@@ -28,6 +29,7 @@ import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from app.api.deps import socket_origin_allowed
 from app.container import Container
 from app.metrics import CALLS_REFUSED, LIVE_CALLS, observe_turn
 from app.services.audit import mask_number
@@ -113,8 +115,7 @@ def _turn_event(event, turn_id: str) -> dict:
 @router.websocket("/link")
 async def link(ws: WebSocket):
     c: Container = ws.app.state.container
-    expected = c.settings.api_key
-    if expected and (ws.headers.get("x-api-key") or ws.query_params.get("key")) != expected:
+    if not socket_origin_allowed(ws):
         await ws.close(code=4401)
         return
     await ws.accept()
@@ -148,6 +149,13 @@ async def link(ws: WebSocket):
             await ws.close(code=4400)
             return
         session_id = first.get("session_id")
+        if session_id and c.settings.session_tokens_required and not await asyncio.to_thread(
+                c.traces.owns_session, session_id, str(first.get("session_token") or "")):
+            await ws.close(code=4403)
+            return
+        if session_id in LIVE_SESSIONS:
+            await ws.close(code=4409)
+            return
         if session_id and not c.traces.session_exists(session_id):
             session_id = None
         caller = first.get("caller_number")
@@ -224,6 +232,9 @@ async def link(ws: WebSocket):
                 turn_id = str(event.get("id") or len(turns))[:40]
                 timings = event.get("timings") if isinstance(event.get("timings"), dict) else {}
                 turns[turn_id] = asyncio.create_task(run_turn(turn_id, str(event["text"])[:1000], timings))
+            elif kind == "prepare":  # read-only; the turn uses it only for an identical input (conversation.prepare)
+                prepared = asyncio.create_task(c.conversation.prepare(str(event.get("text") or "")[:1000], session_id))
+                prepared.add_done_callback(lambda t: t.cancelled() or t.exception())
             elif kind == "cancel":
                 task = turns.get(str(event.get("id")))
                 if task and not task.done():

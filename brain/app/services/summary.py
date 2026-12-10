@@ -12,6 +12,7 @@ import logging
 
 from app.services.content import current
 from app.services.numbers import allowed_numbers, unsupported_numbers
+from app.services.privacy import model_answer, redact
 
 logger = logging.getLogger(__name__)
 SCHEMA = {
@@ -29,9 +30,10 @@ class Summariser:
         call = await asyncio.to_thread(self.audit.call, session_id)
         if not call or not call["turns"]:
             return None
-        transcript = "\n".join(f"Caller: {t['question']}\nAgent: {t['answer']}" for t in call["turns"][-12:])
-        record = json.dumps({"verified": bool(call.get("customer_id")), "facts": call.get("facts") or {},
-                             "events": [{"kind": e["kind"], "detail": e["detail"]} for e in call["events"]
+        transcript = "\n".join(f"Caller: {redact(t['question'])}\nAgent: {model_answer(t)}" for t in call["turns"][-12:])
+        record = json.dumps({"verified": bool(call.get("customer_id")),
+                             "facts": call.get("facts") or {},
+                             "events": [{"kind": e["kind"], "detail": e.get("detail")} for e in call["events"]
                                         if e["kind"] in ("card_action", "ticket", "handoff_requested")]}, default=str)
         try:
             data, _ = await self.llm.json(self.model, current().prompts["summary"], f"Record: {record}\n\nTranscript:\n{transcript}"[:8000], SCHEMA)

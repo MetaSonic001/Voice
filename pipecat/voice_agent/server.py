@@ -43,7 +43,7 @@ if settings.use_system_certs:  # before any HTTPS / WSS client exists (Sarvam, G
     truststore.inject_into_ssl()
 app = FastAPI(title="AU voice agent - Pipecat voice service")
 app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()],
-                   allow_methods=["GET", "POST", "PATCH"], allow_headers=["content-type", "x-api-key"])
+                   allow_methods=["GET", "POST", "PATCH"], allow_headers=["content-type"])
 handler = SmallWebRTCRequestHandler()
 CALLS: dict[str, dict] = {}  # pc_id -> {"task", "turn_taker", "started"}
 _tasks: set[asyncio.Task] = set()
@@ -59,12 +59,6 @@ def _modes(s) -> dict:
             "tts": f"{s.tts_provider}:{s.sarvam_tts_model}", "incomplete_rule": s.incomplete_rule}
 
 
-def _check_key(request: Request) -> None:
-    expected = settings.api_key.get_secret_value()
-    if expected and request.headers.get("x-api-key") != expected:
-        raise HTTPException(401, "missing or wrong X-API-Key")
-
-
 @app.get("/health")
 def health():
     return {"status": "ok", "engine": "pipecat", "live_calls": len(CALLS), "max_live_calls": settings.max_live_calls,
@@ -73,7 +67,6 @@ def health():
 
 @app.post("/api/v1/offer")
 async def offer(request: Request):
-    _check_key(request)
     body = await request.json()
     if not isinstance(body, dict) or not body.get("sdp") or body.get("type") != "offer":
         raise HTTPException(400, "expected a WebRTC offer: {sdp, type: 'offer'}")
@@ -85,11 +78,11 @@ async def offer(request: Request):
         raise HTTPException(503, "all lines are busy")
     overrides = {k: v for k, v in (data.get("modes") or {}).items() if k in CHOICES and v in CHOICES[k]}
     s = load(**overrides)
-    link = BrainLink(s.link_url, s.api_key.get_secret_value())
+    link = BrainLink(s.link_url)
     caller = str(data.get("caller_number") or "")[:20] or None
     try:
         ready = await link.start(caller_number=caller, language=data.get("language") or "hi",
-                                 session_id=data.get("session_id"))
+                                 session_id=data.get("session_id"), session_token=data.get("session_token"))
     except BrainUnavailable as e:
         raise HTTPException(503, f"the brain is not reachable or busy ({e})") from e
     try:
@@ -150,7 +143,6 @@ async def _no_new_call(connection):
 
 @app.patch("/api/v1/offer")
 async def ice(request: Request):
-    _check_key(request)
     body = await request.json()
     await handler.handle_patch_request(SmallWebRTCPatchRequest(
         pc_id=body["pc_id"], candidates=[_candidate(c) for c in body.get("candidates", [])]))

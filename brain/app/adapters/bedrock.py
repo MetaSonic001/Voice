@@ -39,8 +39,14 @@ class BedrockLLM:
     _no_temperature: set[str] = set()
     _no_reasoning: set[str] = set()
 
+    @staticmethod
+    def _temperature_unsupported(model: str) -> bool:
+        # Verified on the deployed Luna profile: sending temperature causes a
+        # ValidationException and a second round trip on each process's first call.
+        return model == "openai.gpt-5.6-luna" or model.endswith(".openai.gpt-5.6-luna")
+
     def _inference(self, model: str, max_tokens: int | None) -> dict:
-        config = {} if model in self._no_temperature else {"temperature": 0}
+        config = {} if model in self._no_temperature or self._temperature_unsupported(model) else {"temperature": 0}
         if max_tokens:
             config["maxTokens"] = max_tokens
         return config
@@ -63,9 +69,11 @@ class BedrockLLM:
     def _call(self, fn, model: str, max_tokens: int | None, effort: str | None = None, **kwargs):
         """Call converse/converse_stream. A model that rejects temperature or the reasoning field is remembered and the
         call is retried without it (at most once per field)."""
-        for _ in range(3):
+        for attempt in range(3):
             try:
-                return fn(modelId=model, inferenceConfig=self._inference(model, max_tokens), **self._extra(model, effort), **kwargs)
+                response = fn(modelId=model, inferenceConfig=self._inference(model, max_tokens), **self._extra(model, effort), **kwargs)
+                response["_adapter_retries"] = attempt
+                return response
             except Exception as e:
                 if model not in self._no_temperature and _rejects(e, "temperature"):
                     self._no_temperature.add(model)
@@ -75,7 +83,9 @@ class BedrockLLM:
                                    extra={"data": {"model": model, "effort": self.reasoning_effort}})
                 else:
                     raise
-        return fn(modelId=model, inferenceConfig=self._inference(model, max_tokens), **self._extra(model, effort), **kwargs)
+        response = fn(modelId=model, inferenceConfig=self._inference(model, max_tokens), **self._extra(model, effort), **kwargs)
+        response["_adapter_retries"] = 3
+        return response
 
     def __init__(self, region: str, timeout_s: float = 20.0, client=None, api_key: str = "", reasoning_effort: str = "low"):
         self.reasoning_effort = (reasoning_effort or "").strip().lower()
@@ -87,7 +97,8 @@ class BedrockLLM:
             from botocore.config import Config
 
             client = boto3.client("bedrock-runtime", region_name=region,
-                                  config=Config(read_timeout=timeout_s, connect_timeout=5, retries={"max_attempts": 3, "mode": "adaptive"}))
+                                  config=Config(read_timeout=timeout_s, connect_timeout=5, tcp_keepalive=True,  # idle link to Bedrock kept (NAT drops after 350 s)
+                                                retries={"max_attempts": 3, "mode": "adaptive"}))
         self._client = client
 
     async def json(self, model: str, system: str, user: str, schema: dict, max_tokens: int | None = None,
@@ -108,11 +119,16 @@ class BedrockLLM:
         for block in response["output"]["message"]["content"]:
             if "toolUse" in block:
                 usage = response.get("usage", {})
+                sdk_retries = response.get("ResponseMetadata", {}).get("RetryAttempts", 0)
+                adapter_retries = response.get("_adapter_retries", 0)
                 return block["toolUse"]["input"], {
                     "model": model, "latency_ms": round((time.perf_counter() - start) * 1000),
                     "prompt_tokens": usage.get("inputTokens", 0), "completion_tokens": usage.get("outputTokens", 0),
                     "cache_read_tokens": usage.get("cacheReadInputTokens", 0), "effort": self._effort_sent(model, effort),
-                    "retries": 0}
+                    "cache_write_tokens": usage.get("cacheWriteInputTokens", 0),
+                    "server_latency_ms": response.get("metrics", {}).get("latencyMs"),
+                    "adapter_retries": adapter_retries, "sdk_retries": sdk_retries,
+                    "retries": sdk_retries + adapter_retries}
         raise LLMError(f"{model} returned no structured output")
 
     async def stream(self, model: str, messages: list[dict], meta: dict, max_tokens: int | None = None,

@@ -56,6 +56,13 @@ class DocumentService:
     def __init__(self, db: Database, store: FileStore, parser: ParserRouter, embedder: Embedder, settings, vectors=None):
         self.db, self.store, self.parser, self.embedder, self.settings = db, store, parser, embedder, settings
         self.vectors = vectors  # NumpyVectors (VECTOR_STORE=numpy); None = pgvector inside Postgres
+        bank_file = getattr(settings, "bank_data_file", None)
+        self._customer_workbook_hash = hashlib.sha256(bank_file.read_bytes()).hexdigest() if bank_file and bank_file.is_file() else None
+
+    def _check_customer_workbook(self, filename: str, sha: str, purpose: str, options: dict | None) -> None:
+        protected = Path(filename).name.lower() == "inbound_voice_agent_dummy_data.xlsx" or sha == self._customer_workbook_hash
+        if protected and purpose == "knowledge" and (options or {}).get("sheets") != ["Acct Debit card Mapping"]:
+            raise DocumentError("Customer workbook sheets cannot be indexed. Use purpose=data, or select only Acct Debit card Mapping.")
 
     # ---------- upload ----------
 
@@ -66,6 +73,7 @@ class DocumentService:
         self._check_size(data)
         file_type = detect_type(filename, data)
         sha = hashlib.sha256(data).hexdigest()
+        self._check_customer_workbook(filename, sha, purpose, options)
         with self.db.connection() as conn:
             dup = conn.execute(
                 "SELECT d.id FROM document_versions v JOIN documents d ON d.id = v.document_id "
@@ -86,6 +94,7 @@ class DocumentService:
         self._check_size(data)
         file_type = detect_type(filename, data)
         sha = hashlib.sha256(data).hexdigest()
+        self._check_customer_workbook(filename, sha, doc["purpose"], options)
         with self.db.connection() as conn:
             same = conn.execute("SELECT version_no FROM document_versions WHERE document_id = %s AND sha256 = %s "
                                 "AND status IN ('queued','processing','indexed')", (doc_id, sha)).fetchone()

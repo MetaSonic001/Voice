@@ -9,6 +9,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { toast } from "sonner";
 
 import { LatencyBars } from "@/components/answer-details";
+import { CallMetricsPanel } from "@/components/call-metrics";
 import { ReviewPanel } from "@/components/review-panel";
 import { fmtMs, GroundingBadge, OutcomeBadge } from "@/components/labels";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -236,6 +237,7 @@ export function CallRecordView({ id, onDeleted }: { id: string; onDeleted?: () =
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="no-print">
           <TabsTrigger value="conversation">Conversation</TabsTrigger>
+          <TabsTrigger value="speed">Speed &amp; cost</TabsTrigger>
           <TabsTrigger value="trail">Audit trail</TabsTrigger>
           <TabsTrigger value="transcript">Transcript</TabsTrigger>
         </TabsList>
@@ -247,6 +249,10 @@ export function CallRecordView({ id, onDeleted }: { id: string; onDeleted?: () =
               {items.map((it, i) => <TimelineItem key={i} it={it} call={call} canSeek={!!callRec && !!audioUrl} onSeek={seek} />)}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="speed" className="mt-3">
+          <CallMetricsPanel metrics={call.metrics} questions={Object.fromEntries(call.turns.map((t) => [t.id, t.question]))} />
         </TabsContent>
 
         <TabsContent value="trail" className="mt-3">

@@ -30,7 +30,6 @@ def _env() -> dict[str, str]:
 class Settings(BaseModel):
     # where the brain is and how to reach it
     brain_url: str = "http://127.0.0.1:8000"
-    api_key: SecretStr = SecretStr("")  # the brain's API_KEY (sent as X-API-Key); empty = none
     host: str = "127.0.0.1"
     port: int = 8100
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
@@ -98,7 +97,7 @@ class Settings(BaseModel):
 
 
 _FIELDS = {
-    "brain_url": "PIPECAT_BRAIN_URL", "api_key": "API_KEY", "host": "PIPECAT_HOST", "port": "PIPECAT_PORT",
+    "brain_url": "PIPECAT_BRAIN_URL", "host": "PIPECAT_HOST", "port": "PIPECAT_PORT",
     "cors_origins": "PIPECAT_CORS_ORIGINS", "max_live_calls": "MAX_LIVE_CALLS",
     "stt_provider": ("PIPECAT_STT", "STT_PROVIDER"), "tts_provider": ("PIPECAT_TTS", "TTS_PROVIDER"),
     "turn_mode": "PIPECAT_TURN_MODE", "barge_in": "PIPECAT_BARGE_IN", "noise_filter": "PIPECAT_NOISE_FILTER",

@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, UTC
 
 from app.db import Database
 from app.domain import Customer
+from app.services.locking import serialized_session
 from app.logs import log
 from app.ports import Bank
 
@@ -67,13 +68,14 @@ class AuthService:
 
     # ───────── state ─────────
 
+    @serialized_session
     def verified_customer(self, session_id: str | None) -> Customer | None:
         """The verified caller of this session, or None. Verification expires after a quiet period."""
         if not session_id:
             return None
         with self.db.connection() as conn:
-            row = conn.execute("SELECT customer_id, verified_at FROM sessions WHERE id = %s", (session_id,)).fetchone()
-            if not row or not row["customer_id"]:
+            row = conn.execute("SELECT customer_id, verified_at, ended_at FROM sessions WHERE id = %s", (session_id,)).fetchone()
+            if not row or row["ended_at"] or not row["customer_id"]:
                 return None
             if _now() - row["verified_at"] > timedelta(seconds=self.s.auth_idle_s):
                 conn.execute("UPDATE sessions SET customer_id = NULL, verified_at = NULL WHERE id = %s", (session_id,))
@@ -97,6 +99,7 @@ class AuthService:
 
     # ───────── steps ─────────
 
+    @serialized_session
     def start(self, session_id: str, pending_question: str) -> AuthResult:
         """A personal question arrived from an unverified caller: send a code to the RMN, or ask for the RMN."""
         with self.db.connection() as conn:
@@ -120,6 +123,7 @@ class AuthService:
             return AuthResult("need_mobile")
         return self._send(session_id, auth, customer)
 
+    @serialized_session
     def submit_mobile(self, session_id: str, mobile: str) -> AuthResult:
         auth = self._auth(session_id)
         customer = self.bank.find_by_mobile(mobile)
@@ -128,13 +132,17 @@ class AuthService:
             return AuthResult("not_registered")
         return self._send(session_id, auth, customer)
 
+    @serialized_session
     def resend(self, session_id: str) -> AuthResult:
         auth = self._auth(session_id)
+        if auth.get("stage") == "locked":
+            return AuthResult("locked")
         customer = self.bank.customer(auth.get("cif", "")) if auth.get("cif") else None
         if customer is None:
             return AuthResult("no_code")
         return self._send(session_id, auth, customer)
 
+    @serialized_session
     def verify(self, session_id: str, code: str) -> AuthResult:
         auth = self._auth(session_id)
         stage = auth.get("stage")
@@ -168,10 +176,11 @@ class AuthService:
         log(logger, "caller verified", session_id=session_id, customer=customer.cif)
         return AuthResult("verified", customer, auth.get("masked_mobile", ""), pending_question=pending)
 
+    @serialized_session
     def end(self, session_id: str) -> None:
         self.invalidate(session_id)
         with self.db.connection() as conn:
-            conn.execute("UPDATE sessions SET customer_id = NULL, verified_at = NULL, auth = '{}' WHERE id = %s",
+            conn.execute("UPDATE sessions SET customer_id = NULL, verified_at = NULL, auth = '{}', pending = NULL, access_hash = NULL WHERE id = %s",
                          (session_id,))
             self._event(conn, session_id, "verification_ended", None)
 
@@ -201,12 +210,14 @@ class AuthService:
     # ───────── internals ─────────
 
     def _send(self, session_id: str, auth: dict, customer: Customer) -> AuthResult:
+        if auth.get("stage") == "locked":
+            return AuthResult("locked")
         sends = auth.get("sends", 0)
         if sends >= self.s.otp_max_sends:
             self._save(session_id, auth, "too_many_codes", customer.cif)
             return AuthResult("too_many_codes")
         code = f"{secrets.randbelow(1_000_000):06d}"
-        auth.update(stage="otp_sent", cif=customer.cif, otp_hash=_digest(session_id, code), attempts=0, sends=sends + 1,
+        auth.update(stage="otp_sent", cif=customer.cif, otp_hash=_digest(session_id, code), attempts=auth.get("attempts", 0), sends=sends + 1,
                     expires=(_now() + timedelta(seconds=self.s.otp_ttl_s)).isoformat(), sent_at=_now().isoformat(),
                     masked_mobile=mask_mobile(customer.mobile))
         self._save(session_id, auth, "otp_sent", customer.cif, {"to": mask_mobile(customer.mobile), "delivery": self.s.otp_delivery})

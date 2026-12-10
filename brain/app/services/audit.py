@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 
 from app.db import Database
 from app.logs import log
+from app.services.call_metrics import call_metrics
 
 logger = logging.getLogger(__name__)
 transcript_log = logging.getLogger("app.transcript")
@@ -97,6 +98,7 @@ class AuditStore:
     def __init__(self, db: Database):
         self.db = db
         self.records = None  # CallRecords (services/callrecords.py), set by the container: rebuilds calls whose rows were removed
+        self.prices: dict = {}  # the per-call cost estimate's prices (settings), set by the container
         self._errors: deque[float] = deque(maxlen=20)  # recent system errors (for the health alert)
         self._last_health_alert = 0.0
 
@@ -107,7 +109,8 @@ class AuditStore:
 
     def end_call(self, session_id: str, reason: str) -> None:
         with self.db.connection() as conn:
-            conn.execute("UPDATE sessions SET ended_at = now(), end_reason = %s WHERE id = %s", (reason, session_id))
+            conn.execute("UPDATE sessions SET ended_at = now(), end_reason = %s, access_hash = NULL, "
+                         "auth = '{}', pending = NULL WHERE id = %s", (reason, session_id))
         self.event(session_id, "call_ended", reason=reason)
 
     # alerts ------------------------------------------------------------------------------------------------
@@ -205,8 +208,8 @@ class AuditStore:
             stored = self.records.load(rows.get("record_key"))
             if stored is not None:
                 stored["recordings"], stored["alerts"] = rows["recordings"], rows["alerts"]
-                return call_view(stored)
-        return call_view(rows)
+                return call_view(stored, self.prices)
+        return call_view(rows, self.prices)
 
     def call_rows(self, session_id: str) -> dict | None:
         """Everything recorded about one call, as stored (turns with their hashes): what the record file holds."""
@@ -230,7 +233,7 @@ class AuditStore:
         return s
 
 
-def call_view(s: dict) -> dict:
+def call_view(s: dict, prices: dict | None = None) -> dict:
     """The call record page from the stored rows (Postgres, or the exported record file)."""
     s = {k: v for k, v in s.items() if k not in ("record_key", "exported_at", "purged_at")}
     turns = s.pop("turns")
@@ -238,6 +241,7 @@ def call_view(s: dict) -> dict:
     s["agenda"] = [{"id": i.get("id"), "label": i.get("label") or "", "kind": (i.get("req") or {}).get("kind", ""),
                     "status": i.get("status")} for i in (s.get("agenda") or []) if isinstance(i, dict)]
     s["integrity"] = verify_chain(s, turns)
+    s["metrics"] = call_metrics(turns, s.get("events") or [], prices)  # speed, where the time went, tokens, cost
     s["turns"] = [_turn_view(t) for t in turns]
     for t in s["turns"]:
         t["why"] = why(t)
@@ -256,6 +260,7 @@ def _turn_view(t: dict) -> dict:
         "id": t["id"], "created_at": t["created_at"], "question": t["question"], "answer": t["answer"],
         "language": t["language"], "intent": t["intent"], "outcome": t["outcome"], "total_ms": t["total_ms"],
         "input": timings.get("input") or voice.get("input") or ("speech" if "stt_ms" in timings else "typed"),
+        "contains_customer_data": bool(d.get("contains_customer_data") or d.get("personal") or d.get("journey")),
         "route": d.get("route"), "reason": d.get("reason"), "bank_calls": d.get("bank_calls") or [],
         "understood": {"question": u.get("standalone_question"), "search": u.get("search_query_en"),
                        "personal": u.get("personal") or None, "facts": u.get("facts") or None,

@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     aws_bearer_token_bedrock: SecretStr = SecretStr("")  # Bedrock API key (laptop / POC); empty = the AWS chain (IAM role on AWS). Never printed
     # How long the model thinks before it answers, per step: none | low | medium | high (GPT-5.6 Luna on Bedrock also
     # xhigh, max; its own default is medium; Groq's gpt-oss takes low / medium / high, "none" is sent as low). "low" is
-    # what every eval so far ran with. "" = send nothing (the model's default). Compare levels on the /bench page.
+    # what every eval so far ran with. "" = send nothing (the model's default). Compare levels on /calls (each call's Speed & cost tab).
     understand_reasoning_effort: str = "low"  # routing JSON: kinds, risk flags, several requests in one messy sentence
     answer_reasoning_effort: str = "low"  # the spoken KB answer (figure-checked); "none" is the first thing to try for speed
 
@@ -89,6 +89,9 @@ class Settings(BaseSettings):
     # reaches the answer model, which says NO_ANSWER, and the figure check stops invented numbers. Watch /calls
     # ("closest passage by meaning") on real Hindi / Hinglish calls before raising it.
     min_dense_score: float = 0.35
+    # Pipecat calls: understand the words while the engine waits to be sure the caller has finished; used only when the
+    # turn's understanding input turns out identical (conversation.prepare). Costs one unused LLM call when they go on.
+    early_understanding: bool = True
     history_turns: int = 6  # recent turns the understanding step sees; caller facts (senior citizen...) last the whole call
 
     # ── Ingestion ──
@@ -173,9 +176,27 @@ class Settings(BaseSettings):
     auth_idle_s: int = 600  # verification ends after this much inactivity
     demo_callers: bool = True  # GET /v1/demo/callers lists test customers for the UI's "calling from" picker
 
+    # ── Call metrics: the cost estimate on /calls (rupees; 0 = price not set, that part is left out and listed) ──
+    price_llm_input_per_m: float = 0.0  # per million prompt tokens (not served from the cache)
+    price_llm_cached_input_per_m: float = 0.0  # per million prompt tokens served from the provider's cache
+    price_llm_output_per_m: float = 0.0  # per million completion tokens (reasoning included)
+    price_tts_per_1k_chars: float = 0.0  # Sarvam Bulbul v4-flash: Rs 2 per 1,000 characters (its price page; check yours)
+    price_stt_per_hour: float = 0.0  # per hour of caller speech
+
+    # ── PII model (pii_guard_v1: regex + checksums + the Chitragupta NER model, ONNX on the CPU) ──
+    # Off: our own rules mask caller text before the LLM (services/privacy.py). On: the model also finds names,
+    # addresses and other IDs, and our rules still run after it. Fails closed: if the model fails, the LLM is not called.
+    pii_guard: bool = False
+    pii_guard_dir: Path = ROOT.parent / "pii_guard_v1"  # the folder as delivered (pii_guard/ and models/chitragupta/)
+    pii_model_dir: Path | None = None  # empty = <pii_guard_dir>/models/chitragupta
+    pii_threshold: float = 0.5  # the model's confidence threshold (the guard's owner sets it; do not tune here)
+    pii_threads: int = 0  # ONNX Runtime CPU threads; 0 = its default
+
     # ── API / ops ──
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"  # the test UI (comma-separated); "" = none
-    api_key: str = ""  # if set, write endpoints and voice need header X-API-Key
+    session_tokens_required: bool = True  # disable only in the isolated legacy test fixture
+    card_actions_enabled: bool = True  # operator stop switch; restart to change environment settings
+    knowledge_answers_enabled: bool = True
     rate_limit_per_min: int = 120  # per client, on /v1/ask and voice endpoints; 0 = off
     log_level: str = "INFO"
     log_console: str = "text"  # text (readable) | json (for log shippers); logs/app.jsonl is always JSON

@@ -1,7 +1,6 @@
 """Call audit (read only): past calls, the full call record, recordings, transcript file, live alerts.
 
-These hold customer conversations, so they need X-API-Key whenever API_KEY is set (in production: the bank's
-SSO with roles, and every access logged).
+Staff access in synthetic UAT is restricted by the deployment network.
 """
 
 import asyncio
@@ -9,12 +8,12 @@ import asyncio
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
-from app.api.deps import container, require_key
+from app.api.deps import container
 from app.container import Container
 from app.services.audit import mask_number, render_transcript
 from app.services.store import _is_uuid
 
-router = APIRouter(prefix="/v1", tags=["audit"], dependencies=[Depends(require_key)])
+router = APIRouter(prefix="/v1", tags=["audit"])
 
 
 def _call(c: Container, session_id: str) -> dict:

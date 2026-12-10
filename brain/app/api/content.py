@@ -1,7 +1,6 @@
 """The journey catalogue editor (/journeys): read and edit the draft, translate, publish, canary, roll back.
 
-Needs X-API-Key whenever API_KEY is set (in production: the bank's SSO with an editor role). Every save carries the
-draft's `rev`; a stale one gets 409, so two editors never overwrite each other silently.
+Staff access in synthetic UAT is restricted by the deployment network. Every save carries the draft's `rev`; a stale one gets 409, so two editors never overwrite each other silently.
 """
 
 import asyncio
@@ -11,13 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app.api.deps import container, require_key
+from app.api.deps import container
 from app.config import ROOT
 from app.container import Container
 from app.services.registry import GUARDRAILS
 from app.services.releases import ReleaseError
 
-router = APIRouter(prefix="/v1/content", tags=["journeys"], dependencies=[Depends(require_key)])
+router = APIRouter(prefix="/v1/content", tags=["journeys"])
 
 
 def _releases(c: Container):

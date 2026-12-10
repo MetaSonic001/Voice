@@ -21,6 +21,8 @@ Cost: about ₹32,000 a month before GST, ₹37,800 with it (Google Sheet "AU vo
 - EKS add-ons: **AWS Load Balancer Controller**, **Amazon CloudWatch Observability**, **EKS Pod Identity Agent**,
   **Secrets Store CSI Driver + AWS provider** (with `syncSecret.enabled=true`). Their standard equivalents are fine.
 - Namespace `au-voice`. Network: brain pods → RDS 5432; outbound HTTPS from the brain to `api.sarvam.ai`.
+  Restrict the internal ALB security group to the AU-approved UAT network (such as VPN/corporate egress CIDRs or an
+  approved source security group). `scheme: internal` makes the ALB private; it does not identify individual employees.
 - S3 bucket:
   - block all public access, versioning on;
   - default encryption SSE-S3 or SSE-KMS. The app asks for SSE-S3 (`AES256`) on each upload, so don't add a bucket policy that demands `aws:kms`;
@@ -39,17 +41,24 @@ Cost: about ₹32,000 a month before GST, ₹37,800 with it (Google Sheet "AU vo
 
 ## 2. Database (once)
 
+**UAT access boundary:** this deployment uses the private ALB and AU's network controls; the app does not authenticate
+individual staff. Have AU restrict ALB reachability to the approved UAT network (VPN/corporate network or equivalent)
+and keep synthetic data only. This network boundary is not RBAC. Add staff authentication and roles before a pilot or
+real customer data. Recording/privacy approval is also required before UAT call data is retained. See pending-work B6/C11.
+
 Run as the RDS master user from a machine inside the VPC. In `01_bootstrap.sql`, first replace `CHANGE_ME` with a long
 random password.
 
 ```
 psql "host=<RDS endpoint> dbname=postgres user=<master> sslmode=require" -v ON_ERROR_STOP=1 -f deploy/database/01_bootstrap.sql
 psql "host=<RDS endpoint> dbname=au_voice user=<master> sslmode=require" -v ON_ERROR_STOP=1 -f deploy/database/02_schema.sql
+psql "host=<RDS endpoint> dbname=au_voice user=<master> sslmode=require" -v ON_ERROR_STOP=1 -f deploy/database/03_session_access.sql
 ```
 
 - `01_bootstrap.sql` creates the login `au_voice_app` (not a superuser), the database `au_voice` and the `vector` extension.
 - `02_schema.sql` creates every table, owned by `au_voice_app`, and records migrations 001–013 as done.
-  - Optional: the brain also applies any missing migration itself on start.
+  - Then run `database/03_session_access.sql` (migration 014: customer-session capability digests and content release/rollout tables).
+  - The brain also applies any missing migration itself on start when its database role has permission.
 - Put `DATABASE_URL=postgresql://au_voice_app:<password>@<RDS endpoint>:5432/au_voice?sslmode=require` in `au/brain`.
 - The mock bank (schema `corebank`) seeds itself on the first start and again each new day.
 - KB documents are uploaded on the `/kb` page.

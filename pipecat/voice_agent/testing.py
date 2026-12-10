@@ -143,6 +143,7 @@ class FakeLink:
         self.timings: list[dict] = []
         self.events: list[tuple[str, dict]] = []
         self.cancelled: list[str] = []
+        self.prepared: list[str] = []
         self.codes: list[str] = []
         self.caller_bytes = 0
         self.agent_bytes = 0
@@ -166,6 +167,9 @@ class FakeLink:
 
     def voice_timings(self, trace_id: str, timings: dict) -> None:
         self.timings.append(timings)
+
+    def prepare(self, text: str) -> None:
+        self.prepared.append(text)
 
     def cancel(self, turn_id: str) -> None:
         self.cancelled.append(turn_id)

@@ -127,6 +127,10 @@ class VoiceSession:
         self._agent_text = ""  # what the agent is saying now (for echo detection)
         self._last_question = ""  # for merging a correction made while the agent was thinking
         self._reply_audio_wall = 0.0  # when the current reply's first audio went out (0: not yet)
+        self._clear_id = 0
+        self._clear_started: float | None = None
+        self._last_barge_stop_ms: int | None = None
+        self._last_playback_clear_ack_ms: int | None = None
         self._no_input_task: asyncio.Task | None = None
         self._reprompts = 0
         self._awaiting_code = False  # a keypad code was asked for and not yet entered
@@ -444,8 +448,23 @@ class VoiceSession:
         self.player.clear()
         self._audit("interrupted", while_saying=self._agent_text)
         self._agent_text = ""
-        await self.send_json({"type": "clear"})  # client must drop any audio it has buffered
+        self._clear_id += 1
+        started = self._capture.started_wall if self._capture else time.perf_counter()
+        self._clear_started = started
+        await self.send_json({"type": "clear", "clear_id": self._clear_id})
+        self._last_barge_stop_ms = round((time.perf_counter() - started) * 1000)
+        self._audit("playback_stop_requested", barge_in_to_stop_request_ms=self._last_barge_stop_ms)
         self._emit({"type": "interrupted"})
+
+    def playback_cleared(self, clear_id: object) -> None:
+        """Record when the browser acknowledges clearing its playback queue."""
+        if type(clear_id) is not int or clear_id != self._clear_id or self._clear_started is None:
+            return
+        elapsed = round((time.perf_counter() - self._clear_started) * 1000)
+        self._clear_started = None
+        self._last_playback_clear_ack_ms = elapsed
+        self._audit("playback_cleared", barge_in_to_playback_clear_ack_ms=elapsed)
+        self._emit({"type": "playback_metrics", "barge_in_to_playback_clear_ack_ms": elapsed})
 
     # ───────── replies ─────────
 
@@ -515,6 +534,12 @@ class VoiceSession:
             self.player.enqueue(await self.phrases.get("unclear", self.language))
             await self.player.wait_done()
         voice = {**timings}
+        if self._last_barge_stop_ms is not None:
+            voice["barge_in_to_stop_request_ms"] = self._last_barge_stop_ms
+            self._last_barge_stop_ms = None
+        if self._last_playback_clear_ack_ms is not None:
+            voice["barge_in_to_playback_clear_ack_ms"] = self._last_playback_clear_ack_ms
+            self._last_playback_clear_ack_ms = None
         if timings.get("input") == "after_verification":  # no caller turn to time from: it waited behind "you are verified"
             first_audio.clear()
         # caller stopped speaking -> first audio of the reply (the opener, when the brain said one; no timed filler since 22 Nov)

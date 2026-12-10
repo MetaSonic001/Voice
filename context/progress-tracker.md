@@ -25,7 +25,12 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
 
 ## Live state
 
-- **Brain: restart needed** (5 Dec code). **New migration 014** (content releases), applied on start.
+- **2 Dec voice interruption fix:** restored the browser playback-clear acknowledgment handler and its timing fields. The browser acknowledges only clears with an ID. Compose watches the brain source. Tests and live voice verification pending.
+- **10 Dec early understanding:** on Pipecat calls the brain reads the caller's words while the engine still holds the turn open (Smart Turn "not finished", the silence timeout, or "...and / aur"): `conversation.prepare`, link message `prepare`. The turn uses that reading only if its understanding input (words, history, facts, open question, focus, release) is byte-identical, so the LLM would have had the same prompt; else it is dropped. Why: the Pipecat bench had 15 of 48 turns (31%) waiting 1.5–2.7 s, some on finished questions; there the understanding time (~1–1.5 s) now overlaps the wait. Cost: one unused understanding call when the caller goes on. `EARLY_UNDERSTANDING=true` (default). Counted per call on the Speed & cost tab. Not in the built-in engine. Also: `/api/v1/bench` API removed (`services/setups.py` keeps the setup id), old `.claude/worktrees/journeys-platform` worktree and its merged branch deleted, Bedrock client keeps TCP alive. Needs a brain and Pipecat restart. Tests: brain 508 pass (4 new, 2 bench tests removed), Pipecat 34 pass, UI build passes. Not measured on real calls yet: check the "read early" count and first audio on /calls.
+- **10 Dec speed, PII, pages:** each call on `/calls` has a **Speed & cost** tab (`services/call_metrics.py`, from what turns already store: time to first audio, first sentence, answer first token, share per stage, slowest stage per reply, tokens, tool calls, fallbacks, interruption rate, cost from `PRICE_*`). `/bench` and `/pipecat` pages removed; the console's **Voice** menu picks the engine and Pipecat modes. `pii_guard_v1` wired behind `PII_GUARD` (default off; runs alongside the history read; fails closed; not run here: the folder is not in the repo yet). `gateway/configure.py` writes the gateway settings. Tests: brain 506 pass, Pipecat 34 pass, UI build passes. Accuracy and latency of the calls themselves unchanged (no call-path change unless `PII_GUARD=true`).
+- **9 Dec office sync:** 54 office-laptop files applied (41 copied, 13 merged with the gateway work; `.dockerignore` kept, its reference copy was empty). Filled the gaps the set left: `services/locking.py` (per-session lock for auth), migration 016 (`sessions.access_hash` for session tokens), and removed the last X-API-Key uses (Pipecat `/offer` and phone calls, `/voicetest` router). Tests: brain 499 pass, Pipecat 34 pass, UI build passes. Needs a brain and Pipecat restart. Latency and accuracy not re-measured.
+- **2 Dec startup fixes:** removed stale shared-key wiring from the brain, UI and Pipecat. Restored the console's session-token export and ownership checks while retaining draft sessions. Compose watches the brain source. Runtime, accuracy and latency verification pending.
+- **Brain: restart needed** (26 Nov code). **New migration 014** (content releases), applied on start.
 - **API paths changed:** every route is now `/api/v1/...`. The UI, tests, evals, CLI and `requests.http` are updated. `/health`, `/health/ready` and `/metrics` stay at the root.
 - **UI:** `bun run build` passes; the dev UI called `/api/v1/...` with every request 200 (checked 25 Nov).
 - **Docker images:** Dockerfiles and Compose checked (`docker compose config`), **not built**: Docker Desktop wasn't running here. Build them on the company laptop.
@@ -185,8 +190,8 @@ clouatre-labs benchmark):
 | Small CPU reranker (FlashRank / MiniLM, "~31 ms") | Measured on our KB: ~900 ms with our long passages, and no better at top 5. Not used |
 | A separate LLM reranking call | Not built: one more round trip on every KB turn |
 | Parallel dense + keyword search; LLM → TTS streaming by sentence; a static opener while searching; short spoken answers (1–3 sentences); compact history; templates for bank data; "which one?" questions when a product is unclear | Already built |
-| One LLM call instead of understanding + answer | Not done: understanding decides routing, permissions and bank reads (ADR 0008). Measure first on `/bench` |
-| Speculative work on partial transcripts | Not now: Sarvam STT is not streamed yet (pending B2.6) |
+| One LLM call instead of understanding + answer | Not done: understanding decides routing, permissions and bank reads (ADR 0008). Measure first (each call's Speed & cost tab) |
+| Speculative work on partial transcripts | Done for understanding on Pipecat calls (10 Dec, `EARLY_UNDERSTANDING`): on final words while the turn is held open, used only for an identical input. Not on interim words (they change; most readings would be thrown away) |
 
 ## Issues from earlier sessions: where they stand
 
@@ -219,7 +224,7 @@ clouatre-labs benchmark):
 
 ## Open questions (owner / PM / AU)
 
-- **Who approves a `/journeys` release?** Today whoever has the API key publishes (the name is recorded). A second-person
+- **Who approves a `/journeys` release?** Today staff on the approved synthetic UAT network can publish (the submitted name is recorded). A second-person
   approval needs staff SSO with roles. Does AU want compliance to sign off wording such as the greeting disclosure?
 
 - **AU:**

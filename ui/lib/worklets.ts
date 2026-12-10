@@ -76,6 +76,9 @@ class Playback extends AudioWorkletProcessor {
       } else if (e.data?.clear) {
         this.queue = [];
         this.offset = 0;
+        if (Number.isInteger(e.data.clear_id)) {
+          this.port.postMessage({ cleared: true, clear_id: e.data.clear_id });
+        }
       }
     };
   }

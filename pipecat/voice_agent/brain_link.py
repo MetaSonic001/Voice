@@ -24,8 +24,8 @@ class BrainUnavailable(RuntimeError):
 
 
 class BrainLink:
-    def __init__(self, url: str, api_key: str = ""):
-        self.url, self.api_key = url, api_key
+    def __init__(self, url: str):
+        self.url = url
         self._ws = None
         self._out: asyncio.Queue = asyncio.Queue()
         self._turns: dict[str, asyncio.Queue] = {}
@@ -38,9 +38,8 @@ class BrainLink:
         self.on_close: Callable[[str], Awaitable[None]] | None = None
 
     async def start(self, **start) -> dict:
-        headers = {"x-api-key": self.api_key} if self.api_key else {}
         try:
-            self._ws = await websockets.connect(self.url, additional_headers=headers, max_size=2**22,
+            self._ws = await websockets.connect(self.url, max_size=2**22,
                                                 open_timeout=10, ping_interval=20)
         except Exception as e:
             raise BrainUnavailable(f"brain link: {type(e).__name__}") from e
@@ -96,6 +95,11 @@ class BrainLink:
                 yield event
         finally:
             self._turns.pop(turn_id, None)
+
+    def prepare(self, text: str) -> None:
+        """The caller paused but may not be finished: the brain reads these words now and uses that reading only if the
+        turn that follows has the same understanding input ("" = drop it, the caller spoke again)."""
+        self._send({"type": "prepare", "text": text})
 
     def cancel(self, turn_id: str) -> None:
         self._send({"type": "cancel", "id": turn_id})

@@ -5,11 +5,11 @@ from dataclasses import asdict
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.api.deps import container
+from app.api.deps import container, require_session
 from app.container import Container
 from app.metrics import observe_turn
 
-router = APIRouter(prefix="/v1", tags=["auth"])
+router = APIRouter(prefix="/v1", tags=["auth"], dependencies=[Depends(require_session)])
 
 
 class CodeBody(BaseModel):

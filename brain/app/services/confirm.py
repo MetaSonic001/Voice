@@ -27,8 +27,20 @@ _NEGATION = {"don't", "dont", "not", "never", "cancel", "nahi", "nahin", "nai", 
 _PERMANENT = re.compile(r"permanent|hamesha|poori tarah|stolen|chori|स्थायी|हमेशा", re.I)
 _TEMPORARY = re.compile(r"temporar|thodi der|kuch der|abhi ke liye|अस्थायी|कुछ देर", re.I)
 
+# Consent is a closed vocabulary, not a search for one positive word inside an
+# otherwise unknown sentence. Unknown words (including conditions) fail closed.
+_CONSENT_WORDS = _YES | {
+    "it", "that", "this", "my", "the", "card", "credit", "debit", "block", "unblock",
+    "enable", "disable", "switch", "on", "off", "international", "online", "payments",
+    "and", "then", "connect", "transfer", "me", "to", "your", "team", "agent",
+    "hai", "haiye", "do", "dijiye", "karna", "karde", "ise", "isko", "aur", "mujhe",
+    "है", "दो", "दीजिए", "इसे", "इसको", "और", "मुझे", "कार्ड", "ब्लॉक", "अनब्लॉक",
+}
+_ASSENT = _YES - {"please", "do", "go", "ahead", "kar", "कर", "continue", "more", "aage", "age", "agey",
+                  "bataiye", "batao", "bolo", "आगे", "बताइए", "बताओ", "right", "correct", "sahi", "सही", "fine"}
 
-def read_reply(text: str) -> str:
+
+def read_reply(text: str, *, strict: bool = False) -> str:
     """'yes' | 'no' | 'question' | 'unclear'."""
     words = [w.lower() for w in _WORD.findall(text)]
     if not words:
@@ -42,7 +54,12 @@ def read_reply(text: str) -> str:
     if no and not yes:
         return "no"
     if yes and not no:
-        return "yes" if len(words) <= 8 else "unclear"  # a long answer is probably something else
+        if not strict:
+            return "yes" if len(words) <= 8 else "unclear"
+        allowed = _CONSENT_WORDS
+        return "yes" if (len(words) <= 16 and all(w in allowed for w in words)
+                         and (any(w in _ASSENT for w in words)
+                              or words == ["go", "ahead"] or words in (["kar", "do"], ["कर", "दो"]))) else "unclear"
     if yes and no:  # "haan, but not now", "no no, go ahead"
         return "unclear"
     return "unclear"
@@ -55,3 +72,29 @@ def block_preference(text: str) -> str:
     if _TEMPORARY.search(text):
         return "temporary"
     return ""
+
+
+def matches_action(text: str, plan: dict) -> bool:
+    """A yes accompanied by a different operation is not consent to the pending plan."""
+    words = set(w.lower() for w in _WORD.findall(text))
+    action = plan.get("action")
+    operation_words = {"block", "unblock", "enable", "disable", "switch", "on", "off", "ब्लॉक", "अनब्लॉक"}
+    if words & {"connect", "transfer"} and not words & operation_words:
+        return False  # agreeing to a transfer is not agreement to the pending bank write
+    if action != "controls" and words & {"enable", "disable", "switch", "on", "off"}:
+        return False
+    if words & {"unblock", "अनब्लॉक"} and action != "unblock":
+        return False
+    if words & {"block", "ब्लॉक"} and action not in ("block", "temp_block"):
+        return False
+    if action == "controls":
+        changes = plan.get("changes") or {}
+        channels = {"online": "ecom", "international": "international", "atm": "atm", "shop": "pos", "contactless": "contactless"}
+        if any(word in words and channel not in changes for word, channel in channels.items()):
+            return False
+        if words & {"on", "enable"} and any(v is False for v in changes.values()):
+            return False
+        if words & {"off", "disable"} and any(v is True for v in changes.values()):
+            return False
+    return not (("credit" in words and plan.get("kind") != "credit") or
+                ("debit" in words and plan.get("kind") != "debit"))

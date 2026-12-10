@@ -13,7 +13,6 @@ export type PipecatEvent = { type: string; [key: string]: unknown };
 export type PipecatModes = { turn_mode?: string; barge_in?: string; noise_filter?: string; stt_provider?: string };
 
 const PIPECAT_URL = (process.env.NEXT_PUBLIC_PIPECAT_URL ?? "http://127.0.0.1:8100").replace(/\/+$/, "");
-const KEY = process.env.NEXT_PUBLIC_API_KEY; // local testing only, as in api.ts
 
 export async function pipecatHealth(): Promise<{ status: string; modes: Record<string, unknown>; live_calls: number } | null> {
   try {
@@ -80,7 +79,7 @@ export class PipecatCall {
     await waitForIce(pc);
     const r = await fetch(`${PIPECAT_URL}/api/v1/offer`, {
       method: "POST",
-      headers: { "content-type": "application/json", ...(KEY ? { "x-api-key": KEY } : {}) },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         sdp: pc.localDescription!.sdp, type: "offer",
         request_data: { caller_number: callerNumber, language, modes, session_id: sessionId }, // session: continue the console's
@@ -131,3 +130,4 @@ function waitForIce(pc: RTCPeerConnection, timeoutMs = 2000): Promise<void> {
     setTimeout(done, timeoutMs);
   });
 }
+    

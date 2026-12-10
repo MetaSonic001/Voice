@@ -3,7 +3,7 @@
 voicetest/run.py (repo root) replays the same recorded calls into the three voice set-ups and writes each run to
 <data_dir>/voicetest/<tag>/: meta.json, summary.json, report.md, runs.jsonl and wav/ (stereo: caller left, agent
 right). This router only reads those files. The recordings are of test calls with the mock bank, but they are still
-call audio, so the routes need X-API-Key whenever API_KEY is set, like the call audit.
+call audio: like the call audit, keep these routes on the trusted network (no API key since the office changes).
 """
 
 import asyncio
@@ -14,10 +14,10 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 
-from app.api.deps import container, require_key
+from app.api.deps import container
 from app.container import Container
 
-router = APIRouter(prefix="/v1/voicetest", tags=["voicetest"], dependencies=[Depends(require_key)])
+router = APIRouter(prefix="/v1/voicetest", tags=["voicetest"])
 _TAG = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 _WAV = re.compile(r"^[A-Za-z0-9_.-]{1,120}\.wav$")
 

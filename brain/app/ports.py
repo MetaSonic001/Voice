@@ -109,6 +109,13 @@ class ServiceDesk(Protocol):
                       summary: str, detail: dict, tat_days: int) -> dict: ...
 
 
+class PIIMasker(Protocol):
+    """Masks personal data in caller text before it reaches the LLM, the traces and the history (one turn at a time).
+    Raises if it cannot run: the caller's words are then not sent to the LLM at all (fail closed)."""
+
+    def mask(self, text: str, voice: bool = False) -> str: ...
+
+
 class BankError(RuntimeError):
     """The bank system did not complete a request (unavailable, rejected). Never report success after this."""
 

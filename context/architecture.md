@@ -41,6 +41,13 @@ tools (code, parallel bank calls) -> validate (code) -> respond (template or LLM
 
 ## Auth and access model
 
+- Customer-facing session access requires a random capability issued once at session creation. Only its digest is stored;
+  send `X-Session-Token` (WebSocket: start JSON). Network access does not substitute for session ownership. Logout/hangup revokes it (ADR 0032).
+- Card consent is action-specific and consumed atomically before dispatch. Same-session auth transitions use an in-process
+  lock: one brain process for UAT; shared auth/locking is still required for multiple copies.
+- Customer-derived answers, including mixed/repeated turns, are withheld from model history, summaries and reviews.
+  Caller-text masking is defence in depth, not universal anonymisation. Raw encrypted recordings are still personal data.
+
 - Caller identity comes only from the verified session, never from the LLM or from what the caller says.
 - Every task in the registry has an access level: open, verified, verified + confirm, people only. Code enforces it.
 - Bank APIs get a service token plus a short-lived, customer-scoped token issued after the keypad code.

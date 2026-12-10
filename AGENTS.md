@@ -25,8 +25,8 @@ growing into a production proof of concept for the bank. The owner builds it; AU
 |---|---|
 | `brain/` | Python 3.12 FastAPI service: text and voice agent, RAG (bge-m3 embeddings, pgvector + Postgres full-text, RRF; reranker only with a GPU), mock bank, call audit, evals. All API routes under `/api/v1/...` |
 | `brain/content/` | The journey catalogue: every fixed sentence (domain > journey > step), prompts, team settings. Edited by the PM on `/journeys` as releases (ADR 0032) |
-| `ui/` | Next.js + shadcn test console, built as static files served by nginx: `/` console, `/kb`, `/calls`, `/desk`, `/fixes`, `/bench`, `/journeys`, `/voicetest` |
-| `pipecat/` | The default voice engine (`VOICE_ENGINE=pipecat`; `builtin` falls back to the brain's own) on Pipecat 1.17 (own venv, port 8100): WebRTC, Silero, Smart Turn v3, Sarvam streaming STT/TTS. Only the voice layer; it reaches the brain over `WS /api/v1/voice/link`. UI page `/pipecat`. Comparison: `pipecat/COMPARISON.md` |
+| `ui/` | Next.js + shadcn test console, built as static files served by nginx: `/` console (its **Voice** menu picks the live-call engine and Pipecat's modes), `/kb`, `/calls` (each call's **Speed & cost** tab), `/desk`, `/fixes`, `/journeys`, `/voicetest` |
+| `pipecat/` | The default voice engine (`VOICE_ENGINE=pipecat`; `builtin` falls back to the brain's own) on Pipecat 1.17 (own venv, port 8100): WebRTC, Silero, Smart Turn v3, Sarvam streaming STT/TTS. Only the voice layer; it reaches the brain over `WS /api/v1/voice/link`. Picked per call in the console's **Voice** menu. Comparison: `pipecat/COMPARISON.md` |
 | `gateway/` | The media gateway for phone calls (ADR 0037): LiveKit server + LiveKit SIP + Redis, its own compose and server. CUBE's SIP calls become rooms; a signed webhook starts a Pipecat phone call (`pipecat/voice_agent/phone.py`). `setup_trunk.py` sets which addresses may call |
 | `voicetest/` | The engine test: the same recorded calls played into the built-in engine, Pipecat + Smart Turn and Pipecat + Sarvam VAD (all on the same Sarvam WebSockets, ADR 0036). Results on the UI page `/voicetest` |
 | `deploy/` | `eks/` (Kubernetes files), `database/` (RDS SQL), `README.md` (UAT steps, IAM role, updates) |
@@ -111,6 +111,7 @@ docker compose up -d db                # (repo root) Postgres 16 + pgvector; DAT
 docker compose up -d --build           # (repo root) database + brain + Pipecat + UI (add -f compose.gpu.yaml with a GPU)
 docker compose --profile test run --rm voicetest --repeat 3   # (repo root) the three-way engine test; results on /voicetest
 python voicetest\synthesize.py          # (repo root, brain venv) the caller clips made with Edge TTS instead of recording
+python gateway\configure.py            # (repo root) gateway/.env + the key pair in brain/.env (IP, keys, CUBE_ADDRESSES)
 docker compose up -d                   # (gateway/) the media gateway for phone calls; then setup_trunk.py, test_call.py (gateway/README.md)
 ```
 

@@ -11,7 +11,7 @@ The comparison with the built-in engine (numbers, verdict, long term): [`COMPARI
 ## How it fits
 
 ```
-Browser (/pipecat page)  ──WebRTC audio + data channel──▶  Pipecat service :8100  ──WS /api/v1/voice/link──▶  Brain :8000
+Browser (Test console)   ──WebRTC audio + data channel──▶  Pipecat service :8100  ──WS /api/v1/voice/link──▶  Brain :8000
                                                           (this folder, own venv)                          (unchanged logic)
 Built-in engine:  Browser (/ console)  ──WS /api/v1/voice/stream (PCM)──▶  Brain :8000 (brain/app/voice/)
 ```
@@ -53,7 +53,7 @@ python -m venv .venv                     # office laptop: the Anaconda 3.14 pyth
 .venv\Scripts\python -m voice_agent      # http://127.0.0.1:8100
 ```
 
-Then open the UI's **Pipecat call** page (`/pipecat`), pick the modes and press **Call through Pipecat**. The UI finds
+Then start a **Live call** on the Test console (`/`); its **Voice** menu picks Pipecat or the built-in engine and Pipecat's modes. The UI finds
 the service at `NEXT_PUBLIC_PIPECAT_URL` (default `http://127.0.0.1:8100`). Keys come from `brain/.env` (one place).
 
 Behind the office proxy, `USE_SYSTEM_CERTS=true` in `brain/.env` is read here too: Sarvam and Groq connections then
@@ -65,7 +65,7 @@ trust the Windows certificate store, as the brain does.
 the brain reached as `http://brain:8000` (`pipecat/Dockerfile`). The engine test (`voicetest/`) runs in the same image
 on the Docker network, so its calls always connect.
 
-The browser page (`/pipecat`) sends audio over WebRTC (UDP). The container's own address can't be reached from
+The Test console's live call sends audio over WebRTC (UDP). The container's own address can't be reached from
 Windows, so the call connects only when the browser answers the container back through Docker's NAT, which normally
 works once the microphone is allowed (Chrome then shares the laptop's real address). Not tested here: Docker was not
 running. If the page never connects, turn on host networking in Docker Desktop (Settings > Resources > Network,
@@ -112,10 +112,10 @@ Both engines run side by side against one brain. Nothing in the brain's logic kn
 | You want | Do |
 |---|---|
 | **Pipecat by default, ours as the fallback** (the default) | `VOICE_ENGINE=pipecat` in `brain/.env`. The Test console's live call goes through this service (same session, keypad, desk hand-off and audit); if the service isn't reachable the call uses the built-in engine and says so. The "Live" badge shows which engine carries the call |
-| **Back to our own engine** | `VOICE_ENGINE=builtin` in `brain/.env` and restart the brain. Nothing else changes; the `/pipecat` page still reaches this service |
-| Use both (compare) | Run the brain, the UI and this service. `/pipecat` always uses Pipecat; `voicetest/` plays the same calls into both |
+| **Back to our own engine** | `VOICE_ENGINE=builtin` in `brain/.env` and restart the brain. Nothing else changes; the console's **Voice** menu can still pick Pipecat for one call |
+| Use both (compare) | Run the brain, the UI and this service. the console's **Voice** menu picks the engine per call; `voicetest/` plays the same calls into both |
 | **Only Pipecat** | Set `VOICE_ENABLED=false` in `brain/.env` (the built-in voice routes and audio libraries are not loaded; the link still works). To delete the code too: remove `brain/app/voice/`, `brain/app/api/voice.py`, the `/` page's live-call and voice-note parts and `ui/lib/live-call.ts`, `mic.ts`, `worklets.ts`, `echo-safe-output.ts`; remove `brain/tests/test_voice_session.py`, `test_voice_api.py`. The desk, the audit and the link do not import `app/voice/` (the live-call registry is in `app/services/live_calls.py`). `pipecat/tests/test_parts.py` skips its "same rules" check when the brain's copy is gone |
-| **Only the built-in engine** | Stop this service and delete `pipecat/`, `ui/app/pipecat/`, `ui/lib/pipecat-call.ts` and the nav entry in `ui/components/app-shell.tsx`. Optionally remove `brain/app/api/voice_link.py`, its two lines in `brain/app/main.py` and `brain/tests/test_voice_link.py` (harmless to keep: nothing connects to it) |
+| **Only the built-in engine** | Stop this service and delete `pipecat/`, `ui/lib/pipecat-call.ts` and the console's Pipecat branch in `ui/app/page.tsx`. Optionally remove `brain/app/api/voice_link.py`, its two lines in `brain/app/main.py` and `brain/tests/test_voice_link.py` (harmless to keep: nothing connects to it) |
 
 ## Tests and the bench
 
@@ -130,7 +130,7 @@ pipecat\.venv\Scripts\python pipecat\bench\live_e2e.py               # real call
 
 ## Security notes
 
-- Keys: read from `brain/.env` as `SecretStr`, never logged. The service sends the brain's `API_KEY` on the link.
+- Provider keys are read from `brain/.env` as `SecretStr`. Keep the Brain link on the trusted UAT network.
 - Keypad codes: page message or DTMF (phone keypad via the gateway) → the brain's `verify` over the link. Never STT, never the LLM, never our logs.
 - Logs: Pipecat writes transcripts at DEBUG; we run at INFO and mask 4+ digit numbers and e-mails on every line.
   Lines about keypad tones (DTMF) are dropped altogether. The phone webhook only accepts calls signed by the gateway.

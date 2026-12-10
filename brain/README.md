@@ -34,7 +34,7 @@ Two ways to run it:
 | **Traces** | Every question stores: understanding, both search lists with ranks/scores, reranker scores, chunks used, citations, check results, model and prompt versions, timings per step, tokens. |
 | **Evaluations** | Golden set (105 questions: EN/HI/Hinglish, answer/clarify/refuse/verify/handoff) → pass rate, fact accuracy, retrieval hit@k/MRR, latency p50/p95 per step, cost, Markdown report, run comparison. |
 | **Voice call** | Streaming pipeline: Silero VAD → STT (Groq Whisper / Sarvam) → brain (streamed sentence by sentence) → TTS (Edge / Sarvam) → paced audio. Details below. |
-| **Security** | Prompt-injection defence: retrieved text and caller words are data, a `manipulation` intent gets a fixed reply, and the agent never reveals its instructions. One masking rule set (`app/services/privacy.py`) is applied before the LLM, in traces and in every log line: OTP/PIN after a keyword, account/card/phone/Aadhaar numbers in digits *or spoken as words* (English, Hinglish, Devanagari), PAN, e-mail and UPI IDs. API key and rate limits (`/api/v1/auth` included). Unverified callers never get account data. |
+| **Security** | Prompt-injection defence: retrieved text and caller words are data, a `manipulation` intent gets a fixed reply, and the agent never reveals its instructions. One masking rule set (`app/services/privacy.py`) is applied before the LLM, in traces and in every log line: OTP/PIN after a keyword, account/card/phone/Aadhaar numbers in digits *or spoken as words* (English, Hinglish, Devanagari), PAN, e-mail and UPI IDs. Network-restricted synthetic UAT and rate limits (`/api/v1/auth` included). Unverified callers never get account data. |
 | **Test UI** | `../ui`: chat, voice note, live call (with a "focus on my voice" gate for background voices), keypad, simulated SMS, timings and trace links. |
 | **Ops** | JSON logs (`logs/app.jsonl`, masked), Prometheus `/metrics`, `/health`, `/health/ready`, `/api/v1/stats`. |
 
@@ -51,10 +51,8 @@ Three ways to run the same code. All of them use Postgres with pgvector; the fir
 ### First time (both laptops)
 
 1. Python packages (pip only; no uv). PyTorch first, then the rest:
-   - **Company laptop** (Anaconda's Python 3.14): `pip install torch` (PyPI's Windows build is CPU-only), then
+   - **laptop** (Anaconda's Python 3.14): `pip install torch` (PyPI's Windows build is CPU-only), then
      `pip install -e ".[dev]"` (the ranges in `pyproject.toml`; exact pins are for 3.12).
-   - **Owner's laptop** (Python 3.12 venv): `pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128`,
-     then `pip install -r requirements-dev.txt` (exact versions).
    - Tests need their own database: on Python 3.14 set `TEST_DATABASE_URL` (see "Tests"); pgserver has no 3.14 build.
 2. Settings: `cp .env.example .env`, then fill in:
    - **the LLM:** Groq key (owner's laptop), or the Bedrock block (company laptop: `LLM_PROVIDER=bedrock`,
@@ -149,7 +147,7 @@ curl -X POST localhost:8000/api/v1/auth/verify -H "content-type: application/jso
 | Traces | `GET /api/v1/traces[?outcome=refused]` · `GET /api/v1/traces/{id}` · `POST /api/v1/traces/{id}/feedback` (correct / wrong, from testing) |
 | Voice | `GET /api/v1/voice/providers` · `POST /api/v1/voice/stt` · `POST /api/v1/voice/tts` · `POST /api/v1/voice/turn` · `WS /api/v1/voice/stream` |
 | Pipecat link | `WS /api/v1/voice/link`: one per call from the Pipecat service (turns, keypad code, phrases, audit events, recording audio, desk). Protocol in `app/api/voice_link.py` |
-| Ops | `GET /health` · `GET /health/ready` · `GET /metrics` · `GET /api/v1/stats` · `GET /api/v1/bench` · `POST`/`DELETE /api/v1/bench/baseline` |
+| Ops | `GET /health` · `GET /health/ready` · `GET /metrics` · `GET /api/v1/stats` |
 
 `POST /api/v1/ask` returns:
 ```json
@@ -188,7 +186,7 @@ python -m evals.golden_run mine   # another set: evals/golden/mine.yaml
   - the chunks given to the model;
   - the raw model output, the check results, and timings.
 - **Metrics:** `GET /metrics` exposes request counts and latency per route, outcomes by language, and latency per pipeline stage.
-- **Stats:** `GET /api/v1/stats` gives a quick summary for the last 24 h. `GET /api/v1/bench` (the `/bench` page) compares the running setup with a benchmark: speed per stage, eval pass rates and answer quality, real turns only. Reasoning per step: `UNDERSTAND_REASONING_EFFORT`, `ANSWER_REASONING_EFFORT` (none | low | medium | high; default low).
+- **Stats:** `GET /api/v1/stats` gives a quick summary for the last 24 h. Speed and cost per call: the call record's `metrics` (each call's **Speed & cost** tab on `/calls`; `services/call_metrics.py`). **Early understanding** (`EARLY_UNDERSTANDING`, default on): on Pipecat calls the words are read while the engine waits to be sure the caller has finished; the turn uses that reading only when its understanding input is identical, byte for byte (`conversation.prepare`). Reasoning per step: `UNDERSTAND_REASONING_EFFORT`, `ANSWER_REASONING_EFFORT` (none | low | medium | high; default low).
 - **No reranker (`RERANK=false`):** for a machine without a GPU, where reranking takes ~20 s. The reranker model is not loaded, the passages keep the hybrid-search order, and the refusal gate uses embedding similarity (`MIN_DENSE_SCORE`, default 0.35, not calibrated yet). `/bench` shows it as its own setup ("Reranker: off"). Back on: `RERANK=true` and a restart.
 
 ### 7. Try the voice agent
@@ -241,7 +239,7 @@ Every conversation (typed, voice notes, live calls) is saved as a **call record*
 - **Live alerts** (toast in every page, with a link to the call): the caller asks for a person; the agent is
   struggling (2 unanswered or 3 weakly grounded replies in a call); system health (2+ LLM/STT/TTS errors in 5 minutes).
 - API: `GET /api/v1/calls`, `GET /api/v1/calls/{id}`, `GET /api/v1/calls/{id}/transcript.txt`, `GET /api/v1/calls/{id}/recordings/{rid}`,
-  `GET /api/v1/alerts?after=`. They need `X-API-Key` when `API_KEY` is set.
+  `GET /api/v1/alerts?after=`.
 
 ### 9. Phase 3: actions, fraud, complaints, transfers to a person
 The same AI agent handles every call; what changes is what it may do and who it hands over to.
@@ -390,7 +388,7 @@ no input   reprompt after 8 s, polite goodbye + hang-up after the second
 greeting   the disclosure: an AI assistant, and the call is recorded (also stored as a call event)
 recording  both sides captured in memory, encoded to Opus and encrypted when the call ends
 ```
-**WebSocket protocol** (`/api/v1/voice/stream`, header `X-API-Key` or `?key=` when `API_KEY` is set):
+**WebSocket protocol** (`/api/v1/voice/stream`):
 - client → `{"type":"start","language":"hi"|"en","greet":true,"session_id":optional,"caller_number":optional}`, then
   binary PCM16 mono 16 kHz frames (any size; 20 ms recommended). Optional messages:
   - `{"type":"otp","code":"123456"}`: the keypad code;

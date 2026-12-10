@@ -5,7 +5,8 @@
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 const BRAIN = API_URL === "/" ? "" : API_URL.replace(/\/+$/, "");
 export const API = `${BRAIN}/api`;
-const KEY = process.env.NEXT_PUBLIC_API_KEY; // local testing only: never ship a real key to a browser
+const sessionTokens = new Map<string, string>();
+export const sessionToken = (id: string) => sessionTokens.get(id) ?? "";
 
 export type Auth = {
   status: string; // otp_sent | need_mobile | not_registered | verified | invalid | expired | locked | ...
@@ -53,12 +54,22 @@ export type VoiceTurn = {
 function headers(json = true): HeadersInit {
   const h: Record<string, string> = {};
   if (json) h["content-type"] = "application/json";
-  if (KEY) h["x-api-key"] = KEY;
   return h;
 }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(API + path, init);
+  let sessionId = path.match(/\/(?:sessions|auth|handoffs)\/([0-9a-f-]{36})(?:[/?]|$)/i)?.[1];
+  if (typeof init?.body === "string") {
+    try {
+      sessionId = (JSON.parse(init.body) as { session_id?: string } | null)?.session_id ?? sessionId;
+    } catch { /* The body is not JSON. */ }
+  } else if (init?.body instanceof FormData) {
+    sessionId = String(init.body.get("session_id") ?? sessionId ?? "");
+  }
+  const requestHeaders = new Headers(init?.headers);
+  const token = sessionId ? sessionToken(sessionId) : "";
+  if (token) requestHeaders.set("x-session-token", token);
+  const res = await fetch(API + path, { ...init, headers: requestHeaders });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.detail ? String(body.detail) : `HTTP ${res.status}`);
   return body as T;
@@ -196,6 +207,25 @@ export type CallRecord = {
   integrity: { status: "intact" | "broken" | "not_sealed"; turns_checked?: number; turn?: number; problem?: string; head?: string };
   turns: Turn[]; events: CallEventRow[]; auth_events: AuthEventRow[]; alerts: AlertRow[]; recordings: Recording[];
   review?: Review | null;
+  metrics?: CallMetrics;
+};
+
+// ── Per-call speed and cost (brain services/call_metrics.py): computed from the stored turns when the record opens ──
+export type Stats = { p50: number; p90: number; max: number; n: number } | null;
+export type Tokens = { prompt_tokens: number; completion_tokens: number; cache_read_tokens: number };
+export type TurnMetrics = {
+  id: string; first_audio_ms: number | null; first_reply_ms: number | null; stages: Record<string, number>; slowest: string | null;
+  tokens: Record<string, Tokens>; fallbacks: string[]; early_understanding?: boolean; tool_calls: number; tool_ms: number[]; spoken_chars: number;
+};
+export type CallMetrics = {
+  turns: TurnMetrics[]; labels: Record<string, string>;
+  summary: {
+    replies: number; first_audio: Stats; first_audio_under_target_pct: number | null; target_ms: number; first_reply: Stats;
+    answer_first_token: Stats; stages: Record<string, Stats>; time_share_pct: Record<string, number>;
+    slowest_stage_counts: Record<string, number>; interruptions: number; interruption_rate_pct: number | null;
+    tool_calls: number; tool_latency: Stats; fallbacks: number; early_understanding?: number; errors: number; tokens: Tokens;
+    cost: { inr: number; parts: Record<string, number>; prices_not_set: string[] };
+  };
 };
 
 // ── Post-call review: free code checks always, an LLM judge on a risk-weighted slice, a person's labels for calibration ──
@@ -254,7 +284,7 @@ export const audit = {
   deleteRecording: (id: string, recordingId: string) =>
     call<{ deleted: string }>(`/v1/calls/${id}/recordings/${recordingId}`, { method: "DELETE", headers: headers(false) }),
   alerts: (after: number) => call<AlertRow[]>(`/v1/alerts?after=${after}`, { headers: headers(false) }),
-  /** Recordings and the transcript are fetched with the API key header, then handed to the browser as a blob. */
+  /** Recordings and the transcript are fetched and handed to the browser as a blob. */
   blob: async (path: string) => {
     const res = await fetch(API + path, { headers: headers(false) });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? `HTTP ${res.status}`);
@@ -295,52 +325,8 @@ export const desk = {
 
 // Same-address API ("/"): build ws:// or wss:// from this page's own address.
 export const wsUrl = (path: string) =>
-  (BRAIN || window.location.origin).replace(/^http/, "ws") + "/api" + path + (KEY ? `?key=${encodeURIComponent(KEY)}` : "");
+  (BRAIN || window.location.origin).replace(/^http/, "ws") + "/api" + path;
 export const traceUrl = (id: string) => `${API}/v1/traces/${id}`;
-
-// ───────── speed and quality per setup (/bench; brain services/benchmark.py) ─────────
-
-export type BenchLatency = { n: number; p50: number; p95: number };
-export type BenchSummary = {
-  setup_id: string;
-  setup: Record<string, string>;
-  label: string;
-  turns: number;
-  first_at: string;
-  last_at: string;
-  enough: boolean;
-  judged_calls: number;
-  latency: Record<string, BenchLatency>;
-  quality: Record<string, number | null>;
-  pinned_at?: string;
-};
-export type BenchRow = {
-  group: "latency" | "quality";
-  key: string;
-  label: string;
-  lower_is_better: boolean | null;
-  current: BenchLatency | number | null;
-  baseline: BenchLatency | number | null;
-  delta: number | null;
-  delta_pct: number | null;
-  better: boolean | null;
-};
-export type Bench = {
-  current_setup_id: string;
-  current: BenchSummary | null;
-  baseline: BenchSummary | null;
-  baseline_from: "pinned" | "auto";
-  baseline_is_current: boolean;
-  min_turns: number;
-  rows: BenchRow[];
-  others: { id: string; n: number; last_at: string }[];
-};
-
-export const bench = {
-  get: () => call<Bench>("/v1/bench", { headers: headers(false) }),
-  pin: (setupId?: string, label = "") => post<{ setup_id: string; label: string }>("/v1/bench/baseline", { setup_id: setupId ?? null, label }),
-  unpin: () => call<{ baseline_from: string }>("/v1/bench/baseline", { method: "DELETE", headers: headers(false) }),
-};
 
 // ── Journeys: the catalogue of fixed sentences, prompts and settings (brain/content/), edited as a draft and released ──
 export type Lang = string; // "en" (the source), "hi", "hinglish", or a language a release added

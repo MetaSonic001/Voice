@@ -327,6 +327,9 @@ def build(settings: Settings, *, start_worker: bool = True, overrides: dict | No
     audit = AuditStore(db)
     call_records = CallRecords(db, audit, o.get("call_record_files") or build_call_record_files(settings), settings)
     audit.records = call_records
+    audit.prices = {"llm_input_per_m": settings.price_llm_input_per_m, "llm_output_per_m": settings.price_llm_output_per_m,
+                    "llm_cached_input_per_m": settings.price_llm_cached_input_per_m,
+                    "tts_per_1k_chars": settings.price_tts_per_1k_chars, "stt_per_hour": settings.price_stt_per_hour}
     recordings = RecordingStore(db, settings, o.get("recording_files") or build_recording_files(settings))
     service_desk = LocalServiceDesk(db, settings.demo_today)
     handoffs = HandoffService(db, settings)
@@ -340,6 +343,10 @@ def build(settings: Settings, *, start_worker: bool = True, overrides: dict | No
     reviews = ReviewService(db, audit, llm, settings)
     summariser = Summariser(llm, settings.understand_model, audit, handoffs)
     conversation.summariser = summariser
+    if settings.pii_guard:  # loads the model once (seconds) and warms it up; a missing model stops the start
+        from app.adapters.pii_model import PIIModelMasker
+
+        conversation.masker = PIIModelMasker(settings)
     releases = Releases(db, llm, settings, bank)  # the bank: draft tests read the synthetic customers
     conversation.releases = releases
     try:  # what the product manager made live; without the database the catalogue as shipped in git is used
