@@ -109,6 +109,20 @@ def test_unfinished_sentence_waits_for_the_rest():
         assert h.link.prepared[0] == "I want to know about FD rates and" and "" in h.link.prepared
         assert h.link.prepared[-1] == h.link.questions[0]
 
+        assert h.link.timings[-1].get("held") == "continued"  # the wait was worth it
+
+    run(go())
+
+
+def test_an_unfinished_sentence_with_nothing_after_it_is_recorded_as_a_wasted_wait():
+    async def go():
+        h, script = await _harness()
+        await script.say(h, 900, "I want to know about FD rates and")
+        await h.quiet(4000)  # the caller says nothing more
+        await h.stop()
+        assert h.link.questions == ["I want to know about FD rates and"]
+        assert h.link.timings[-1].get("held") == "timeout"
+
     run(go())
 
 

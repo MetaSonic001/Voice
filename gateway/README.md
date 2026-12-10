@@ -161,13 +161,17 @@ large UDP port ranges, which fit a VM much better than Kubernetes pods.
 |---|---|
 | Where | One EC2 instance in `ap-south-1` (Mumbai), in a private subnet, reachable from AU's network over the same private link the bank uses for the app (VPN or Direct Connect). 2 vCPU / 4 GB handles tens of calls; audio is G.711, no transcoding |
 | How | `docker compose -f compose.yaml -f compose.host.yaml up -d` (host networking: no Docker NAT in the audio path). `.env`: `GATEWAY_IP` = the server's private IP, `REDIS_ADDRESS=127.0.0.1:6379`, `LIVEKIT_INTERNAL_URL=ws://127.0.0.1:7880`, `PIPECAT_WEBHOOK_URL` = Pipecat's internal address |
-| Firewall (security group) | SIP 5060 (UDP/TCP, or 5061 TLS) and RTP 10000–10100/udp **from CUBE's addresses only**. 7880 and 50000–50100/udp **from the app's subnet only** (Pipecat). Nothing from the internet |
+| Firewall (security group) | SIP 5060 (UDP/TCP, or 5061 TLS) and RTP 10000–10100/udp (or your `RTP_PORT_*` range) **from CUBE's addresses only**. 7880 and 50000–50100/udp (or `RTC_PORT_*`) **from the app's subnet only** (Pipecat). Nothing from the internet |
 | Secrets | The key pair from Secrets Manager into `.env` on the server and into the Pipecat pod (as for the other keys) |
 | Pipecat | Runs where the brain runs (EKS), with `LIVEKIT_URL=ws://<gateway private IP>:7880`. It must be reachable from the gateway for the webhook |
 | Check | After set-up, `test_call.py --via <GATEWAY_IP>:5060` on the server (host networking, so no container name) |
 | Logs | Container logs to CloudWatch. LiveKit SIP logs SIP headers, which include the caller's number: keep its level at `info` and the log group access-controlled |
 
-Capacity: each call uses one Pipecat pipeline (Sarvam STT/TTS are remote, so this is light) and one RTP port pair.
+Capacity: each call uses one Pipecat pipeline (Sarvam STT/TTS are remote, so this is light), about two RTP ports
+and about two WebRTC ports. The default ranges (101 ports each) therefore carry about 50 calls at once. For more, set
+`RTP_PORT_START/END` and `RTC_PORT_START/END` in `gateway/.env` (e.g. 10000–11000 and 50000–51000 for a few hundred
+calls) and open the same ranges in the security group. Keep the defaults on Docker Desktop: it maps every port one by
+one, so big ranges make it slow to start.
 `MAX_LIVE_CALLS` on Pipecat is the line limit; calls over it are hung up at once rather than left in silence.
 
 ## Questions for AU / Cisco before the first real call

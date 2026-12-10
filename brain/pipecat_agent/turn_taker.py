@@ -80,6 +80,7 @@ class Turn:
     language: str | None = None
     first_text_at: float = 0.0
     stopped_at: float = 0.0
+    held: str = ""  # the agent waited for more after an unfinished-sounding turn: "timeout" (none came) | "continued"
     got_text: asyncio.Event = field(default_factory=asyncio.Event)
 
     @property
@@ -368,6 +369,8 @@ class TurnTaker(FrameProcessor):
             self._arm_no_input()  # just "stop" / "ruko": stay quiet and listen
             return
         merge = self._last_question if turn.barge and turn.thinking_only and not (said and said[0] in STOP_WORDS) else ""
+        if self._pending_prefix:
+            turn.held = "continued"  # the wait paid off: the caller went on
         text = " ".join(p for p in (self._pending_prefix, merge, text) if p).strip()
         self._pending_prefix = ""
         if self.s.incomplete_rule and incomplete(text):
@@ -383,6 +386,7 @@ class TurnTaker(FrameProcessor):
         await asyncio.sleep(wait_s)
         if self._pending_prefix == text and self._turn is None:
             self._pending_prefix = ""
+            turn.held = "timeout"  # waited and nothing more came: this wait was pure delay
             self._start_reply(text, turn)
 
     # ───────── stopping the agent ─────────
@@ -431,6 +435,8 @@ class TurnTaker(FrameProcessor):
                            utterance_ms=round((turn.stopped_at - turn.started) * 1000) if turn.stopped_at else None)
             if turn.first_text_at:
                 timings["stt_ms"] = max(0, round((turn.first_text_at - speech_end) * 1000))
+            if turn.held:
+                timings["held"] = turn.held
         await self.tell({"type": "user", "text": question, "stt_language": turn.language if turn else None})
         trace_id, sentences = None, 0
         try:

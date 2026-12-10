@@ -6,7 +6,9 @@ the cross-encoder reranker then orders the best candidates precisely.
 """
 
 import asyncio
+import threading
 import time
+from collections import OrderedDict
 
 from app.db import Database
 from app.domain import Hit
@@ -48,20 +50,42 @@ def rrf_fuse(dense: list[Hit], keyword: list[Hit]) -> list[Hit]:
     return sorted(merged.values(), key=lambda h: h.rrf, reverse=True)
 
 
+EMBED_CACHE = 512  # recent query vectors kept (about 4 KB each): banking questions repeat, the same words give the same vector
+
+
 class Retriever:
     def __init__(self, db: Database, embedder: Embedder, reranker: Reranker, settings, vectors=None):
         self.db, self.embedder, self.reranker, self.s = db, embedder, reranker, settings
         self.vectors = vectors  # NumpyVectors (VECTOR_STORE=numpy); None = pgvector inside Postgres
         self._last_used = time.monotonic()
+        self._vectors_seen: OrderedDict[str, list[float]] = OrderedDict()
+        self._seen_lock = threading.Lock()
+        self._gpu: bool | None = None
 
     def embed(self, text: str) -> list[float]:
+        """The query's vector. The model is deterministic, so a query asked before (the understanding step writes the
+        same English search words for the same question) reuses its vector instead of running the model again."""
+        with self._seen_lock:
+            if (vector := self._vectors_seen.get(text)) is not None:
+                self._vectors_seen.move_to_end(text)
+                return vector
         self._last_used = time.monotonic()
-        return self.embedder.embed_query(text)
+        vector = self.embedder.embed_query(text)
+        with self._seen_lock:
+            self._vectors_seen[text] = vector
+            if len(self._vectors_seen) > EMBED_CACHE:
+                self._vectors_seen.popitem(last=False)
+        return vector
 
     def warm(self) -> None:
         """A GPU that has been idle for ~10 s clocks down and its next run takes ~1 s instead of ~50 ms. Run while
-        the question is being understood (an LLM call of ~1 s), this moves that wake-up off the caller's wait."""
-        if time.monotonic() - self._last_used < 8:
+        the question is being understood (an LLM call of ~1 s), this moves that wake-up off the caller's wait.
+        On a CPU there is nothing to wake: the extra run would only take CPU from other calls, so it is skipped."""
+        if self._gpu is None:
+            from app.config import _gpu_search
+
+            self._gpu = _gpu_search(self.s)
+        if not self._gpu or time.monotonic() - self._last_used < 8:
             return
         self._last_used = time.monotonic()
         self.embedder.embed_query("warm up")

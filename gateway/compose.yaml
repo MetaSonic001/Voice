@@ -25,8 +25,8 @@ services:
         log_level: info
         rtc:
           tcp_port: 7881
-          port_range_start: 50000
-          port_range_end: 50100
+          port_range_start: ${RTC_PORT_START:-50000}   # one port per participant: two per call (caller + agent)
+          port_range_end: ${RTC_PORT_END:-50100}
           use_external_ip: false
           node_ip: ${GATEWAY_IP:?set GATEWAY_IP in gateway/.env}
         redis:
@@ -40,7 +40,7 @@ services:
     ports:
       - "7880:7880"              # API + signalling (Pipecat and setup_trunk.py connect here)
       - "7881:7881"              # WebRTC over TCP (fallback)
-      - "50000-50100:50000-50100/udp"  # WebRTC media
+      - "${RTC_PORT_START:-50000}-${RTC_PORT_END:-50100}:${RTC_PORT_START:-50000}-${RTC_PORT_END:-50100}/udp"  # WebRTC media
     extra_hosts:
       - "host.docker.internal:host-gateway"  # Linux Docker: reach Pipecat on the host
     depends_on:
@@ -57,7 +57,7 @@ services:
         redis:
           address: ${REDIS_ADDRESS:-redis:6379}
         sip_port: 5060
-        rtp_port: 10000-10100
+        rtp_port: ${RTP_PORT_START:-10000}-${RTP_PORT_END:-10100}
         nat_1_to_1_ip: ${GATEWAY_IP}
         health_port: 8080
         logging:
@@ -65,7 +65,7 @@ services:
     ports:
       - "5060:5060/udp"          # SIP signalling from CUBE (UDP; TCP below; TLS 5061 needs certs, README)
       - "5060:5060/tcp"
-      - "10000-10100:10000-10100/udp"  # RTP audio (about 50 calls at once; widen for more)
+      - "${RTP_PORT_START:-10000}-${RTP_PORT_END:-10100}:${RTP_PORT_START:-10000}-${RTP_PORT_END:-10100}/udp"  # RTP audio (about 50 calls at once with the defaults)
     depends_on:
       - redis
       - livekit
