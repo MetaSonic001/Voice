@@ -6,7 +6,7 @@ depends only on audio before it, exactly as in a live call.
 
     hush:    a Python 3.11 env with torch (CPU), deepfilterlib 0.5.6 and Hush's model code + checkpoint
              python filter_offline.py hush --hush-src <dir with model/> --ckpt <model_best.ckpt>
-    rnnoise: pipecat/.venv/Scripts/python filter_offline.py rnnoise      (Pipecat's own RNNoiseFilter)
+    rnnoise: brain/.venv/Scripts/python filter_offline.py rnnoise      (Pipecat's own RNNoiseFilter)
 
 Also writes quality numbers: SI-SDR of the caller's speech before and after (higher = cleaner; needs the clean
 reference, which we have because the bench mixes the noise in itself), and how much a noise-only clip is reduced.

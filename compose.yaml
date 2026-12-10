@@ -1,12 +1,13 @@
-# Local development with Docker Desktop: Postgres with pgvector, the brain, the Pipecat voice service and the test UI.
+# Local development with Docker Desktop: Postgres with pgvector, the brain (with the Pipecat voice engine inside it,
+# ADR 0038) and the test UI.
 # (AWS does not use this file: EKS uses deploy/eks/, see deploy/README.md.)
 #
 # Once: copy .env.example to .env (next to this file) and set PG_PASSWORD. brain/.env holds the brain's own settings.
 #   docker compose up -d db              only the database (for running the brain and UI normally, without Docker)
 #   docker compose up -d --no-build      development stack using existing images; UI :3000, API :8000/api
 # Source edits hot-reload. Rebuild only when dependencies or Dockerfiles change.
-#   docker compose up -d --build         database + brain + Pipecat + UI: UI on http://localhost:3000, API on
-#                                        http://localhost:8000/api, Pipecat on http://localhost:8100
+#   docker compose up -d --build         database + brain (with Pipecat) + UI: UI on http://localhost:3000, API on
+#                                        http://localhost:8000/api (Pipecat's calls: /api/v1/pipecat)
 #   docker compose --profile test run --rm voicetest      compare the three voice set-ups on the recorded calls
 #                                        (voicetest/README.md); results on the UI's /voicetest page
 #   docker compose -f compose.yaml -f compose.gpu.yaml up -d --build    the same with the NVIDIA GPU (reranker on)
@@ -46,22 +47,31 @@ services:
       args:
         SEARCH_MODELS: "0"  # the models come from brain/models (mounted below), so the image doesn't download 4.5 GB
     env_file: brain/.env    # Groq / Sarvam keys and other settings; the lines below override it
-    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "/app/app", "--reload-dir", "/app/content"]
+    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "/app/app", "--reload-dir", "/app/pipecat_agent", "--reload-dir", "/app/content"]
     environment:
       WATCHFILES_FORCE_POLLING: "true"
       DATABASE_URL: postgresql://au:${PG_PASSWORD_URLENCODED:-${PG_PASSWORD}}@db:5432/au_voice
       CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
       BANK_DATA_FILE: /app/seed/Inbound_Voice_Agent_Dummy_Data.xlsx
-      # Speech: Sarvam over WebSockets (realtime STT, WebSocket TTS), the same sockets the Pipecat service uses.
+      # Speech: Sarvam over WebSockets (realtime STT, WebSocket TTS), the same sockets the Pipecat engine uses.
       # Override here or in the .env next to this file (e.g. STT_PROVIDER=groq TTS_PROVIDER=edge for a free test).
       STT_PROVIDER: ${STT_PROVIDER:-sarvam_realtime}
       TTS_PROVIDER: ${TTS_PROVIDER:-sarvam_ws}
+      # Phone calls through the media gateway (gateway/, started on its own): on only when LIVEKIT_API_KEY and
+      # LIVEKIT_API_SECRET are in brain/.env. The gateway's webhook reaches the brain on port 8000.
+      LIVEKIT_URL: ${PIPECAT_GATEWAY_URL:-ws://host.docker.internal:7880}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # the gateway on this machine (Docker Desktop has it already)
     ports:
       - "127.0.0.1:8000:8000"
+    # Browser calls through Pipecat use WebRTC (audio over UDP). The container's own address isn't reachable from
+    # Windows, so the connection relies on the browser reaching it back through Docker's NAT, which works with the
+    # microphone allowed (brain/pipecat_agent/README.md "Docker").
     volumes:
       - ./brain/models:/app/models:ro
       - ./brain/data:/app/data
       - ./brain/app:/app/app:ro
+      - ./brain/pipecat_agent:/app/pipecat_agent:ro
       - ./brain/content:/app/content:ro
     depends_on:
       db:
@@ -86,43 +96,18 @@ services:
     depends_on:
       - brain
 
-  pipecat:
-    build:
-      context: .
-      dockerfile: pipecat/Dockerfile
-      secrets: [corporate_ca] 
-    env_file:
-      - brain/.env
-      - path: pipecat/.env
-        required: false
-    environment:
-      PIPECAT_BRAIN_URL: http://brain:8000
-      PIPECAT_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
-      STT_PROVIDER: ${STT_PROVIDER:-sarvam_realtime}  # read as "sarvam" (the realtime socket) by this service
-      PIPECAT_TURN_MODE: ${PIPECAT_TURN_MODE:-smart_turn}  # the browser page and voicetest can pick per call
-      # Phone calls through the media gateway (gateway/, started on its own). On only when LIVEKIT_API_KEY and
-      # LIVEKIT_API_SECRET are also in brain/.env; the gateway's webhook reaches this service on port 8100.
-      LIVEKIT_URL: ${PIPECAT_GATEWAY_URL:-ws://host.docker.internal:7880}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"  # the gateway on this machine (Docker Desktop has it already)
-    ports:
-      - "127.0.0.1:8100:8100"
-    depends_on:
-      - brain
-    # Browser calls use WebRTC (audio over UDP). The container's own address isn't reachable from Windows, so the
-    # connection relies on the browser reaching it back through Docker's NAT, which works with the microphone allowed.
-    # If the /pipecat page never connects, see pipecat/README.md "Docker". The voicetest runner below is on the same
-    # Docker network, so its calls always connect.
-
   voicetest:  # the engine comparison (voicetest/): only with --profile test, runs once and exits
     profiles: ["test"]
     build:
       context: .
-      dockerfile: pipecat/Dockerfile  # the same audio and WebRTC packages
+      dockerfile: brain/Dockerfile  # the brain image has the audio and WebRTC packages (Pipecat is inside it)
+      secrets: [corporate_ca]
+      args:
+        SEARCH_MODELS: "0"
     env_file: brain/.env
     environment:
       VOICETEST_BRAIN: http://brain:8000
-      VOICETEST_PIPECAT: http://pipecat:8100
+      VOICETEST_PIPECAT: http://brain:8000/api/v1/pipecat
       VOICETEST_RESULTS: /results
     volumes:
       - ./voicetest:/voicetest        # the recordings you made, the call scripts, the runner
@@ -133,7 +118,6 @@ services:
     command: []   # e.g. docker compose --profile test run --rm voicetest --repeat 3 --note "first office run"
     depends_on:
       - brain
-      - pipecat
 
 volumes:
   pgdata:

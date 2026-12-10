@@ -1,7 +1,7 @@
 """Phone calls: the media gateway (gateway/: LiveKit server + LiveKit SIP) brings each call in as a LiveKit room.
 
     Cisco CUBE --SIP + RTP (G.711)--> LiveKit SIP --> a LiveKit room per call
-    LiveKit server --webhook "participant_joined" (a SIP caller)--> POST /api/v1/livekit/webhook (this service)
+    LiveKit server --webhook "participant_joined" (a SIP caller)--> POST /api/v1/pipecat/livekit/webhook (the brain)
     this service joins the room as the agent (LiveKitTransport) and runs the same pipeline as a browser call,
     with the same brain link (WS /api/v1/voice/link). When either side ends the call, the room is deleted, which
     hangs up the phone line (LiveKit SIP sends the BYE to CUBE).
@@ -24,10 +24,10 @@ from loguru import logger
 from pipecat.transports.livekit.transport import LiveKitParams, LiveKitTransport
 from pipecat.workers.runner import WorkerRunner
 
-from voice_agent.brain_link import BrainLink, BrainUnavailable
-from voice_agent.config import Settings
-from voice_agent.mixer import CallMixer
-from voice_agent.pipeline import build, make_filter
+from pipecat_agent.brain_link import BrainLink, BrainUnavailable
+from pipecat_agent.config import Settings
+from pipecat_agent.mixer import CallMixer
+from pipecat_agent.pipeline import build, make_filter
 
 AGENT_IDENTITY = "au-voice-agent"
 
@@ -85,7 +85,7 @@ def make_router(calls: dict, tasks: set, settings: Settings, modes) -> APIRouter
     (MAX_LIVE_CALLS) count browser and phone calls together. `modes` describes a call's settings for /health."""
     router = APIRouter()
 
-    @router.post("/api/v1/livekit/webhook")
+    @router.post("/livekit/webhook")
     async def webhook(request: Request):
         s = settings
         if not enabled(s):

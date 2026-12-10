@@ -31,7 +31,7 @@ class HushFilter(BaseAudioFilter):
     def __init__(self, lib_path: str, model_path: str, attenuation_db: float = 100.0):
         if not lib_path or not model_path or not Path(lib_path).exists() or not Path(model_path).exists():
             raise HushUnavailable("PIPECAT_NOISE_FILTER=hush needs PIPECAT_HUSH_LIB (the reviewed Weya NC library) and "
-                                  "PIPECAT_HUSH_MODEL (the ONNX bundle). See voice_agent/hush.py.")
+                                  "PIPECAT_HUSH_MODEL (the ONNX bundle). See pipecat_agent/hush.py.")
         self._lib = ctypes.CDLL(lib_path)
         self._lib.weya_nc_model_load_from_path.restype = ctypes.c_void_p
         self._lib.weya_nc_session_create.restype = ctypes.c_void_p

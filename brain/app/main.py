@@ -40,6 +40,8 @@ def create_app(container: Container | None = None) -> FastAPI:
                 if catalogue.live()["canary"]:
                     asyncio.create_task(c.voice.phrases.warm(catalogue.live()["canary"]))
         yield
+        if app.state.pipecat_shutdown:  # end the Pipecat engine's live calls before the brain they talk to goes
+            await app.state.pipecat_shutdown()
         if warm and not warm.done():
             warm.cancel()
         if container is None:  # tests manage their own container
@@ -93,10 +95,26 @@ def create_app(container: Container | None = None) -> FastAPI:
         from app.api import voice  # imports audio libraries only when voice is on
 
         app.include_router(voice.router, prefix=API_PREFIX)
-    from app.api import voice_link  # calls carried by the Pipecat service (pipecat/); needs no audio libraries here
+    from app.api import voice_link  # calls carried by the Pipecat engine: its side of the brain link
 
     app.include_router(voice_link.router, prefix=API_PREFIX)
+    app.state.pipecat_shutdown = _include_pipecat(app) if settings.pipecat_in_brain else None
     return app
+
+
+def _include_pipecat(app: FastAPI):
+    """The Pipecat voice engine (pipecat_agent/, ADR 0038): browser and phone calls, in this same process. It reaches
+    the conversation only through the brain link above, like any other engine. If it cannot load (its packages are
+    missing or broken), the brain still starts: the console then falls back to the built-in engine (VOICE_ENGINE).
+    PIPECAT_IN_BRAIN=false: not loaded here; it runs as its own container (`python -m pipecat_agent`)."""
+    try:
+        from pipecat_agent.server import router, shutdown
+    except Exception as e:  # noqa: BLE001 - any import failure: run without it rather than not at all
+        logger.warning("pipecat engine not loaded; calls use the built-in engine",
+                       extra={"data": {"error": f"{type(e).__name__}: {e}"}})
+        return None
+    app.include_router(router, prefix=API_PREFIX)
+    return shutdown
 
 
 API_PREFIX = "/api"

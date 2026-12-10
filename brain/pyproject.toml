@@ -27,6 +27,9 @@ dependencies = [
     "cryptography>=44",  # recordings encrypted at rest (AES-256-GCM); PyCA, already installed with pdfplumber
     "onnxruntime>=1.20",  # SEARCH_RUNTIME=onnx: the search models on a CPU (Microsoft ONNX Runtime; ADR 0029)
     "truststore>=0.10",  # USE_SYSTEM_CERTS=true: HTTPS trusts the OS certificate store (pure Python, no DLL; used by pip)
+    # The Pipecat voice engine (pipecat_agent/, ADR 0038), in this same process. protobuf below 7: pipecat-ai needs it.
+    "pipecat-ai[sarvam,silero,webrtc,websocket,groq,livekit]>=1.17,<1.18",
+    "protobuf>=5.29.6,<7",
 ]
 
 [project.scripts]
@@ -41,10 +44,11 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["app"]
+packages = ["app", "pipecat_agent"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
+pythonpath = ["."]  # brain/: the app and pipecat_agent packages

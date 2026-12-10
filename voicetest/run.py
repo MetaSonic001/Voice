@@ -215,7 +215,7 @@ async def pipecat_call(base: str, call: dict, caller: Caller, modes: dict, play)
         await asyncio.sleep(0.05)
     headers = {"x-api-key": _key()} if _key() else {}
     async with aiohttp.ClientSession() as http:
-        async with http.post(f"{base}/api/v1/offer", headers=headers, json={
+        async with http.post(f"{base}/offer", headers=headers, json={
                 "sdp": pc.localDescription.sdp, "type": "offer",
                 "request_data": {"caller_number": call["caller"], "language": call["lang"], "modes": modes}}) as r:
             answer = await r.json()
@@ -517,7 +517,7 @@ async def main() -> None:
     p.add_argument("--calls", default="", help="e.g. C01,C05 (default: every call whose clips exist)")
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--brain", default=os.environ.get("VOICETEST_BRAIN", "http://127.0.0.1:8000"))
-    p.add_argument("--pipecat", default=os.environ.get("VOICETEST_PIPECAT", "http://127.0.0.1:8100"))
+    p.add_argument("--pipecat", default=os.environ.get("VOICETEST_PIPECAT", "http://127.0.0.1:8000/api/v1/pipecat"))
     p.add_argument("--pipecat-modes", default="", help="extra Pipecat modes for every Pipecat variant, e.g. noise_filter=rnnoise")
     p.add_argument("--tag", default="")
     p.add_argument("--note", default="", help="a line shown with the run on the page (what you changed)")

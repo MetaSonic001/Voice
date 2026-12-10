@@ -1,4 +1,4 @@
-// A live call through the Pipecat voice service (pipecat/, port 8100), over plain browser WebRTC.
+// A live call through the Pipecat voice engine (served by the brain under /api/v1/pipecat), over plain browser WebRTC.
 //
 // Unlike the built-in engine's WebSocket call (live-call.ts), audio travels as a real WebRTC media stream:
 // - the microphone goes out with the browser's own echo cancellation, noise suppression and gain control, and
@@ -7,12 +7,14 @@
 // - Opus, jitter buffering and packet-loss handling come from WebRTC itself;
 // - a data channel carries the events (transcripts, agent text, keypad, barge-in checks, timings) and our
 //   messages to the service (keypad code, typed text, hang-up).
-// No client library: RTCPeerConnection + one POST with the offer. NEXT_PUBLIC_PIPECAT_URL is the service address.
+// No client library: RTCPeerConnection + one POST with the offer. The engine lives in the brain, at the same address as the API.
+
+import { API } from "./api";
 
 export type PipecatEvent = { type: string; [key: string]: unknown };
 export type PipecatModes = { turn_mode?: string; barge_in?: string; noise_filter?: string; stt_provider?: string };
 
-const PIPECAT_URL = (process.env.NEXT_PUBLIC_PIPECAT_URL ?? "http://127.0.0.1:8100").replace(/\/+$/, "");
+const PIPECAT_URL = `${API}/v1/pipecat`;
 
 export async function pipecatHealth(): Promise<{ status: string; modes: Record<string, unknown>; live_calls: number } | null> {
   try {
@@ -77,7 +79,7 @@ export class PipecatCall {
 
     await pc.setLocalDescription(await pc.createOffer());
     await waitForIce(pc);
-    const r = await fetch(`${PIPECAT_URL}/api/v1/offer`, {
+    const r = await fetch(`${PIPECAT_URL}/offer`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

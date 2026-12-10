@@ -1,0 +1,5 @@
+[
+  {"op": "add", "path": "/spec/rules/0/http/paths/0",
+   "value": {"path": "/api/v1/pipecat", "pathType": "Prefix",
+             "backend": {"service": {"name": "au-brain", "port": {"number": 8100}}}}}
+]

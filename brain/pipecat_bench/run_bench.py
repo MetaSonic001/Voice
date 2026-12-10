@@ -1,7 +1,7 @@
 """Run the bench scenarios through one voice engine, in real time, and save the scored results.
 
-    brain/.venv/Scripts/python   pipecat/bench/run_bench.py builtin
-    pipecat/.venv/Scripts/python pipecat/bench/run_bench.py pipecat --turn smart_turn --barge classify [--filter none]
+    brain/.venv/Scripts/python brain/pipecat_bench/run_bench.py builtin
+    brain/.venv/Scripts/python brain/pipecat_bench/run_bench.py pipecat --turn smart_turn --barge classify [--filter none]
 
 Each engine runs in its own Python environment (they can't share one: Pipecat needs protobuf < 7, the brain pins 7).
 Both get: real Silero VAD on real speech, the same perfect recogniser (scenarios.oracle, 150 ms "STT time"), the
@@ -150,11 +150,11 @@ async def run_builtin(scenarios, out: list, flt: str = "none"):
 # ───────── Pipecat engine (pipecat venv) ─────────
 
 async def run_pipecat(scenarios, out: list, turn: str, barge: str, flt: str, st_stop: int = 0):
-    sys.path.insert(0, str(ROOT / "pipecat"))
-    from voice_agent import logs
-    from voice_agent.config import load
-    from voice_agent.pipeline import make_filter
-    from voice_agent.testing import FakeLink, PipecatHarness, ScriptSTT
+    sys.path.insert(0, str(ROOT / "brain"))
+    from pipecat_agent import logs
+    from pipecat_agent.config import load
+    from pipecat_agent.pipeline import make_filter
+    from pipecat_agent.testing import FakeLink, PipecatHarness, ScriptSTT
 
     logs.setup("ERROR")
     for s in scenarios:

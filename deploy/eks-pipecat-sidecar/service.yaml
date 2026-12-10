@@ -1,0 +1,9 @@
+# The pod's second port, for the load balancer's /api/v1/pipecat rule.
+apiVersion: v1
+kind: Service
+metadata:
+  name: au-brain
+  namespace: au-voice
+spec:
+  ports:
+    - {name: pipecat, port: 8100, targetPort: pipecat}

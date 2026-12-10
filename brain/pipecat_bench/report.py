@@ -1,6 +1,6 @@
 """Summarise bench results (bench/results/bench_*.json) into one Markdown table per scenario group.
 
-    python pipecat/bench/report.py > pipecat/bench/results/summary.md
+    python brain/pipecat_bench/report.py > brain/pipecat_bench/results/summary.md
 """
 
 import json

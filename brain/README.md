@@ -12,7 +12,7 @@ Two ways to run it:
 |---|---|---|
 | **Brain only** (RAG bot, text) | `VOICE_ENABLED=false` | documents, `/api/v1/ask`, evals. No voice models or routes. |
 | **Brain + voice** (default) | `VOICE_ENABLED=true` | everything above + `/api/v1/voice/*` (REST + live WebSocket call) |
-| **Brain + Pipecat voice** (default engine) | either; `VOICE_ENGINE=pipecat` | `WS /api/v1/voice/link` is always on: the Pipecat voice service (`pipecat/`) carries the audio, the brain keeps all the logic. With `VOICE_ENABLED=false` it is the only voice engine. The Test console's live call uses Pipecat when `VOICE_ENGINE=pipecat` (default) and the service is up, else the built-in engine; `VOICE_ENGINE=builtin` goes back to our own engine. See `pipecat/README.md` |
+| **Brain + Pipecat voice** (default engine) | either; `VOICE_ENGINE=pipecat` | The Pipecat engine (`pipecat_agent/`, inside this process, routes under `/api/v1/pipecat`, ADR 0038) carries the audio over `WS /api/v1/voice/link` (loopback); the conversation keeps all the logic. With `VOICE_ENABLED=false` it is the only voice engine. The Test console's live call uses Pipecat when `VOICE_ENGINE=pipecat` (default) and the engine loaded, else the built-in engine; `VOICE_ENGINE=builtin` goes back to our own engine. See `pipecat_agent/README.md` |
 
 ## What it does
 
@@ -146,7 +146,7 @@ curl -X POST localhost:8000/api/v1/auth/verify -H "content-type: application/jso
 | Verification | `POST /api/v1/auth/verify` · `POST /api/v1/auth/resend` · `GET /api/v1/auth/{session_id}` · `POST /api/v1/auth/end` · `GET /api/v1/demo/callers` (dev) |
 | Traces | `GET /api/v1/traces[?outcome=refused]` · `GET /api/v1/traces/{id}` · `POST /api/v1/traces/{id}/feedback` (correct / wrong, from testing) |
 | Voice | `GET /api/v1/voice/providers` · `POST /api/v1/voice/stt` · `POST /api/v1/voice/tts` · `POST /api/v1/voice/turn` · `WS /api/v1/voice/stream` |
-| Pipecat link | `WS /api/v1/voice/link`: one per call from the Pipecat service (turns, keypad code, phrases, audit events, recording audio, desk). Protocol in `app/api/voice_link.py` |
+| Pipecat link | `WS /api/v1/voice/link`: one per call from the Pipecat engine (turns, keypad code, phrases, audit events, recording audio, desk). Protocol in `app/api/voice_link.py` |
 | Ops | `GET /health` · `GET /health/ready` · `GET /metrics` · `GET /api/v1/stats` |
 
 `POST /api/v1/ask` returns:

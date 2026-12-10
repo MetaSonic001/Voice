@@ -1,8 +1,8 @@
-"""Settings for the Pipecat voice service.
+"""Settings for the Pipecat voice engine (served by the brain, ADR 0038).
 
-Read in this order (later wins): `brain/.env` (the one place API keys live, AGENTS.md), `pipecat/.env`, then the
+Read in this order (later wins): `brain/.env` (the one settings file, where the API keys live, AGENTS.md), then the
 process environment. Names shared with the brain (SARVAM_API_KEY, STT_PROVIDER, END_SILENCE_MS...) mean the same
-thing, so both voice engines are tuned from one file. Names starting PIPECAT_ are only for this service.
+thing, so both voice engines are tuned from one file. Names starting PIPECAT_ are only for this engine.
 """
 
 import os
@@ -12,27 +12,27 @@ from pathlib import Path
 from dotenv import dotenv_values
 from pydantic import BaseModel, SecretStr
 
-PIPECAT_DIR = Path(__file__).resolve().parents[1]
-REPO_DIR = PIPECAT_DIR.parent
+BRAIN_DIR = Path(__file__).resolve().parents[1]
 
 V4_SPEAKERS = "en:ishita_en_customer,hi:ishita_hi_banking,hinglish:ishita_enhi_customer"  # same as the brain's default
 
 
 def _env() -> dict[str, str]:
     values: dict[str, str] = {}
-    for path in (REPO_DIR / "brain" / ".env", PIPECAT_DIR / ".env"):
-        if path.exists():
-            values.update({k.upper(): v for k, v in dotenv_values(path).items() if v is not None})
+    path = BRAIN_DIR / ".env"
+    if path.exists():
+        values.update({k.upper(): v for k, v in dotenv_values(path).items() if v is not None})
     values.update({k.upper(): v for k, v in os.environ.items()})
     return values
 
 
 class Settings(BaseModel):
-    # where the brain is and how to reach it
+    # the brain link: the brain's own address (same process or the brain container in the same pod: loopback)
     brain_url: str = "http://127.0.0.1:8000"
+    # only when it runs on its own (`python -m pipecat_agent`: a second container in the brain's pod, ADR 0038)
     host: str = "127.0.0.1"
     port: int = 8100
-    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"  # "" when the UI is on the same address
     max_live_calls: int = 9
 
     # speech providers (default: whatever the brain uses)
@@ -98,7 +98,7 @@ class Settings(BaseModel):
 
 _FIELDS = {
     "brain_url": "PIPECAT_BRAIN_URL", "host": "PIPECAT_HOST", "port": "PIPECAT_PORT",
-    "cors_origins": "PIPECAT_CORS_ORIGINS", "max_live_calls": "MAX_LIVE_CALLS",
+    "cors_origins": ("PIPECAT_CORS_ORIGINS", "CORS_ORIGINS"), "max_live_calls": "MAX_LIVE_CALLS",
     "stt_provider": ("PIPECAT_STT", "STT_PROVIDER"), "tts_provider": ("PIPECAT_TTS", "TTS_PROVIDER"),
     "turn_mode": "PIPECAT_TURN_MODE", "barge_in": "PIPECAT_BARGE_IN", "noise_filter": "PIPECAT_NOISE_FILTER",
     "incomplete_rule": "PIPECAT_INCOMPLETE_RULE", "smart_turn_stop_ms": "PIPECAT_SMART_TURN_STOP_MS", "hush_lib_path": "PIPECAT_HUSH_LIB", "hush_model_path": "PIPECAT_HUSH_MODEL",

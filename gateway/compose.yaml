@@ -36,7 +36,7 @@ services:
         webhook:
           api_key: ${LIVEKIT_API_KEY}
           urls:
-            - ${PIPECAT_WEBHOOK_URL:-http://host.docker.internal:8100/api/v1/livekit/webhook}
+            - ${PIPECAT_WEBHOOK_URL:-http://host.docker.internal:8000/api/v1/pipecat/livekit/webhook}
     ports:
       - "7880:7880"              # API + signalling (Pipecat and setup_trunk.py connect here)
       - "7881:7881"              # WebRTC over TCP (fallback)

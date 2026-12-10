@@ -6,13 +6,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from voice_agent import rules
-from voice_agent.config import load
-from voice_agent.logs import redact
-from voice_agent.mixer import CallMixer
-from voice_agent.testing import tone
+from pipecat_agent import rules
+from pipecat_agent.config import load
+from pipecat_agent.logs import redact
+from pipecat_agent.mixer import CallMixer
+from pipecat_agent.testing import tone
 
-BRAIN_RULES = Path(__file__).resolve().parents[2] / "brain" / "app" / "voice" / "turntaking.py"
+BRAIN_RULES = Path(__file__).resolve().parents[2] / "app" / "voice" / "turntaking.py"  # brain/app: the built-in engine
 
 
 @pytest.mark.skipif(not BRAIN_RULES.exists(), reason="the built-in engine was removed")
@@ -67,7 +67,7 @@ def test_settings_fall_back_safely():
 
 
 def test_same_sarvam_sockets_and_names_as_the_brain():
-    from voice_agent.pipeline import make_stt, make_turn_strategies
+    from pipecat_agent.pipeline import make_stt, make_turn_strategies
 
     s = load(stt_provider="sarvam_realtime", tts_provider="sarvam_ws", sarvam_api_key="k", turn_mode="smart_turn")
     assert (s.stt_provider, s.tts_provider, s.sarvam_stt_model) == ("sarvam", "sarvam", "saaras:v4")
@@ -86,7 +86,7 @@ def test_same_sarvam_sockets_and_names_as_the_brain():
 def test_silero_stays_as_a_sensor_with_sarvam_vad():
     import inspect
 
-    from voice_agent import pipeline
+    from pipecat_agent import pipeline
 
     source = inspect.getsource(pipeline.build)
     assert "VADProcessor(" in source and 'if s.turn_mode != "sarvam_vad"' not in source

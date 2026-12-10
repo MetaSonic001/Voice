@@ -1,9 +1,16 @@
-"""The Pipecat voice service: a small FastAPI app on port 8100 (PIPECAT_PORT).
+"""The Pipecat voice engine's endpoints (ADR 0038). Two ways to serve them, the same paths either way:
+- inside the brain (default): app/main.py includes this router under /api;
+- on its own, as a second container in the brain's pod (`python -m pipecat_agent`, standalone.py, port 8100), with
+  PIPECAT_IN_BRAIN=false on the brain and the load balancer sending /api/v1/pipecat/* to port 8100.
 
-    GET   /health              liveness, live calls, the modes in use
-    POST  /api/v1/offer        a browser call: WebRTC offer (SDP) + call details -> answer. Starts the call.
-    PATCH /api/v1/offer        late ICE candidates (trickle), if the browser sends them
-    POST  /api/v1/livekit/webhook   a phone call from the media gateway (gateway/, phone.py); on when LIVEKIT_URL is set
+
+    GET   /api/v1/pipecat/health           liveness, live calls, the modes in use
+    POST  /api/v1/pipecat/offer            a browser call: WebRTC offer (SDP) + call details -> answer. Starts the call.
+    PATCH /api/v1/pipecat/offer            late ICE candidates (trickle), if the browser sends them
+    POST  /api/v1/pipecat/livekit/webhook  a phone call from the media gateway (gateway/, phone.py); on when LIVEKIT_URL is set
+
+Either way the engine reaches the brain's conversation only through the brain link (WS /api/v1/voice/link, on
+loopback): nothing here imports the brain's code.
 
 The browser talks to this service over WebRTC (SmallWebRTCTransport: audio both ways plus a data channel for
 events, keypad codes and typed text). WebRTC gives the browser's own echo cancellation, noise suppression and
@@ -17,8 +24,7 @@ LiveKitTransport and runs the same pipeline (phone.py, ADR 0037). Browser and ph
 import asyncio
 import time
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import APIRouter, HTTPException, Request
 from loguru import logger
 from pipecat.transports.base_transport import TransportParams
 from pipecat.transports.smallwebrtc.request_handler import (
@@ -29,26 +35,22 @@ from pipecat.transports.smallwebrtc.request_handler import (
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 from pipecat.workers.runner import WorkerRunner
 
-from voice_agent import logs, phone
-from voice_agent.brain_link import BrainLink, BrainUnavailable
-from voice_agent.config import get_settings, load
-from voice_agent.mixer import CallMixer
-from voice_agent.pipeline import build, make_filter
+from pipecat_agent import logs, phone
+from pipecat_agent.brain_link import BrainLink, BrainUnavailable
+from pipecat_agent.config import get_settings, load
+from pipecat_agent.mixer import CallMixer
+from pipecat_agent.pipeline import build, make_filter
 
 settings = get_settings()
-logs.setup(settings.log_level)
-if settings.use_system_certs:  # before any HTTPS / WSS client exists (Sarvam, Groq): the office proxy's certificates
-    import truststore
-
-    truststore.inject_into_ssl()
-app = FastAPI(title="AU voice agent - Pipecat voice service")
-app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()],
-                   allow_methods=["GET", "POST", "PATCH"], allow_headers=["content-type"])
+logs.setup(settings.log_level)  # Pipecat logs through loguru; the brain's own logs are unchanged
+# The office proxy's certificates (USE_SYSTEM_CERTS): the brain injects truststore at start, before any call opens a
+# Sarvam or Groq socket. CORS for the test UI: the brain's own middleware (CORS_ORIGINS) covers these routes too.
+router = APIRouter(prefix="/v1/pipecat", tags=["pipecat"])
 handler = SmallWebRTCRequestHandler()
 CALLS: dict[str, dict] = {}  # pc_id -> {"task", "turn_taker", "started"}
 _tasks: set[asyncio.Task] = set()
 
-app.include_router(phone.make_router(CALLS, _tasks, settings, lambda s: _modes(s)))
+router.include_router(phone.make_router(CALLS, _tasks, settings, lambda s: _modes(s)))
 
 CHOICES = {"turn_mode": ("smart_turn", "silence", "sarvam_vad"), "barge_in": ("classify", "pipecat"),
            "noise_filter": ("none", "rnnoise", "hush", "krisp"), "stt_provider": ("sarvam", "sarvam_http", "groq")}
@@ -59,13 +61,13 @@ def _modes(s) -> dict:
             "tts": f"{s.tts_provider}:{s.sarvam_tts_model}", "incomplete_rule": s.incomplete_rule}
 
 
-@app.get("/health")
+@router.get("/health")
 def health():
     return {"status": "ok", "engine": "pipecat", "live_calls": len(CALLS), "max_live_calls": settings.max_live_calls,
             "modes": _modes(settings), "brain": settings.brain_url, "phone_calls": phone.enabled(settings)}
 
 
-@app.post("/api/v1/offer")
+@router.post("/offer")
 async def offer(request: Request):
     body = await request.json()
     if not isinstance(body, dict) or not body.get("sdp") or body.get("type") != "offer":
@@ -141,7 +143,7 @@ async def _no_new_call(connection):
     return None
 
 
-@app.patch("/api/v1/offer")
+@router.patch("/offer")
 async def ice(request: Request):
     body = await request.json()
     await handler.handle_patch_request(SmallWebRTCPatchRequest(
@@ -156,6 +158,8 @@ def _candidate(c: dict):
                         sdp_mline_index=int(c.get("sdp_mline_index", c.get("sdpMLineIndex", 0)) or 0))
 
 
-@app.on_event("shutdown")
-async def shutdown():
+async def shutdown() -> None:
+    """Called by the brain's lifespan when it stops: end the live calls and close the WebRTC connections."""
+    for call in list(CALLS.values()):
+        call["task"].cancel()
     await handler.close()

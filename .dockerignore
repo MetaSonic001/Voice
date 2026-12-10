@@ -1,7 +1,6 @@
 # The images build from the repository root:
 #   docker build -f brain/Dockerfile   -t au-brain .
 #   docker build -f ui/Dockerfile      -t au-ui .
-#   docker build -f pipecat/Dockerfile -t au-pipecat .
 # Everything is excluded, then only what the images need is let back in.
 *
 
@@ -9,6 +8,7 @@
 !brain/pyproject.toml
 !brain/requirements.txt
 !brain/app/
+!brain/pipecat_agent/
 !brain/scripts/
 !brain/seed/
 !brain/content/
@@ -17,11 +17,6 @@ brain/evals/cache/
 brain/evals/reports/
 # dummy data for the embedded mock bank (read only, never modified)
 !Sample Questions/Inbound_Voice_Agent_Dummy_Data.xlsx
-
-# ── pipecat (voice service, and the voicetest runner: voicetest/ is mounted, not copied) ──
-!pipecat/requirements.txt
-!pipecat/requirements-lock.txt
-!pipecat/voice_agent/
 
 # ── ui ──
 !ui/package.json

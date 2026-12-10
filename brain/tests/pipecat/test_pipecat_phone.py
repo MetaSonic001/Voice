@@ -14,8 +14,8 @@ from fastapi.testclient import TestClient
 from google.protobuf.json_format import MessageToJson
 from livekit import api
 
-from voice_agent import logs, phone
-from voice_agent.config import load
+from pipecat_agent import logs, phone
+from pipecat_agent.config import load
 
 KEY, SECRET = "testkey", "a-test-secret-that-is-long-enough-1234"
 
@@ -51,7 +51,7 @@ def service(monkeypatch):
 
 
 def _post(client, body, auth):
-    r = client.post("/api/v1/livekit/webhook", content=body, headers={"authorization": auth,
+    r = client.post("/livekit/webhook", content=body, headers={"authorization": auth,
                                                                         "content-type": "application/webhook+json"})
     return r
 
@@ -100,7 +100,7 @@ def test_off_without_a_gateway_or_its_keys(kw):
     app = FastAPI()
     app.include_router(phone.make_router({}, set(), s, lambda s: {}))
     with TestClient(app) as client:
-        assert client.post("/api/v1/livekit/webhook", content="{}").status_code == 404
+        assert client.post("/livekit/webhook", content="{}").status_code == 404
 
 
 @pytest.mark.parametrize("raw,expected", [("+919000000101", "9000000101"), ("09000000101", "9000000101"),
@@ -143,9 +143,9 @@ def test_the_call_pipeline_builds_on_the_livekit_transport():
     build it: the transport connects when the pipeline starts)."""
     from pipecat.transports.livekit.transport import LiveKitParams, LiveKitTransport
 
-    from voice_agent.mixer import CallMixer
-    from voice_agent.pipeline import build, make_filter
-    from voice_agent.testing import FakeLink
+    from pipecat_agent.mixer import CallMixer
+    from pipecat_agent.pipeline import build, make_filter
+    from pipecat_agent.testing import FakeLink
 
     async def go():
         s = load(livekit_url="ws://gateway:7880", livekit_api_key=KEY, livekit_api_secret=SECRET, noise_filter="none")

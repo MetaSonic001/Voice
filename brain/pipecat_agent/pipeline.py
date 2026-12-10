@@ -29,9 +29,9 @@ from pipecat.turns.user_stop import (
 from pipecat.turns.user_turn_processor import UserTurnProcessor
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
-from voice_agent.assets import hint_for, terms_for
-from voice_agent.config import Settings
-from voice_agent.turn_taker import TurnTaker
+from pipecat_agent.assets import hint_for, terms_for
+from pipecat_agent.config import Settings
+from pipecat_agent.turn_taker import TurnTaker
 
 VAD_STOP_SECS = 0.2  # Pipecat's recommended Silero stop time with turn strategies
 TTS_LANG = {"en": Language.EN_IN, "hi": Language.HI_IN, "hinglish": Language.HI_IN}  # as the brain's Sarvam adapter
@@ -106,7 +106,7 @@ def make_filter(s: Settings):
 
         return RNNoiseFilter()
     if s.noise_filter == "hush":
-        from voice_agent.hush import HushFilter
+        from pipecat_agent.hush import HushFilter
 
         return HushFilter(s.hush_lib_path, s.hush_model_path)
     if s.noise_filter == "krisp":

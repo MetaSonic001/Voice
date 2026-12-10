@@ -19,7 +19,7 @@ caller ── phone network ── AU's Cisco CUBE ──SIP + RTP (G.711)──
 | `setup_trunk.py` | One-off set-up: which addresses may call in (CUBE only) and "each call gets its own room" |
 | `test_call.py` | A real SIP call with no softphone: the gateway dials itself, the agent answers, keys are pressed as DTMF; prints PASS / FAIL |
 
-The app side is `pipecat/voice_agent/phone.py`: the webhook `POST /api/v1/livekit/webhook`, then the same pipeline and
+The app side is `brain/pipecat_agent/phone.py`, inside the brain: the webhook `POST /api/v1/pipecat/livekit/webhook`, then the same pipeline and
 the same brain link as a browser call. The keypad code arrives as DTMF and goes straight to the brain's check: never
 speech-to-text, the LLM or the logs.
 
@@ -83,15 +83,15 @@ docker compose up -d --build                     # the app (database, brain, Pip
 `CUBE_ADDRESSES` changes. Keep `${PWD}`: with a relative `./gateway`, `docker compose run` mounts an empty folder)
 
 ```powershell
-docker compose run --rm --no-deps -v "${PWD}/gateway:/gateway" -w /gateway pipecat python setup_trunk.py
+docker compose run --rm --no-deps -v "${PWD}/gateway:/gateway" -w /gateway brain python setup_trunk.py
 ```
 
 **Check it**
 
-- http://localhost:8100/health shows `"phone_calls": true`.
+- http://localhost:8000/api/v1/pipecat/health shows `"phone_calls": true`.
 - A real SIP call, with no softphone (the gateway dials itself, the agent answers, the keys are sent as keypad tones):
   ```powershell
-  docker compose run --rm --no-deps -v "${PWD}/gateway:/gateway" -w /gateway pipecat python test_call.py --digits 123456
+  docker compose run --rm --no-deps -v "${PWD}/gateway:/gateway" -w /gateway brain python test_call.py --digits 123456
   ```
   It ends with `PASS`. The call is then listed on http://localhost:3000/calls (engine `pipecat`, caller
   `90•••••101`), with its recording.
@@ -110,8 +110,8 @@ docker compose run --rm --no-deps -v "${PWD}/gateway:/gateway" -w /gateway pipec
 | `403` / call rejected | The call's address isn't in `CUBE_ADDRESSES` | Add Docker's `172.16.0.0/12`, run `setup_trunk.py` again |
 | `sip request timed out` (408) | The test call was sent to `GATEWAY_IP` (`--via`): Docker Desktop doesn't reliably loop a container's UDP back to itself | Leave `--via` at its default (the SIP container's name). A softphone or CUBE calling `GATEWAY_IP` is not affected |
 | `python: can't open file '/gateway/...'` | The folder was mounted with a relative path | `-v "${PWD}/gateway:/gateway"`, from the repository root |
-| Answered, no agent audio; `docker compose logs pipecat` shows nothing about the webhook | The gateway can't reach Pipecat | `PIPECAT_WEBHOOK_URL` in `gateway\.env`; Pipecat must publish port 8100 |
-| `docker compose logs pipecat` shows `401` on `/api/v1/livekit/webhook` | Key pairs differ | Same pair in `gateway\.env` and `brain\.env`, then restart both |
+| Answered, no agent audio; `docker compose logs brain` shows nothing about the webhook | The gateway can't reach the brain | `PIPECAT_WEBHOOK_URL` in `gateway\.env`; the brain must publish port 8000 |
+| `docker compose logs brain` shows `401` on `/api/v1/pipecat/livekit/webhook` | Key pairs differ | Same pair in `gateway\.env` and `brain\.env`, then restart both |
 | `404` on the webhook | The key pair isn't in `brain\.env` | Add it, `docker compose up -d` |
 | Agent joins but no audio comes back | WebRTC can't reach `GATEWAY_IP` | Check `GATEWAY_IP` is the laptop's current IPv4 (it changes between networks), then `docker compose up -d` in `gateway` |
 
@@ -134,15 +134,15 @@ Windows or Linphone).
    ```powershell
    cd gateway
    docker compose up -d
-   ..\pipecat\.venv\Scripts\python setup_trunk.py
+   ..\brain\.venv\Scripts\python setup_trunk.py
    ```
    (Docker only: see "Office laptop" above.)
-4. Start (or restart) the Pipecat service so it reads `LIVEKIT_URL`. `http://127.0.0.1:8100/health` then shows
+4. Start (or restart) the brain so it reads `LIVEKIT_URL`. `http://127.0.0.1:8000/api/v1/pipecat/health` then shows
    `"phone_calls": true`.
 5. Check it with a real SIP call, no softphone needed (the gateway dials itself; `CUBE_ADDRESSES` must include your
    subnet and Docker's, e.g. `192.168.0.0/24,172.16.0.0/12`):
    ```powershell
-   ..\pipecat\.venv\Scripts\python test_call.py --digits 123456
+   ..\brain\.venv\Scripts\python test_call.py --digits 123456
    ```
    It prints how much of the agent's voice came back over SIP and whether the keys got a reply, then `PASS`.
 6. Or in a softphone, call `sip:1800@<GATEWAY_IP>:5060` (no account needed; it is allowed by address). The agent
@@ -197,7 +197,7 @@ Capacity: each call uses one Pipecat pipeline (Sarvam STT/TTS are remote, so thi
   i.e. the LLM).
 - Check on the first call: the keypad digits arrive as DTMF events and the tones are **not** heard in the call audio
   (or the call recording). With RFC 4733 from CUBE they should not be; if they are, CUBE is sending tones in-band.
-- Docker Desktop on Windows: RTP through Docker's port mapping and the webhook to `host.docker.internal:8100` work
+- Docker Desktop on Windows: RTP through Docker's port mapping and the webhook to `host.docker.internal:8000` work
   (tested). On a Linux server with `compose.host.yaml` neither is needed.
 - Transfer to a human agent on the Cisco side (SIP REFER, `transfer_sip_participant`) is not built. The desk hand-off
   inside the app still works.

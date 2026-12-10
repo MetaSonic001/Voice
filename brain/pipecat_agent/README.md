@@ -6,17 +6,21 @@ and the call's audio transport. **Everything else stays in the brain**, unchange
 allows, RAG and the figure check, the keypad code, the mock bank, card actions, fixed sentences and their releases,
 PII masking, the hash-chained audit, the encrypted recording, the agent desk, the post-call review and the call record.
 
+Since 10 Dec 2026 it runs **inside the brain process** (ADR 0038): this package (`brain/pipecat_agent/`) is served by
+the brain under `/api/v1/pipecat`, uses the brain's venv and `brain/.env`, and still talks to the conversation only
+over the brain link, on loopback. It imports nothing from `app/`, so it can be split out again without changes.
+
 The comparison with the built-in engine (numbers, verdict, long term): [`COMPARISON.md`](COMPARISON.md).
 
 ## How it fits
 
 ```
-Browser (Test console)   ──WebRTC audio + data channel──▶  Pipecat service :8100  ──WS /api/v1/voice/link──▶  Brain :8000
-                                                          (this folder, own venv)                          (unchanged logic)
+Browser (Test console)  ──WebRTC audio + data channel──▶  Brain :8000 /api/v1/pipecat  ──WS /api/v1/voice/link──▶  the conversation
+                                                         (this package, same process)      (loopback)            (unchanged logic)
 Built-in engine:  Browser (/ console)  ──WS /api/v1/voice/stream (PCM)──▶  Brain :8000 (brain/app/voice/)
 ```
 
-One call's pipeline (`voice_agent/pipeline.py`):
+One call's pipeline (`pipecat_agent/pipeline.py`):
 
 ```
 transport in (+ noise filter: none | RNNoise | Hush | Krisp)
@@ -29,50 +33,49 @@ transport in (+ noise filter: none | RNNoise | Hush | Krisp)
 
 | File | What |
 |---|---|
-| `voice_agent/server.py` | FastAPI: `POST /api/v1/offer` (WebRTC offer → answer, starts a call), `GET /health` |
-| `voice_agent/pipeline.py` | Builds one call's pipeline from the settings (STT, TTS, VAD, turn strategies, filter) |
-| `voice_agent/turn_taker.py` | The call's manners: barge-in check, unfinished sentences, noise, keypad, reprompts, hold, desk |
-| `voice_agent/brain_link.py` | The call's WebSocket to the brain (protocol: `brain/app/api/voice_link.py`) |
-| `voice_agent/mixer.py` | At playback time: ducking, hold music, the desk person's voice, the agent channel for the recording |
-| `voice_agent/rules.py`, `assets.py` | Copies of the brain's pure turn rules, hold music and STT vocabulary (a test keeps them identical) |
-| `voice_agent/hush.py` | Hush (Weya AI) noise and background-voice filter, via its native library (needs security review) |
-| `voice_agent/logs.py` | Loguru with redaction: numbers of 4+ digits and e-mails are masked in every line |
-| `voice_agent/testing.py` | Offline kit: bench transport, scripted STT, tone TTS, fake brain link |
-| `tests/` | 9 call-behaviour tests on the real pipeline + 5 unit tests (about 50 s) |
-| `bench/` | The side-by-side bench, the live end-to-end driver, the filter tests |
+| `pipecat_agent/server.py` | The router the brain includes: `POST /api/v1/pipecat/offer` (WebRTC offer → answer, starts a call), `GET /api/v1/pipecat/health` |
+| `pipecat_agent/pipeline.py` | Builds one call's pipeline from the settings (STT, TTS, VAD, turn strategies, filter) |
+| `pipecat_agent/turn_taker.py` | The call's manners: barge-in check, unfinished sentences, noise, keypad, reprompts, hold, desk |
+| `pipecat_agent/brain_link.py` | The call's WebSocket to the brain (protocol: `brain/app/api/voice_link.py`) |
+| `pipecat_agent/mixer.py` | At playback time: ducking, hold music, the desk person's voice, the agent channel for the recording |
+| `pipecat_agent/rules.py`, `assets.py` | Copies of the brain's pure turn rules, hold music and STT vocabulary (a test keeps them identical) |
+| `pipecat_agent/hush.py` | Hush (Weya AI) noise and background-voice filter, via its native library (needs security review) |
+| `pipecat_agent/logs.py` | Loguru with redaction: numbers of 4+ digits and e-mails are masked in every line |
+| `pipecat_agent/testing.py` | Offline kit: bench transport, scripted STT, tone TTS, fake brain link |
+| `brain/tests/pipecat/` | Call-behaviour tests on the real pipeline, phone calls, unit tests, and the engine served by the brain (run with the brain's tests) |
+| `brain/pipecat_bench/` | The side-by-side bench, the live end-to-end driver, the filter tests |
 
 ## Run it
 
-The brain must be running first (`python app.py` in `brain/`), with the new `/api/v1/voice/link` route (brain restart
-after this change).
+Nothing separate to start: `python app.py` (in `brain/`) serves the engine too. Its packages are in
+`brain/requirements.txt` (`pyproject.toml` on the office laptop). If they are missing or broken the brain still starts,
+logs `pipecat engine not loaded`, and the console falls back to the built-in engine.
 
-```powershell
-cd pipecat
-python -m venv .venv                     # office laptop: the Anaconda 3.14 python; owner's laptop: py -3.12
-.venv\Scripts\python -m pip install -r requirements-dev.txt
-.venv\Scripts\python -m voice_agent      # http://127.0.0.1:8100
-```
+**On its own** (a second container in the brain's pod on EKS, `deploy/eks-pipecat-sidecar`, or to try it on a laptop):
+set `PIPECAT_IN_BRAIN=false` for the brain, then `.venv\Scripts\python -m pipecat_agent` in `brain/` (port 8100,
+`PIPECAT_HOST` / `PIPECAT_PORT`). It serves the same `/api/v1/pipecat/...` paths plus `/health` and `/health/ready`
+(ready = the brain answers), and reaches the brain at `PIPECAT_BRAIN_URL` (default `http://127.0.0.1:8000`). The
+console still calls the brain's address, so on a laptop it keeps using the engine inside the brain; on EKS the load
+balancer sends the Pipecat paths to the second container.
 
-Then start a **Live call** on the Test console (`/`); its **Voice** menu picks Pipecat or the built-in engine and Pipecat's modes. The UI finds
-the service at `NEXT_PUBLIC_PIPECAT_URL` (default `http://127.0.0.1:8100`). Keys come from `brain/.env` (one place).
+Then start a **Live call** on the Test console (`/`); its **Voice** menu picks Pipecat or the built-in engine and Pipecat's modes. The UI reaches
+the engine at the brain's own address (`NEXT_PUBLIC_API_URL` + `/api/v1/pipecat`). Settings and keys come from `brain/.env`.
 
-Behind the office proxy, `USE_SYSTEM_CERTS=true` in `brain/.env` is read here too: Sarvam and Groq connections then
-trust the Windows certificate store, as the brain does.
+Behind the office proxy, `USE_SYSTEM_CERTS=true` in `brain/.env` covers this engine too: the brain sets up the Windows
+certificate store at start, before any call opens a Sarvam or Groq connection.
 
 ## Docker
 
-`docker compose up -d --build` (repo root) starts this service as `pipecat` on 127.0.0.1:8100 with `brain/.env`, and
-the brain reached as `http://brain:8000` (`pipecat/Dockerfile`). The engine test (`voicetest/`) runs in the same image
-on the Docker network, so its calls always connect.
+`docker compose up -d --build` (repo root) builds it into the `brain` image (`brain/Dockerfile`); there is no separate
+service. The engine test (`voicetest/`) runs in the same image on the Docker network, so its calls always connect.
 
 The Test console's live call sends audio over WebRTC (UDP). The container's own address can't be reached from
 Windows, so the call connects only when the browser answers the container back through Docker's NAT, which normally
 works once the microphone is allowed (Chrome then shares the laptop's real address). Not tested here: Docker was not
 running. If the page never connects, turn on host networking in Docker Desktop (Settings > Resources > Network,
-"Enable host networking") and add `network_mode: host` to the `pipecat` service (then `PIPECAT_BRAIN_URL` is
-`http://127.0.0.1:8000`), or run this service outside Docker as above.
+"Enable host networking") and add `network_mode: host` to the `brain` service, or run the brain outside Docker.
 
-## Modes (per call on the page, or as defaults in `pipecat/.env`)
+## Modes (per call on the page, or as defaults in `brain/.env`)
 
 | Setting | Values | Default |
 |---|---|---|
@@ -88,9 +91,9 @@ running. If the page never connects, turn on host networking in Docker Desktop (
 
 Phone calls from AU's Cisco CUBE come in through the media gateway in `gateway/` (LiveKit SIP + LiveKit server,
 ADR 0037; set-up and the "why" in `gateway/README.md`). Each call is a LiveKit room. The gateway calls
-`POST /api/v1/livekit/webhook` here when a phone caller joins; this service checks the signature, joins the room as
+`POST /api/v1/pipecat/livekit/webhook` (the brain) when a phone caller joins; the engine checks the signature, joins the room as
 the agent with Pipecat's `LiveKitTransport` and runs the same pipeline and brain link as a browser call
-(`voice_agent/phone.py`). The caller's number (from SIP) is passed to the brain as for a browser call; the keypad code
+(`pipecat_agent/phone.py`). The caller's number (from SIP) is passed to the brain as for a browser call; the keypad code
 arrives as phone DTMF. When the call ends, the room is deleted and the gateway hangs up.
 
 | Setting (in `brain/.env`) | |
@@ -111,21 +114,22 @@ Both engines run side by side against one brain. Nothing in the brain's logic kn
 
 | You want | Do |
 |---|---|
-| **Pipecat by default, ours as the fallback** (the default) | `VOICE_ENGINE=pipecat` in `brain/.env`. The Test console's live call goes through this service (same session, keypad, desk hand-off and audit); if the service isn't reachable the call uses the built-in engine and says so. The "Live" badge shows which engine carries the call |
+| **Pipecat by default, ours as the fallback** (the default) | `VOICE_ENGINE=pipecat` in `brain/.env`. The Test console's live call goes through this engine (same session, keypad, desk hand-off and audit); if the service isn't reachable the call uses the built-in engine and says so. The "Live" badge shows which engine carries the call |
 | **Back to our own engine** | `VOICE_ENGINE=builtin` in `brain/.env` and restart the brain. Nothing else changes; the console's **Voice** menu can still pick Pipecat for one call |
-| Use both (compare) | Run the brain, the UI and this service. the console's **Voice** menu picks the engine per call; `voicetest/` plays the same calls into both |
+| Use both (compare) | Run the brain and the UI. The console's **Voice** menu picks the engine per call; `voicetest/` plays the same calls into both |
 | **Only Pipecat** | Set `VOICE_ENABLED=false` in `brain/.env` (the built-in voice routes and audio libraries are not loaded; the link still works). To delete the code too: remove `brain/app/voice/`, `brain/app/api/voice.py`, the `/` page's live-call and voice-note parts and `ui/lib/live-call.ts`, `mic.ts`, `worklets.ts`, `echo-safe-output.ts`; remove `brain/tests/test_voice_session.py`, `test_voice_api.py`. The desk, the audit and the link do not import `app/voice/` (the live-call registry is in `app/services/live_calls.py`). `pipecat/tests/test_parts.py` skips its "same rules" check when the brain's copy is gone |
-| **Only the built-in engine** | Stop this service and delete `pipecat/`, `ui/lib/pipecat-call.ts` and the console's Pipecat branch in `ui/app/page.tsx`. Optionally remove `brain/app/api/voice_link.py`, its two lines in `brain/app/main.py` and `brain/tests/test_voice_link.py` (harmless to keep: nothing connects to it) |
+| **Only the built-in engine** | `VOICE_ENGINE=builtin`; to remove it entirely, delete `brain/pipecat_agent/`, `_include_pipecat` in `brain/app/main.py`, `brain/tests/pipecat/`, `ui/lib/pipecat-call.ts` and the console's Pipecat branch in `ui/app/page.tsx`. Optionally remove `brain/app/api/voice_link.py`, its two lines in `brain/app/main.py` and `brain/tests/test_voice_link.py` (harmless to keep: nothing connects to it) |
 
 ## Tests and the bench
 
 ```powershell
-.venv\Scripts\python -m pytest -q                                    # pipeline + phone tests, about 1 min, no network
-brain\.venv\Scripts\python pipecat\bench\make_audio.py               # once: the caller clips (Edge TTS, free)
-brain\.venv\Scripts\python pipecat\bench\run_bench.py builtin        # 70 scenarios, ~12 min, no LLM / STT cost
-pipecat\.venv\Scripts\python pipecat\bench\run_bench.py pipecat --turn smart_turn --barge classify
-pipecat\.venv\Scripts\python pipecat\bench\report.py                 # the tables in COMPARISON.md
-pipecat\.venv\Scripts\python pipecat\bench\live_e2e.py               # real calls on both engines (costs LLM + Sarvam)
+cd brain
+.venv\Scripts\python -m pytest -q tests\pipecat                  # pipeline + phone tests, about 1 min, no network
+.venv\Scripts\python pipecat_bench\make_audio.py                  # once: the caller clips (Edge TTS, free)
+.venv\Scripts\python pipecat_bench\run_bench.py builtin           # 70 scenarios, ~12 min, no LLM / STT cost
+.venv\Scripts\python pipecat_bench\run_bench.py pipecat --turn smart_turn --barge classify
+.venv\Scripts\python pipecat_bench\report.py                      # the tables in COMPARISON.md
+.venv\Scripts\python pipecat_bench\live_e2e.py                    # real calls on both engines (costs LLM + Sarvam)
 ```
 
 ## Security notes

@@ -93,10 +93,32 @@ docker push <account>.dkr.ecr.ap-south-1.amazonaws.com/au-voice:ui-<version>
    - Health paths are not behind the `/api` rule, so `https://<domain>/health` would reach the UI.
 5. Open `https://<domain>/`, go to `/kb` and upload the documents.
 
+### Where the Pipecat voice engine runs (ADR 0038)
+
+Two ways, the same image and the same URLs (`/api/v1/pipecat/...`), so the UI and the media gateway don't change:
+
+| | Inside the brain (default) | Second container in the brain's pod |
+|---|---|---|
+| Apply | the four files above (or `kubectl apply -k deploy/eks`) | `kubectl apply -k deploy/eks-pipecat-sidecar` |
+| Pod | one container, `brain` | `brain` (with `PIPECAT_IN_BRAIN=false`) + `pipecat` (`python -m pipecat_agent`, port 8100) |
+| Load balancer | `/api/*` → 8000 | `/api/v1/pipecat/*` → 8100, the rest of `/api/*` → 8000 |
+| If the audio code crashes | the whole brain restarts | only the `pipecat` container restarts; text chat keeps working |
+| CPU | shared, one number | per container (brain 1.5 cores + pipecat 1 core requested, same 2.5 in total) |
+
+- The `pipecat` container reaches the brain on `127.0.0.1:8000` (one pod shares one network) and is Ready only
+  when the brain is.
+- Replace `ACCOUNT_ID` and `VERSION` in `deploy/eks-pipecat-sidecar/deployment.yaml` too.
+- Back to one container: `kubectl apply -k deploy/eks`.
+- Phone calls (the media gateway): with the sidecar, its webhook is
+  `http://au-brain.au-voice.svc.cluster.local:8100/api/v1/pipecat/livekit/webhook` (`:8000` inside the brain).
+- Not tested on a cluster: the overlay renders correctly (`kubectl kustomize deploy/eks-pipecat-sidecar`), and the
+  same two-process set-up was tested on a laptop (a real WebRTC call through port 8100).
+
 ## 5. Updates
 
 - **New version:** build and push new tags, then run
   `kubectl -n au-voice set image deploy/au-brain brain=<repo>:brain-<new>` (and `deploy/au-ui ui=<repo>:ui-<new>`).
+  With the Pipecat sidecar, set both containers: `... deploy/au-brain brain=<repo>:brain-<new> pipecat=<repo>:brain-<new>`.
   - The brain is replaced, not rolled (one copy only, pending-work B2.3): about 1–2 minutes without the API.
   - Live calls get up to 5 minutes to finish.
 - **A setting:** edit the ConfigMap in `brain.yaml`, apply it, then `kubectl -n au-voice rollout restart deploy/au-brain`.

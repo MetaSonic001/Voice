@@ -8,8 +8,8 @@ recorded speech. Each test plays audio in real time, so the file takes about a m
 
 import asyncio
 
-from voice_agent.config import load
-from voice_agent.testing import FakeLink, LoudnessVAD, PipecatHarness, silence, tone
+from pipecat_agent.config import load
+from pipecat_agent.testing import FakeLink, LoudnessVAD, PipecatHarness, silence, tone
 
 Q = "What is the minimum balance for a savings account?"
 LONG = ["The minimum balance is ten thousand rupees for urban branches and five thousand for semi urban ones."] * 3

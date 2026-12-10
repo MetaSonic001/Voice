@@ -3,13 +3,13 @@
     python gateway\\configure.py                       this laptop's IP, a new key pair (or keep the existing one)
     python gateway\\configure.py --ip 10.20.30.40       a given IP (e.g. the gateway server's private IP)
     python gateway\\configure.py --cube 10.1.2.0/28     who may send calls (CUBE's addresses or subnets)
-    python gateway\\configure.py --native               Pipecat runs with Python, not Docker: also sets LIVEKIT_URL
+    python gateway\\configure.py --native               the brain runs with Python, not Docker: also sets LIVEKIT_URL
 
 What it does:
   gateway/.env  GATEWAY_IP; LIVEKIT_API_KEY / LIVEKIT_API_SECRET (made once, then kept); CUBE_ADDRESSES (default: this
                 laptop's /24 subnet plus Docker's 172.16.0.0/12, so the test call and a softphone on the same network
                 are accepted)
-  brain/.env    the SAME key pair (Pipecat reads it there); with --native also LIVEKIT_URL=ws://127.0.0.1:7880
+  brain/.env    the SAME key pair (the brain's Pipecat engine reads it there); with --native also LIVEKIT_URL=ws://127.0.0.1:7880
                 (in Docker, compose.yaml sets LIVEKIT_URL itself)
 
 Other lines and comments in both files are kept. Secrets are never printed. Run it again when the laptop changes
@@ -66,7 +66,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ip", help="GATEWAY_IP (default: this machine's LAN IPv4)")
     ap.add_argument("--cube", help="CUBE_ADDRESSES, comma-separated IPs or subnets (default: this /24 + Docker's)")
-    ap.add_argument("--native", action="store_true", help="Pipecat runs with Python on this machine: set LIVEKIT_URL")
+    ap.add_argument("--native", action="store_true", help="the brain runs with Python on this machine: set LIVEKIT_URL")
     ap.add_argument("--new-keys", action="store_true", help="make a new key pair even if one exists")
     a = ap.parse_args()
 
@@ -93,7 +93,7 @@ def main() -> None:
     print(f"gateway/.env  GATEWAY_IP={ip}  CUBE_ADDRESSES={cube}  key pair {'made' if made else 'kept'} ({key[:4]}…)")
     print(f"brain/.env    the same key pair{' and LIVEKIT_URL=ws://127.0.0.1:7880' if a.native else ''}")
     print("Next: cd gateway; docker compose up -d   (then setup_trunk.py if the trunk is new or CUBE_ADDRESSES changed;")
-    print("      restart Pipecat so it reads the key pair)")
+    print("      restart the brain so it reads the key pair)")
 
 
 if __name__ == "__main__":

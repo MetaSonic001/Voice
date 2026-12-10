@@ -106,6 +106,9 @@ class Settings(BaseSettings):
     # always use it) | builtin (this process, app/voice/). With pipecat, the console falls back to builtin when the
     # Pipecat service can't be reached, so setting builtin is the way back to our own engine.
     voice_engine: Literal["pipecat", "builtin"] = "pipecat"
+    # Serve the Pipecat engine in this process (ADR 0038). false: it runs as its own container in the same pod
+    # (`python -m pipecat_agent`, deploy/eks-pipecat-sidecar/), or not at all
+    pipecat_in_brain: bool = True
     # sarvam_realtime / sarvam_ws: one WebSocket each per call, streamed (the same Sarvam APIs as the Pipecat engine)
     stt_provider: str = "groq"  # groq (Whisper API) | sarvam (REST per utterance) | sarvam_realtime (WebSocket, streaming)
     tts_provider: str = "edge"  # edge (free, dev only) | sarvam (HTTP streaming) | sarvam_ws (WebSocket)

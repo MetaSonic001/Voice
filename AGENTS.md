@@ -26,7 +26,7 @@ growing into a production proof of concept for the bank. The owner builds it; AU
 | `brain/` | Python 3.12 FastAPI service: text and voice agent, RAG (bge-m3 embeddings, pgvector + Postgres full-text, RRF; reranker only with a GPU), mock bank, call audit, evals. All API routes under `/api/v1/...` |
 | `brain/content/` | The journey catalogue: every fixed sentence (domain > journey > step), prompts, team settings. Edited by the PM on `/journeys` as releases (ADR 0032) |
 | `ui/` | Next.js + shadcn test console, built as static files served by nginx: `/` console (its **Voice** menu picks the live-call engine and Pipecat's modes), `/kb`, `/calls` (each call's **Speed & cost** tab), `/desk`, `/fixes`, `/journeys`, `/voicetest` |
-| `pipecat/` | The default voice engine (`VOICE_ENGINE=pipecat`; `builtin` falls back to the brain's own) on Pipecat 1.17 (own venv, port 8100): WebRTC, Silero, Smart Turn v3, Sarvam streaming STT/TTS. Only the voice layer; it reaches the brain over `WS /api/v1/voice/link`. Picked per call in the console's **Voice** menu. Comparison: `pipecat/COMPARISON.md` |
+| `brain/pipecat_agent/` | The default voice engine (`VOICE_ENGINE=pipecat`; `builtin` falls back to the brain's own) on Pipecat 1.17, **inside the brain process** by default, or as a second container in its pod (ADR 0038; routes under `/api/v1/pipecat`; `PIPECAT_IN_BRAIN`, `python -m pipecat_agent`, `deploy/eks-pipecat-sidecar`): WebRTC, Silero, Smart Turn v3, Sarvam streaming STT/TTS. Only the voice layer; it imports nothing from `app/` and reaches the conversation over `WS /api/v1/voice/link` (loopback). Picked per call in the console's **Voice** menu. Tests in `brain/tests/pipecat/`, bench in `brain/pipecat_bench/`. Comparison: `brain/pipecat_agent/COMPARISON.md` |
 | `gateway/` | The media gateway for phone calls (ADR 0037): LiveKit server + LiveKit SIP + Redis, its own compose and server. CUBE's SIP calls become rooms; a signed webhook starts a Pipecat phone call (`pipecat/voice_agent/phone.py`). `setup_trunk.py` sets which addresses may call |
 | `voicetest/` | The engine test: the same recorded calls played into the built-in engine, Pipecat + Smart Turn and Pipecat + Sarvam VAD (all on the same Sarvam WebSockets, ADR 0036). Results on the UI page `/voicetest` |
 | `deploy/` | `eks/` (Kubernetes files), `database/` (RDS SQL), `README.md` (UAT steps, IAM role, updates) |
@@ -96,19 +96,17 @@ Don't compare speed numbers between the two. Real-LLM accuracy runs happen on th
 
 ```
 python app.py                          # brain on http://127.0.0.1:8000 (API /api/v1, docs /docs); ~1 min to load models
-python -m pytest                       # offline tests (fake LLM/voice, throwaway Postgres), ~1.5 min, no LLM calls
+python -m pytest                       # offline tests incl. the Pipecat engine (fake LLM/voice, throwaway Postgres), ~3.5 min, no LLM calls
 python -m evals.smoke                  # real LLM, 24 items, replay-cached (company laptop / Bedrock)
 python -m evals.smoke --pack regression --keep   # 33 whole conversations, real LLM, cached
 python -m evals.golden_run             # rarely: 105 questions, paced, cached
 python -m app.cli clean-slate          # delete all recorded calls (KB kept, mock bank re-seeded); asks for DELETE
 python -m app.cli content-export       # write the live /journeys release into brain/content/ (then review and commit)
 python scripts/download_models.py      # the search models (--embed-only without a GPU)
-python -m voice_agent                  # (pipecat/, its own .venv) the Pipecat voice service on :8100
-python -m pytest                       # (pipecat/) the real Pipecat pipeline and phone calls, offline, ~1 min
 bun run dev                            # UI on http://localhost:3000
 bun run build                          # UI production build; must pass after UI changes
 docker compose up -d db                # (repo root) Postgres 16 + pgvector; DATABASE_URL in brain/.env points at it
-docker compose up -d --build           # (repo root) database + brain + Pipecat + UI (add -f compose.gpu.yaml with a GPU)
+docker compose up -d --build           # (repo root) database + brain (with Pipecat inside) + UI (add -f compose.gpu.yaml with a GPU)
 docker compose --profile test run --rm voicetest --repeat 3   # (repo root) the three-way engine test; results on /voicetest
 python voicetest\synthesize.py          # (repo root, brain venv) the caller clips made with Edge TTS instead of recording
 python gateway\configure.py            # (repo root) gateway/.env + the key pair in brain/.env (IP, keys, CUBE_ADDRESSES)

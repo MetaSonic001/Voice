@@ -1,0 +1,10 @@
+# The UAT set as one unit, for `kubectl apply -k deploy/eks` (the same as applying the four files with -f).
+# The Pipecat engine runs inside the brain container. To run it as a second container in the same pod instead:
+# `kubectl apply -k deploy/eks-pipecat-sidecar` (ADR 0038, deploy/README.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - secrets.yaml
+  - brain.yaml
+  - ui.yaml
+  - ingress.yaml

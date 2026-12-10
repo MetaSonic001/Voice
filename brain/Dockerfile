@@ -50,6 +50,8 @@ RUN case "$SEARCH_MODELS" in \
 
 # Then the code, used in place (PYTHONPATH=/app; app/config.py finds models/, seed/ and evals/ next to app/).
 COPY brain/app ./app
+# The Pipecat voice engine, served by the brain (ADR 0038)
+COPY brain/pipecat_agent ./pipecat_agent
 COPY brain/content ./content
 COPY brain/seed ./seed
 COPY brain/evals ./evals

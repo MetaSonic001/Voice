@@ -225,7 +225,7 @@ class PipecatHarness:
     """The full Pipecat pipeline (pipeline.build) on a BenchTransport with fake speech and a fake brain."""
 
     def __init__(self, settings, link=None, oracle=None, vad=None, stt=None, tts=None, smart_turn=None, audio_filter=None):
-        from voice_agent.mixer import CallMixer
+        from pipecat_agent.mixer import CallMixer
 
         self.s, self.link = settings, link or FakeLink()
         self.t0 = time.monotonic()
@@ -246,7 +246,7 @@ class PipecatHarness:
     async def start(self, greet: bool = False, ready: dict | None = None) -> None:
         from pipecat.workers.runner import WorkerRunner
 
-        from voice_agent.pipeline import build
+        from pipecat_agent.pipeline import build
 
         ready = ready or await self.link.start()
         if not greet:

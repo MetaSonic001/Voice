@@ -7,7 +7,7 @@ The same recorded caller clips are played into:
 Measured on the caller's side (this script's clock): end of the caller's speech -> first agent audio that arrives.
 Also collected: each engine's own timings (end of turn, STT, voice-to-voice) and what it decided.
 
-    pipecat/.venv/Scripts/python pipecat/bench/live_e2e.py [--engine pipecat|builtin|both] [--modes smart_turn,classify]
+    brain/.venv/Scripts/python brain/pipecat_bench/live_e2e.py [--engine pipecat|builtin|both] [--modes smart_turn,classify]
 
 Costs: every turn is real (LLM tokens, Sarvam minutes). The default script is 3 caller turns per engine.
 """
@@ -128,7 +128,7 @@ async def pipecat_call(caller: Caller, modes: dict, script):
     while pc.iceGatheringState != "complete":
         await asyncio.sleep(0.05)
     async with aiohttp.ClientSession() as http:
-        async with http.post("http://127.0.0.1:8100/api/v1/offer", json={
+        async with http.post("http://127.0.0.1:8000/api/v1/pipecat/offer", json={
             "sdp": pc.localDescription.sdp, "type": "offer",
             "request_data": {"caller_number": CALLER, "language": "en", "modes": modes}}) as r:
             answer = await r.json()

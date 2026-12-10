@@ -1,8 +1,8 @@
 """Tell the gateway which calls to accept and where to put them. Run once after `docker compose up -d`, and again
 whenever CUBE's addresses or the numbers change (it replaces its own trunk and rule; nothing else is touched).
 
-    pipecat\\.venv\\Scripts\\python gateway\\setup_trunk.py            create (or replace) the trunk and the rule
-    pipecat\\.venv\\Scripts\\python gateway\\setup_trunk.py --show     list what the gateway has now
+    brain\\.venv\\Scripts\\python gateway\\setup_trunk.py            create (or replace) the trunk and the rule
+    brain\\.venv\\Scripts\\python gateway\\setup_trunk.py --show     list what the gateway has now
 
 It creates:
   - an inbound trunk "au-cube": calls are accepted only from CUBE_ADDRESSES (IPs or subnets), optionally only to
@@ -11,7 +11,7 @@ It creates:
     the room name (it would end up in logs); Pipecat reads it from the caller's SIP attributes instead.
 
 Settings come from gateway/.env (see .env.example), then the environment. Needs the livekit-api package, which the
-Pipecat service already has (pipecat/requirements.txt). LIVEKIT_URL defaults to the gateway on this machine.
+brain already has (brain/requirements.txt: Pipecat's livekit extra). LIVEKIT_URL defaults to the gateway on this machine.
 """
 
 import argparse
@@ -82,7 +82,7 @@ async def setup(lk: api.LiveKitAPI, s: dict[str, str]) -> None:
         rule=api.SIPDispatchRule(dispatch_rule_callee=api.SIPDispatchRuleCallee(room_prefix="call-", randomize=True)))))
     print(f"trunk {TRUNK}: {trunk.sip_trunk_id} (calls from {', '.join(addresses)})")
     print(f"rule  {RULE}: {rule.sip_dispatch_rule_id} (each call -> its own room call-<number dialled>_<random>)")
-    print("Ready. Point CUBE (or a softphone) at sip:<any number>@GATEWAY_IP:5060 and start the Pipecat service with "
+    print("Ready. Point CUBE (or a softphone) at sip:<any number>@GATEWAY_IP:5060 and start the brain with "
           "LIVEKIT_URL set (README.md).")
 
 

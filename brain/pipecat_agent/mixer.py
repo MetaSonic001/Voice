@@ -15,7 +15,7 @@ import numpy as np
 from pipecat.audio.mixers.base_audio_mixer import BaseAudioMixer
 from pipecat.frames.frames import MixerControlFrame, MixerEnableFrame
 
-from voice_agent.assets import hold_music
+from pipecat_agent.assets import hold_music
 
 
 class CallMixer(BaseAudioMixer):

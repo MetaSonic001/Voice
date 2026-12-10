@@ -1,11 +1,11 @@
 """Make the bench's caller audio: real synthesised speech (Edge TTS, male Indian voices, so it never sounds like the
 agent), 16 kHz mono WAV, plus generated noises. Run once with the brain's Python (it has edge-tts and PyAV):
 
-    brain/.venv/Scripts/python pipecat/bench/make_audio.py
+    brain/.venv/Scripts/python brain/pipecat_bench/make_audio.py
 
 Pauses inside a sentence are cut in at a word boundary of ONE synthesised sentence, so the intonation before the
 pause is "still going" (as when a person hesitates), not the falling end of a finished sentence. That matters for
-Smart Turn, which listens to intonation. Output: pipecat/bench/audio/*.wav and manifest.json.
+Smart Turn, which listens to intonation. Output: brain/pipecat_bench/audio/*.wav and manifest.json.
 """
 
 import asyncio

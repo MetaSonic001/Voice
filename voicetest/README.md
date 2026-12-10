@@ -6,7 +6,7 @@ speech services and the same brain, so the only difference is how a turn is dete
 | Variant | Engine | Turn-taking | STT / TTS |
 |---|---|---|---|
 | `builtin` | the brain's own (`brain/app/voice/session.py`) | Silero VAD + our rules (700 ms end, longer after "and...", our barge-in checks) | Sarvam realtime STT socket (saaras:v4, codemix) + Bulbul WebSocket TTS |
-| `pipecat_smart` | Pipecat (`pipecat/`) | Silero + Smart Turn v3, our call manners on top | the same |
+| `pipecat_smart` | Pipecat (`brain/pipecat_agent/`) | Silero + Smart Turn v3, our call manners on top | the same |
 | `pipecat_sarvam` | Pipecat | Sarvam's own VAD ends the turn, our call manners on top (Silero only measures) | the same |
 
 The brain's speech comes from `STT_PROVIDER=sarvam_realtime` and `TTS_PROVIDER=sarvam_ws`, the Docker Compose
@@ -80,8 +80,8 @@ results (or `brain/data/voicetest/<tag>/report.md`).
 Useful flags: `--variants builtin,pipecat_sarvam` (only some), `--calls C01,C05`, `--tag name`,
 `--pipecat-modes noise_filter=rnnoise` (added to both Pipecat variants).
 
-**Owner's laptop (no Docker).** With the brain and the Pipecat service running:
-`pipecat\.venv\Scripts\python voicetest\run.py --repeat 1`.
+**Owner's laptop (no Docker).** With the brain running (Pipecat is inside it):
+`brain\.venv\Scripts\python voicetest\run.py --repeat 1`.
 
 ## 3. Reading the result
 

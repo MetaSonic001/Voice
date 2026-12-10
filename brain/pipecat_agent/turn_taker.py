@@ -52,7 +52,7 @@ from pipecat.frames.frames import (
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
-from voice_agent.rules import _BACKCHANNEL, classify_barge, incomplete, is_noise, unclear_speech, words
+from pipecat_agent.rules import _BACKCHANNEL, classify_barge, incomplete, is_noise, unclear_speech, words
 
 CODE_PENDING = {"otp_sent", "invalid"}
 STOP_WORDS = {"stop", "wait", "ruko", "rukiye", "bas", "sorry", "no", "nahi"}  # same as the built-in engine

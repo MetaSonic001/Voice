@@ -1,0 +1,15 @@
+# Pipecat as a second container in the brain's pod (ADR 0038): `kubectl apply -k deploy/eks-pipecat-sidecar`.
+# The same image runs `python -m pipecat_agent` on port 8100; the brain runs with PIPECAT_IN_BRAIN=false; the load
+# balancer sends /api/v1/pipecat/* to port 8100 and the rest of /api to the brain. The engine reaches the brain over
+# loopback (127.0.0.1:8000): containers in one pod share the network.
+# Why: a crash in the audio code (WebRTC, ONNX) restarts only this container, and its CPU is measured on its own.
+# Back to one container: `kubectl apply -k deploy/eks` (apply removes what this overlay added).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../eks          # the base: brain.yaml, ui.yaml, ingress.yaml, secrets.yaml
+patches:
+  - path: deployment.yaml
+  - path: service.yaml
+  - target: {kind: Ingress, name: au-voice}
+    path: ingress.json

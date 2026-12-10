@@ -1,6 +1,8 @@
 # ADR-0034: A Pipecat voice engine beside the built-in one, joined to the brain by a link
 
-- **Status:** Proposed (built and benched for comparison; the choice between the two engines is open)
+- **Status:** Proposed (built and benched for comparison; the choice between the two engines is open). The "own venv
+  and process" part is superseded by [ADR 0038](0038-pipecat-inside-the-brain-process.md): the engine now runs inside
+  the brain; the brain link stays.
 - **Date:** 2026-12-01
 - **Deciders:** project owner
 

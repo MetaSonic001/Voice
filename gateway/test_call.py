@@ -1,20 +1,20 @@
 """A real phone call through the gateway, without a softphone or CUBE: the gateway dials itself.
 
-    pipecat\\.venv\\Scripts\\python gateway\\test_call.py                 call as demo caller Ravi (9000000101)
-    pipecat\\.venv\\Scripts\\python gateway\\test_call.py --from 9000000105 --digits 123456 --seconds 20
-    docker compose run --rm --no-deps -v "${PWD}/gateway:/gateway" -w /gateway pipecat python test_call.py   (Docker)
+    brain\\.venv\\Scripts\\python gateway\\test_call.py                 call as demo caller Ravi (9000000101)
+    brain\\.venv\\Scripts\\python gateway\\test_call.py --from 9000000105 --digits 123456 --seconds 20
+    docker compose run --rm --no-deps -v "${PWD}/gateway:/gateway" -w /gateway brain python test_call.py   (Docker)
 
 What happens, step by step (each is printed):
   1. a temporary outbound trunk "au-loopback-test" pointing at the gateway's own SIP port (--via);
   2. this script joins a test room "tester-..." and LiveKit SIP places a SIP call from it to that port, with the
      caller ID given by --from: real SIP signalling and RTP audio, the same handling as CUBE's calls;
   3. the inbound trunk accepts it (Docker's network, 172.16.0.0/12, must be in CUBE_ADDRESSES), the dispatch rule makes a
-     room "call-...", the gateway sends the webhook, the Pipecat service joins and greets;
+     room "call-...", the gateway sends the webhook, the brain's Pipecat engine joins and greets;
   4. the agent's voice comes back over SIP into the test room: the script measures how many seconds of it it heard;
   5. optionally it presses keys (--digits) as RFC 4733 DTMF, as a caller's keypad would;
   6. it hangs up and removes the temporary trunk.
 
-Needs the gateway up (docker compose up -d), setup_trunk.py run once, and the brain and the Pipecat service running
+Needs the gateway up (docker compose up -d), setup_trunk.py run once, and the brain (with its Pipecat engine) running
 with LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET. Settings come from gateway/.env.
 """
 

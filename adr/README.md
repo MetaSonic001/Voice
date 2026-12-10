@@ -59,6 +59,7 @@ ADRs 0002â€“0021 were **recorded on 6 Nov 2026 for decisions made earlier** (2â€
 | [0035](0035-journey-platform-flows-capabilities-tests.md) | Journeys as tested flows over code capabilities; legacy / shadow / live per journey; saved tests gate publishing; AI copilot suggests only | Accepted |
 | [0036](0036-same-websocket-speech-for-every-engine.md) | Every voice engine uses the same Sarvam WebSockets (realtime STT, WebSocket TTS); built-in, Pipecat + Smart Turn and Pipecat + Sarvam VAD compared on `/voicetest` | Proposed |
 | [0037](0037-media-gateway-livekit-sip-pipecat-phone-engine.md) | Phone calls from Cisco CUBE come in through a self-hosted LiveKit SIP media gateway (`gateway/`); Pipecat answers them | Proposed |
+| [0038](0038-pipecat-inside-the-brain-process.md) | The Pipecat engine runs inside the brain process (`brain/pipecat_agent/`), still joined by the brain link; supersedes 0034's separate process | Proposed |
 
 ## Sources on the format
 

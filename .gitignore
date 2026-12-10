@@ -41,3 +41,9 @@ sarvam-check/
 
 # PII model weights (~560 MB): copied from the bank's approved store, never committed (pii_guard_v1/README.md)
 pii_guard_v1/models/
+
+# Pipecat bench (brain/pipecat_bench): recorded and filtered audio, raw results
+brain/pipecat_bench/audio/
+brain/pipecat_bench/audio_filtered/
+brain/pipecat_bench/results/*
+!brain/pipecat_bench/results/summary.md

@@ -1,0 +1,48 @@
+# Adds the pipecat container to the brain's pod and turns the engine off inside the brain.
+# Replace ACCOUNT_ID and VERSION as in brain.yaml (both containers run the same image).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: au-brain
+  namespace: au-voice
+spec:
+  template:
+    spec:
+      containers:
+        - name: brain
+          env:
+            - {name: PIPECAT_IN_BRAIN, value: "false"}
+          resources:
+            requests: {cpu: "1500m", memory: 6Gi}   # 1 core moves to the pipecat container (same pod total)
+        - name: pipecat
+          image: ACCOUNT_ID.dkr.ecr.ap-south-1.amazonaws.com/au-voice:brain-VERSION
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "pipecat_agent"]
+          ports:
+            - {name: pipecat, containerPort: 8100}
+          envFrom:
+            - configMapRef: {name: au-brain-config}
+            - secretRef: {name: au-brain-env}   # SARVAM_API_KEY and, for phone calls, LIVEKIT_API_KEY / _SECRET
+          env:
+            - {name: PIPECAT_HOST, value: "0.0.0.0"}
+            - {name: PIPECAT_PORT, value: "8100"}
+            - {name: PIPECAT_BRAIN_URL, value: "http://127.0.0.1:8000"}   # the brain container, same pod
+          resources:
+            requests: {cpu: "1000m", memory: 1536Mi}
+            limits: {memory: 3Gi}            # no CPU limit: voice detection must not be throttled
+          startupProbe:
+            httpGet: {path: /health, port: pipecat}
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:                    # ready = the brain answers too
+            httpGet: {path: /health/ready, port: pipecat}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: pipecat}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
