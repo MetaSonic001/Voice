@@ -36,6 +36,7 @@ class BrainLink:
         self.on_agent_joined: Callable[[dict], Awaitable[None]] | None = None
         self.on_desk_audio: Callable[[bytes], None] | None = None
         self.on_close: Callable[[str], Awaitable[None]] | None = None
+        self.on_prepared: Callable[[dict], None] | None = None  # TURN_COMPLETION=llm: the early reading's verdict
 
     async def start(self, **start) -> dict:
         try:
@@ -156,6 +157,9 @@ class BrainLink:
                 elif kind == "turn_end":
                     if queue := self._turns.get(event.get("id")):
                         queue.put_nowait(None)
+                elif kind == "prepared":  # TURN_COMPLETION=llm: the early reading's verdict
+                    if self.on_prepared:
+                        self.on_prepared(event)
                 elif kind in self._waiting and self._waiting[kind]:
                     future = self._waiting[kind].popleft()
                     if not future.done():

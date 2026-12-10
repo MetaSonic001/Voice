@@ -87,8 +87,16 @@ class BedrockLLM:
         response["_adapter_retries"] = 3
         return response
 
-    def __init__(self, region: str, timeout_s: float = 20.0, client=None, api_key: str = "", reasoning_effort: str = "low"):
+    def __init__(self, region: str, timeout_s: float = 20.0, client=None, api_key: str = "", reasoning_effort: str = "low",
+                 idle_reset_s: float = 50.0):
         self.reasoning_effort = (reasoning_effort or "").strip().lower()
+        # A proxy or NAT silently drops a connection that sat idle (AWS: 350 s; office proxies often sooner). The next
+        # request sent on it gets no answer and waits the whole read timeout before the retry (live calls f6ce26e4 and
+        # 15a3f60f: 22.5 s = 20 s timeout + the retry). So after this long idle, pooled connections are dropped first and
+        # the request opens a fresh one (one TLS handshake, a few hundred ms). 0 = never.
+        self.idle_reset_s = idle_reset_s
+        self._in_flight, self._last_done = 0, time.monotonic()
+        self._pool_lock = threading.Lock()
         if client is None:
             import boto3
 
@@ -97,25 +105,48 @@ class BedrockLLM:
             from botocore.config import Config
 
             client = boto3.client("bedrock-runtime", region_name=region,
-                                  config=Config(read_timeout=timeout_s, connect_timeout=5, tcp_keepalive=True,  # idle link to Bedrock kept (NAT drops after 350 s)
+                                  config=Config(read_timeout=timeout_s, connect_timeout=5,
                                                 retries={"max_attempts": 3, "mode": "adaptive"}))
         self._client = client
+
+    def _begin(self) -> bool:
+        """Called before every request. Drops idle pooled connections (see __init__); True if it did."""
+        with self._pool_lock:
+            reset = (self.idle_reset_s > 0 and self._in_flight == 0
+                     and time.monotonic() - self._last_done > self.idle_reset_s)
+            if reset:
+                session = getattr(getattr(self._client, "_endpoint", None), "http_session", None)
+                if session is not None and hasattr(session, "close"):
+                    session.close()  # urllib3 pools cleared; the next request connects again
+                else:
+                    reset = False
+            self._in_flight += 1
+        return reset
+
+    def _end(self) -> None:
+        with self._pool_lock:
+            self._in_flight = max(0, self._in_flight - 1)
+            self._last_done = time.monotonic()
 
     async def json(self, model: str, system: str, user: str, schema: dict, max_tokens: int | None = None,
                    effort: str | None = None) -> tuple[dict, dict]:
         start = time.perf_counter()
-        response = await asyncio.to_thread(
-            self._call,
-            self._client.converse,
-            model,
-            max_tokens,
-            effort,
-            system=[{"text": system}],
-            messages=[{"role": "user", "content": [{"text": user}]}],
-            toolConfig={"tools": [{"toolSpec": {"name": "output", "description": "Return the result",
-                                                "inputSchema": {"json": schema}}}],
-                        "toolChoice": {"tool": {"name": "output"}}},
-        )
+        fresh = self._begin()
+        try:
+            response = await asyncio.to_thread(
+                self._call,
+                self._client.converse,
+                model,
+                max_tokens,
+                effort,
+                system=[{"text": system}],
+                messages=[{"role": "user", "content": [{"text": user}]}],
+                toolConfig={"tools": [{"toolSpec": {"name": "output", "description": "Return the result",
+                                                    "inputSchema": {"json": schema}}}],
+                            "toolChoice": {"tool": {"name": "output"}}},
+            )
+        finally:
+            self._end()
         for block in response["output"]["message"]["content"]:
             if "toolUse" in block:
                 usage = response.get("usage", {})
@@ -128,7 +159,7 @@ class BedrockLLM:
                     "cache_write_tokens": usage.get("cacheWriteInputTokens", 0),
                     "server_latency_ms": response.get("metrics", {}).get("latencyMs"),
                     "adapter_retries": adapter_retries, "sdk_retries": sdk_retries,
-                    "retries": sdk_retries + adapter_retries}
+                    "retries": sdk_retries + adapter_retries, "fresh_connection": fresh}
         raise LLMError(f"{model} returned no structured output")
 
     async def stream(self, model: str, messages: list[dict], meta: dict, max_tokens: int | None = None,
@@ -140,6 +171,8 @@ class BedrockLLM:
         start = time.perf_counter()
         meta.update(model=model, ttft_ms=None, prompt_tokens=0, completion_tokens=0, cache_read_tokens=0, retries=0,
                     effort=self._effort_sent(model, effort))
+
+        meta["fresh_connection"] = self._begin()
 
         def worker():
             try:
@@ -156,6 +189,7 @@ class BedrockLLM:
             except Exception as e:  # surfaced to the consumer below
                 loop.call_soon_threadsafe(queue.put_nowait, ("error", e))
             finally:
+                self._end()
                 loop.call_soon_threadsafe(queue.put_nowait, ("end", None))
 
         threading.Thread(target=worker, daemon=True, name="bedrock-stream").start()

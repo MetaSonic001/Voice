@@ -125,6 +125,17 @@ def loosen(schema):
 UNDERSTAND_SCHEMA_LENIENT = loosen(UNDERSTAND_SCHEMA)
 
 
+def with_turn_check(system: str, schema: dict, lenient: dict) -> tuple[str, dict, dict]:
+    """TURN_COMPLETION=llm (Pipecat calls): the same understanding call also says whether the caller finished speaking
+    (`turn_complete`). Off: the prompt and schemas stay exactly as they are."""
+    def add(s: dict) -> dict:
+        s = {**s, "properties": {**s["properties"], "turn_complete": {"type": "boolean"}}}
+        s["required"] = list(s.get("required", [])) + ["turn_complete"]
+        return s
+
+    return system + "\n\n" + SEED.prompts["turn_completion"], add(schema), add(lenient)
+
+
 # An unknown `kind` is mapped by what the rest of the request says, never blindly to "general": a request with
 # personal data fields stays personal, a person / team request stays human, a reported problem stays an issue.
 # (Fraud is never a kind: code makes it from the risk flags, which are computed on the caller's own words anyway.)

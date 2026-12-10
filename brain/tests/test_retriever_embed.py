@@ -55,3 +55,22 @@ def test_a_remote_gpu_is_still_woken():
     r._last_used = 0
     r.warm()
     assert embedder.calls == ["warm up"]
+
+
+async def test_a_stuck_search_vector_does_not_hold_the_turn():
+    """Live call 59253c54: keyword search finished, the query vector never came, and the caller heard 52 s of silence.
+    Past SEARCH_TIMEOUT_S the turn goes on with the keyword results alone."""
+    import time as _time
+
+    class StuckEmbedder(CountingEmbedder):
+        def embed_query(self, text):
+            _time.sleep(1.0)
+            return super().embed_query(text)
+
+    r, _ = _retriever(search_timeout_s=0.2, dense_k=5, keyword_k=5, rerank_candidates=5)
+    r.embedder = StuckEmbedder()
+    r.keyword = lambda query, k: []
+    timings: dict = {}
+    started = _time.perf_counter()
+    await r.search("fd rates", "fd rates", timings)
+    assert _time.perf_counter() - started < 0.8 and timings["dense_timeout"] is True and "keyword_ms" in timings

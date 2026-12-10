@@ -12,6 +12,8 @@ Engine -> brain (JSON text):
   {"type":"turn","id":..,"text":..,"timings":{..}}    the caller's words -> streamed "turn_event"s, then "turn_end"
   {"type":"cancel","id":..}                            the caller interrupted: stop that turn
   {"type":"prepare","text":..}                         the caller paused, maybe not finished: read it early ("" = drop)
+                                                        TURN_COMPLETION=llm: answered with {"type":"prepared",
+                                                        "text":..,"complete":bool}
   {"type":"otp","code":..}                             keypad code -> "verified" (never STT, LLM or logs)
   {"type":"phrase","kind":..,"language":..}            a fixed line (greeting, reprompt, hold...) -> "phrase"
   {"type":"handoff_timeout","handoff_id":..,"language":..}   nobody picked up -> "handoff_timeout" (text to say)
@@ -233,7 +235,12 @@ async def link(ws: WebSocket):
                 timings = event.get("timings") if isinstance(event.get("timings"), dict) else {}
                 turns[turn_id] = asyncio.create_task(run_turn(turn_id, str(event["text"])[:1000], timings))
             elif kind == "prepare":  # read-only; the turn uses it only for an identical input (conversation.prepare)
-                prepared = asyncio.create_task(c.conversation.prepare(str(event.get("text") or "")[:1000], session_id))
+                async def prepare_and_tell(text: str = str(event.get("text") or "")[:1000]):
+                    verdict = await c.conversation.prepare(text, session_id)
+                    if verdict and text:  # TURN_COMPLETION=llm: whether these words are a finished turn
+                        await send_json({"type": "prepared", "text": text, **verdict})
+
+                prepared = asyncio.create_task(prepare_and_tell())
                 prepared.add_done_callback(lambda t: t.cancelled() or t.exception())
             elif kind == "cancel":
                 task = turns.get(str(event.get("id")))

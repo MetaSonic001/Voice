@@ -39,6 +39,19 @@ desktop.ini
 # Sarvam check audio (brain sarvam-check --out-dir)
 sarvam-check/
 
+
+
+/reference
+/Sample Questions
+/confidential api.txt
+/docs/BRD.md
+/docs/PRD.md
+/pipecat/bench/results
+
+test_voice_pipeline.py
+.claude/launch.json
+docs/diagrams/drawio/03-dfd-level-0.drawio
+
 # PII model weights (~560 MB): copied from the bank's approved store, never committed (pii_guard_v1/README.md)
 pii_guard_v1/models/
 
@@ -47,3 +60,6 @@ brain/pipecat_bench/audio/
 brain/pipecat_bench/audio_filtered/
 brain/pipecat_bench/results/*
 !brain/pipecat_bench/results/summary.md
+
+
+utils/

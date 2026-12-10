@@ -73,6 +73,7 @@ services:
       - ./brain/app:/app/app:ro
       - ./brain/pipecat_agent:/app/pipecat_agent:ro
       - ./brain/content:/app/content:ro
+      - ./utils/pii_guard_v1:/utils/pii_guard_v1:ro   # PII_GUARD=true: the guard and its model (models/chitragupta)
     depends_on:
       db:
         condition: service_healthy

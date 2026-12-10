@@ -118,3 +118,24 @@ def test_numbered_transactions():
         ["First, on Monday, a.", "Second, on Tuesday, b.", "Finally, on Friday, c."]
     assert _numbered(["On Monday, a.", "On Tuesday, b."], "en", last=False) == ["First, on Monday, a.", "Second, on Tuesday, b."]
     assert _numbered(["on Monday, a."], "en") == ["On Monday, a."]
+
+
+def test_two_requests_with_the_same_answer_are_said_once(client, monkeypatch):
+    """Live call f6ce26e4: "Can you log in and tell me about my balance?" was read as two balance requests (detail
+    "available_balance" and ""), which the duplicate filter keeps apart, and the balance was read out twice."""
+    from tests.fakes import FakeLLM
+
+    plain = FakeLLM._request
+
+    def with_detail(question):
+        r = plain(question)
+        if r["personal"] and "log in" in question.lower():
+            r["personal"]["detail"] = "available_balance"
+        return r
+
+    monkeypatch.setattr(FakeLLM, "_request", staticmethod(with_detail))
+    sid = _session(client, "9000000101")  # Ravi, the live caller
+    first = client.post("/api/v1/ask", json={"question": "Can you log in and tell me about my balance; What is my account balance?",
+                                             "session_id": sid}).json()
+    ok = client.post("/api/v1/auth/verify", json={"session_id": sid, "code": _code(first)}).json()
+    assert ok["reply"]["answer"].count("₹82,350") == 1

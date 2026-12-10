@@ -67,6 +67,7 @@ class Settings(BaseModel):
     vad_start_ms: int = 200
     end_silence_ms: int = 700
     incomplete_wait_ms: int = 2500
+    turn_completion: str = "off"  # off | llm: the brain's understanding says whether the caller finished (brain README)
     bargein_min_ms: int = 350
     max_utterance_s: float = 30.0
     no_input_s: float = 8.0

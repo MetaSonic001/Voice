@@ -59,7 +59,7 @@ from app.services.smalltalk import REPLIES as SMALLTALK, is_courtesy, is_fragmen
 from app.services.state import CallState, StateStore
 from app.services.store import TraceStore
 from app.services.understanding import repair
-from app.services.understanding import MAX_REQUESTS, UNDERSTAND_SCHEMA, UNDERSTAND_SCHEMA_LENIENT, UNDERSTAND_SYSTEM, asked_only, both_cards, broad_charges, build_input, card_failing, correct, coverage_gap, issue_screened, own_data, parse, pick_department, wants_own_charges, with_issue, with_risk
+from app.services.understanding import MAX_REQUESTS, UNDERSTAND_SCHEMA, UNDERSTAND_SCHEMA_LENIENT, UNDERSTAND_SYSTEM, asked_only, with_turn_check, both_cards, broad_charges, build_input, card_failing, correct, coverage_gap, issue_screened, own_data, parse, pick_department, wants_own_charges, with_issue, with_risk
 
 logger = logging.getLogger(__name__)
 PROMPT_VERSION = "2026-11-22.1"  # opener (understanding writes it, code decides, the answer continues from it)
@@ -118,7 +118,11 @@ def describe_pending(p: dict) -> str:
             "charges_which": p.get("text", "")}.get(kind, "a yes or no question")
 
 
-EARLY_KEEP_S = 30.0  # an early reading nobody asked for is dropped after this
+EARLY_KEEP_S = 30.0
+
+
+class TurnIncomplete(Exception):
+    """TURN_COMPLETION=llm: the caller stopped mid-sentence. Nothing is said or saved; the engine keeps listening."""  # an early reading nobody asked for is dropped after this
 
 
 def _understand_key(question: str, history: list, facts: dict | None, asked: str, focus: str) -> str:
@@ -434,13 +438,16 @@ class Conversation:
         self._background: set[asyncio.Task] = set()
 
     async def understand(self, question: str, history: list[dict], facts: dict | None = None, pending: str = "",
-                         focus: str = "", found: list[str] | None = None) -> tuple[Understanding, dict]:
+                         focus: str = "", found: list[str] | None = None,
+                         judge_turn: bool = False) -> tuple[Understanding, dict]:
         # Long answers are trimmed: the window is for resolving follow-ups, the facts carry what must persist.
         convo = "".join(f"Caller: {t['question']}\nAssistant: {_trim(t['answer'])}\n" for t in history)
         user = build_input(question, convo, describe_facts(facts or {}), pending, focus, found)
         catalog = current()
         system, schema, lenient = runtime.understanding_setup(catalog, UNDERSTAND_SYSTEM, UNDERSTAND_SCHEMA,
                                                               UNDERSTAND_SCHEMA_LENIENT)
+        if judge_turn:
+            system, schema, lenient = with_turn_check(system, schema, lenient)
         try:
             data, meta = await self.llm.json(self.s.understand_model, system, user, schema,
                                              effort=self.s.understand_reasoning_effort or None)
@@ -457,6 +464,8 @@ class Conversation:
             logger.warning("router output repaired", extra={"data": {"how": meta["schema_repair"], "invalid": note}})
         u = parse(data, question, facts or {}, merge_facts)
         u.language = reply_language(question, u.language, u.language)  # the caller's words decide, not the label
+        if judge_turn:
+            meta["turn_complete"] = data.get("turn_complete") is not False  # missing or odd: finished (never stall)
         custom = runtime.apply_custom_intent(u, data, catalog)
         if custom:  # a product manager's own intent: routed (live) or only recorded (shadow)
             meta["custom_intent"] = custom
@@ -469,7 +478,7 @@ class Conversation:
                 reply = event.reply
         return reply
 
-    async def prepare(self, question: str, session_id: str) -> None:
+    async def prepare(self, question: str, session_id: str) -> dict | None:
         """Early understanding (voice calls through Pipecat). While the engine waits to be sure the caller has finished
         (Smart Turn heard "not finished", or the words end in "...and / aur"), the words so far are read now. The turn
         that follows uses this reading only if its understanding input is the same, byte for byte (same words, history,
@@ -496,9 +505,17 @@ class Conversation:
         agenda.settle(state)  # as the turn does before it reads the words
         asked, focus = state.flow.get("question", ""), state.focus_text()
         key = _understand_key(question, history, facts, asked, focus)
-        task = asyncio.create_task(self.understand(question, history, facts, asked, focus))
+        judge = self.s.turn_completion == "llm"
+        task = asyncio.create_task(self.understand(question, history, facts, asked, focus, judge_turn=judge))
         task.add_done_callback(lambda t: t.cancelled() or t.exception())  # an unused failure is not an error
         self._early[session_id] = (key, task, time.monotonic())
+        if not judge:
+            return None
+        try:  # TURN_COMPLETION=llm: tell the engine whether these words are a finished turn
+            _, meta = await asyncio.shield(task)
+        except Exception:  # noqa: BLE001 - dropped or failed: the engine just waits as usual
+            return None
+        return {"complete": bool(meta.get("turn_complete", True))}
 
     def _drop_early(self, session_id: str | None) -> None:
         now = time.monotonic()
@@ -679,6 +696,14 @@ class Conversation:
                 data["agenda"] = [{"id": i["id"], "label": agenda.label(i, "en"), "status": i["status"]} for i in state.agenda]
             if session_id and asdict(state) != state_before:
                 await asyncio.to_thread(self.states.save, session_id, state)
+        except TurnIncomplete:
+            try:
+                BANK_CALLS.reset(calls_token)
+            except ValueError:
+                pass
+            log(logger, "turn incomplete", understand_ms=timings.get("understand_ms"))
+            yield TurnEvent("incomplete", lang, intent)
+            return
         except (asyncio.CancelledError, GeneratorExit):
             # caller interrupted (voice barge-in): keep an audit record of what was asked and how far we got
             timings["total_ms"] = _ms(started)
@@ -799,14 +824,24 @@ class Conversation:
         asked = describe_pending(dropped) if dropped else state.flow.get("question", "")
         focus = state.focus_text()
         u, meta = None, None
-        if early := self._take_early(session_id, _understand_key(question, history, facts, asked, focus)):
+        key = _understand_key(question, history, facts, asked, focus)
+        # TURN_COMPLETION=llm on a Pipecat speech turn: the understanding also says whether the caller finished. The
+        # engine's resend after its wait ("turn_final") is answered as it is.
+        judge = (self.s.turn_completion == "llm" and timings.get("engine") == "pipecat" and timings.get("input") == "speech"
+                 and not timings.get("turn_final"))
+        if early := self._take_early(session_id, key):
             try:  # read while the caller paused, from the same input: the result the call below would give
                 u, meta = await early
                 meta = {**meta, "early": True}
             except Exception:  # an outage or a cancelled reading: asked again, as if there had been none
                 u = None
         if u is None:
-            u, meta = await self.understand(question, history, facts, asked, focus)
+            u, meta = await self.understand(question, history, facts, asked, focus, judge_turn=judge)
+        if judge and meta.get("turn_complete") is False:
+            if session_id:  # kept: if nothing more comes, the engine's resend is answered from this same reading
+                self._early[session_id] = (key, asyncio.create_task(_ready((u, meta))), time.monotonic())
+            timings["understand_ms"] = _ms(t)
+            raise TurnIncomplete
         if history:
             u.recent = f"Caller: {history[-1]['question']}\nYou: {_trim(history[-1]['answer'], 220)}"
         await warming
@@ -908,6 +943,7 @@ class Conversation:
         batch = queue[:MAX_REQUESTS]
         journeys = bool(self.journeys and self.auth and session_id)
         replies, summary = [], []
+        said: set[str] = set()  # sentences already spoken this turn
         for i, req in enumerate(batch):
             view = u.for_request(req)
             # The text stored with a verification request (for the record and plain chat): when everything the caller
@@ -917,17 +953,25 @@ class Conversation:
             view.resume_text = question if whole else " ".join(r.question for r in batch[i:])
             task = task_for(req)
             reply = None
+            repeated = False
             async for event in self._dispatch(task, tid, session_id, question, view, lang, timings, data, journeys, state):
                 if event.kind == "done":
                     reply = event.reply
+                elif event.kind == "sentence" and i > 0 and event.text in said:
+                    repeated = True  # two requests with the same answer (call f6ce26e4 read the balance out twice)
                 else:
+                    if event.kind == "sentence":
+                        said.add(event.text)
                     yield event
             if reply is None:
                 continue
             if journeys and reply.outcome in ("refused", "error"):  # "I can connect you to a specialist. Shall I?" is a real question
                 await asyncio.to_thread(self.traces.set_pending, session_id, self.journeys.offer_transfer(
                     view.department, lang, f"the agent could not answer ({reply.reason or reply.outcome})").pending)
-            replies.append(reply)
+            if repeated and any(r.answer == reply.answer for r in replies):
+                data.setdefault("repeated_requests", []).append(req.question)  # done, but not said or stored twice
+            else:
+                replies.append(reply)
             summary.append({"task": task.name, "access": task.access, "outcome": reply.outcome, "agenda_item": req.ref or None})
             _note(state, task, req, reply)
             if req.ref:

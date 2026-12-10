@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     understand_model: str = "openai/gpt-oss-20b"  # Bedrock: an India geo profile ID (in.…); never apac./global (ADR 0026)
     answer_model: str = "openai/gpt-oss-120b"
     llm_timeout_s: float = 20.0
+    llm_idle_reset_s: float = 50.0  # Bedrock: after this long idle, open a fresh connection (a dropped one hangs 20 s); 0 = never
     llm_retry_budget_s: float = 4.0  # max total wait for retries (429/5xx) per call; then fail fast with a clear reply
     judge_model: str = "openai/gpt-oss-20b"  # post-call judge and eval judge: a different model from the agent's (120b), so its quota is separate. llama-3.3-70b is no longer offered (404, 6 Nov 2026)
     llm_replay_dir: Path | None = None  # evals only: cache every real LLM response on disk, keyed by the exact request
@@ -39,6 +40,7 @@ class Settings(BaseSettings):
     embed_dim: int = 1024
     rerank_model: str = "BAAI/bge-reranker-v2-m3"
     device: str = "auto"  # auto = GPU (fp16) when available, else CPU; or force "cpu" / "cuda"
+    search_threads: int = 0  # CPU threads for the search models (torch or onnx); 0 = the library default (all cores)
     search_runtime: str = "torch"  # local search models: torch (PyTorch; GPU or CPU) | onnx (ONNX Runtime, CPU only; ADR 0029)
     # Where the two models run: "local" = inside this process (default) | "http" = our search server
     # (`python -m app search`, on a GPU machine) | "sagemaker" = the same server image as a SageMaker endpoint
@@ -92,6 +94,11 @@ class Settings(BaseSettings):
     # Pipecat calls: understand the words while the engine waits to be sure the caller has finished; used only when the
     # turn's understanding input turns out identical (conversation.prepare). Costs one unused LLM call when they go on.
     early_understanding: bool = True
+    # Pipecat calls: off | llm. llm = the understanding call also says whether the caller finished their sentence
+    # (prompts/turn_completion.md), in place of the "...and / aur" word rule: unfinished -> the engine keeps listening
+    # (up to INCOMPLETE_WAIT_MS); finished while Smart Turn still waits -> the reply starts at once. Changes the
+    # understanding prompt: run the smoke set on Bedrock before turning it on.
+    turn_completion: str = "off"
     history_turns: int = 6  # recent turns the understanding step sees; caller facts (senior citizen...) last the whole call
 
     # ── Ingestion ──
@@ -190,7 +197,7 @@ class Settings(BaseSettings):
     # Off: our own rules mask caller text before the LLM (services/privacy.py). On: the model also finds names,
     # addresses and other IDs, and our rules still run after it. Fails closed: if the model fails, the LLM is not called.
     pii_guard: bool = False
-    pii_guard_dir: Path = ROOT.parent / "pii_guard_v1"  # the folder as delivered (pii_guard/ and models/chitragupta/)
+    pii_guard_dir: Path = ROOT.parent / "utils" / "pii_guard_v1"  # the folder as delivered (pii_guard/ and models/chitragupta/)
     pii_model_dir: Path | None = None  # empty = <pii_guard_dir>/models/chitragupta
     pii_threshold: float = 0.5  # the model's confidence threshold (the guard's owner sets it; do not tune here)
     pii_threads: int = 0  # ONNX Runtime CPU threads; 0 = its default

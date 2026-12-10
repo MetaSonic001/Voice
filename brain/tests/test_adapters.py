@@ -105,6 +105,49 @@ async def test_bedrock_adapter_json_and_stream():
     assert text == "Hello world [1]." and meta["completion_tokens"] == 4 and meta["ttft_ms"] is not None
 
 
+class _Pool:
+    def __init__(self):
+        self.closed = 0
+
+    def close(self):
+        self.closed += 1
+
+
+def _pooled(stub):
+    stub._endpoint = type("Endpoint", (), {})()
+    stub._endpoint.http_session = _Pool()
+    return stub._endpoint.http_session
+
+
+async def test_bedrock_opens_a_fresh_connection_after_idle():
+    """Live calls f6ce26e4 / 15a3f60f: the first request after an idle gap went out on a connection the network had
+    dropped, got no answer, and waited the 20 s read timeout before the retry. After idle, the pool is dropped first."""
+    stub = StubBedrock()
+    pool = _pooled(stub)
+    llm = BedrockLLM("ap-south-1", client=stub, idle_reset_s=50)
+    llm._last_done -= 60  # idle for a minute
+    _, meta = await llm.json("m", "sys", "user", {"type": "object"})
+    assert pool.closed == 1 and meta["fresh_connection"] is True
+    _, meta = await llm.json("m", "sys", "user", {"type": "object"})  # straight after: the connection is kept
+    assert pool.closed == 1 and meta["fresh_connection"] is False
+    llm._last_done -= 60
+    meta = {}
+    "".join([t async for t in llm.stream("m", [{"role": "system", "content": "sys"}, {"role": "user", "content": "q"}], meta)])
+    assert pool.closed == 2 and meta["fresh_connection"] is True
+
+
+def test_bedrock_never_drops_connections_in_use():
+    stub = StubBedrock()
+    pool = _pooled(stub)
+    llm = BedrockLLM("ap-south-1", client=stub, idle_reset_s=50)
+    llm._last_done -= 60
+    assert llm._begin() is True  # one request starts (and resets the idle pool)
+    llm._last_done -= 60
+    assert llm._begin() is False and pool.closed == 1  # another request is in flight: its connection is not cut
+    llm._end(), llm._end()
+    assert llm._in_flight == 0
+
+
 @pytest.mark.parametrize("effort", ["low", "none"])
 async def test_luna_first_call_does_not_probe_unsupported_temperature(effort):
     seen = []

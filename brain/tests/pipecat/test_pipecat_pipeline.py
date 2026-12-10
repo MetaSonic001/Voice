@@ -122,6 +122,7 @@ def test_an_unfinished_sentence_with_nothing_after_it_is_recorded_as_a_wasted_wa
         await h.stop()
         assert h.link.questions == ["I want to know about FD rates and"]
         assert h.link.timings[-1].get("held") == "timeout"
+        assert -60 < h.link.timings[-1]["speech_dbfs"] <= h.link.timings[-1]["speech_peak_dbfs"] <= 0  # loudness recorded
 
     run(go())
 
@@ -196,5 +197,68 @@ def test_pipecat_mode_stops_on_any_speech():
         await h.quiet(2000)
         await h.stop()
         assert h.played_seconds() < len(" ".join(LONG).split()) * 0.1
+
+    run(go())
+
+
+# ───────── TURN_COMPLETION=llm: the brain's understanding says whether the caller finished ─────────
+# A long silence timeout stands in for Smart Turn holding a turn open ("not finished", then its fallback).
+
+def test_ai_says_finished_so_the_reply_does_not_wait_for_the_fallback():
+    async def go():
+        link = FakeLink(think_s=0.3)
+        link.complete = {Q}
+        h, script = await _harness(link=link, turn_completion="llm", end_silence_ms=4000)
+        await script.say(h, 1000, Q)
+        await h.quiet(2000)  # half the 4 s fallback
+        assert h.link.questions == [Q]  # the turn ended on the AI's verdict, not the fallback
+        await h.quiet(500)
+        await h.stop()
+        assert h.link.turn_timings[0].get("ended_by") == "ai"
+
+    run(go())
+
+
+def test_ai_says_unfinished_so_the_next_words_join_the_turn():
+    async def go():
+        link = FakeLink(think_s=0.2)
+        link.incomplete = {"I want to know about"}
+        h, script = await _harness(link=link, turn_completion="llm")
+        await script.say(h, 800, "I want to know about")
+        await h.quiet(1400)  # the turn ended; the AI heard it was unfinished, nothing was said
+        await script.say(h, 800, "FD rates for senior citizens")
+        await h.quiet(2500)
+        await h.stop()
+        assert h.link.questions == ["I want to know about", "I want to know about FD rates for senior citizens"]
+        assert h.played_seconds() < 3  # one answer only, to the whole sentence
+        assert h.link.turn_timings[-1].get("held") == "continued"
+
+    run(go())
+
+
+def test_ai_says_unfinished_but_nothing_more_comes_so_it_is_answered():
+    async def go():
+        link = FakeLink(think_s=0.2)
+        link.incomplete = {"I want to know about"}
+        h, script = await _harness(link=link, turn_completion="llm")
+        await script.say(h, 800, "I want to know about")
+        await h.quiet(4500)
+        await h.stop()
+        assert h.link.questions == ["I want to know about", "I want to know about"]
+        assert h.link.turn_timings[-1].get("turn_final") is True  # the brain answers what was said
+        assert h.link.turn_timings[-1].get("held") == "timeout"
+
+    run(go())
+
+
+def test_the_word_rule_still_works_when_the_ai_check_is_off():
+    async def go():
+        h, script = await _harness()  # TURN_COMPLETION=off (default)
+        await script.say(h, 900, "I want to know about FD rates and")
+        await h.quiet(1300)
+        await script.say(h, 700, "for senior citizens too")
+        await h.quiet(2500)
+        await h.stop()
+        assert h.link.questions == ["I want to know about FD rates and for senior citizens too"]
 
     run(go())

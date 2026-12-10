@@ -6,6 +6,7 @@ the cross-encoder reranker then orders the best candidates precisely.
 """
 
 import asyncio
+import logging
 import threading
 import time
 from collections import OrderedDict
@@ -50,6 +51,7 @@ def rrf_fuse(dense: list[Hit], keyword: list[Hit]) -> list[Hit]:
     return sorted(merged.values(), key=lambda h: h.rrf, reverse=True)
 
 
+logger = logging.getLogger(__name__)
 EMBED_CACHE = 512  # recent query vectors kept (about 4 KB each): banking questions repeat, the same words give the same vector
 
 
@@ -158,7 +160,19 @@ class Retriever:
             timings["keyword_ms"] = _ms(t)
             return hits
 
-        dense_hits, keyword_hits = await asyncio.gather(dense_task(), keyword_task())
+        async def dense_in_time():
+            # A stuck search-vector step must not hold the caller in silence (live call 59253c54: keyword search was
+            # done in 0.3 s, the query vector never came, 52 s of silence until the caller spoke). Past SEARCH_TIMEOUT_S
+            # the turn goes on with the keyword results alone.
+            limit = getattr(self.s, "search_timeout_s", 0) or None
+            try:
+                return await asyncio.wait_for(dense_task(), limit)
+            except TimeoutError:
+                timings["dense_timeout"] = True
+                logger.warning("search vector timed out; keyword results only", extra={"data": {"limit_s": limit}})
+                return []
+
+        dense_hits, keyword_hits = await asyncio.gather(dense_in_time(), keyword_task())
         fused = rrf_fuse(dense_hits, keyword_hits)
         candidates = fused[: self.s.rerank_candidates]
         if not self.s.rerank:  # RERANK=false: keep the RRF order; no rerank_ms (the step did not run)

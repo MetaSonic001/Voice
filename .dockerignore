@@ -17,6 +17,8 @@ brain/evals/cache/
 brain/evals/reports/
 # dummy data for the embedded mock bank (read only, never modified)
 !Sample Questions/Inbound_Voice_Agent_Dummy_Data.xlsx
+!scripts/install_corporate_ca.sh
+
 
 # ── ui ──
 !ui/package.json

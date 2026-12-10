@@ -75,3 +75,63 @@ async def test_switched_off_it_does_nothing(client, container, spy):
     finally:
         container.conversation.s.early_understanding = True
     assert not spy and sid not in container.conversation._early
+
+
+# ───────── TURN_COMPLETION=llm: the same understanding call says whether the caller finished ─────────
+
+VOICE = {"engine": "pipecat", "input": "speech"}
+
+
+@pytest.fixture
+def judged(container):
+    container.conversation.s.turn_completion = "llm"
+    yield container
+    container.conversation.s.turn_completion = "off"
+
+
+async def _kinds(conversation, text, sid, timings):
+    events = [e async for e in conversation.turn(text, sid, extra_timings=dict(timings))]
+    return [e.kind for e in events], events
+
+
+async def test_with_the_check_off_the_understanding_prompt_is_unchanged(client, container):
+    seen = []
+    real = container.conversation.llm.json
+
+    async def wrapped(model, system, user, schema, *a, **k):
+        seen.append((system, schema))
+        return await real(model, system, user, schema, *a, **k)
+
+    container.conversation.llm.json = wrapped
+    try:
+        await _kinds(container.conversation, "What is the minimum balance for a savings account?", _session(client), VOICE)
+    finally:
+        container.conversation.llm.json = real
+    system, schema = seen[0]
+    assert "turn_complete" not in system and "turn_complete" not in schema["properties"]
+
+
+async def test_unfinished_words_say_nothing_and_save_nothing(client, judged, spy):
+    sid = _session(client)
+    kinds, _ = await _kinds(judged.conversation, "I want to know about", sid, VOICE)
+    assert kinds == ["incomplete"]  # nothing said
+    assert client.get(f"/api/v1/calls/{sid}").json()["turns"] == []  # nothing recorded as a turn
+    calls = len(spy)
+    kinds, events = await _kinds(judged.conversation, "I want to know about", sid, {**VOICE, "turn_final": True})
+    assert "done" in kinds and len(spy) == calls  # the wait ran out: answered from the same reading, no second call
+
+
+async def test_finished_words_are_answered_as_usual(client, judged):
+    kinds, _ = await _kinds(judged.conversation, "What is the minimum balance for a savings account?", _session(client), VOICE)
+    assert "incomplete" not in kinds and kinds[-1] == "done"
+
+
+async def test_text_chat_is_never_held(client, judged):
+    kinds, _ = await _kinds(judged.conversation, "I want to know about", _session(client), {"input": "text"})
+    assert "incomplete" not in kinds and kinds[-1] == "done"
+
+
+async def test_the_early_reading_reports_its_verdict(client, judged, spy):
+    assert await judged.conversation.prepare("I want to know about", _session(client)) == {"complete": False}
+    assert await judged.conversation.prepare("What is the minimum balance for a savings account?",
+                                             _session(client)) == {"complete": True}

@@ -117,7 +117,8 @@ def _build_provider(s: Settings) -> LLM:
         from app.adapters.bedrock import BedrockLLM
 
         # "low" for the calls that pass no effort (hand-over summary, judge); understanding and answers pass their own
-        return BedrockLLM(s.aws_region, s.llm_timeout_s, api_key=s.aws_bearer_token_bedrock.get_secret_value())
+        return BedrockLLM(s.aws_region, s.llm_timeout_s, api_key=s.aws_bearer_token_bedrock.get_secret_value(),
+                          idle_reset_s=s.llm_idle_reset_s)
     if s.llm_provider == "openai":
         from app.adapters.llm import OpenAICompatibleLLM
 
@@ -180,10 +181,15 @@ def build_search(s: Settings) -> tuple[Embedder, Reranker]:
     if s.search_runtime == "onnx":  # the same models as ONNX files, on the CPU (ADR 0029)
         from app.adapters.models import OnnxEmbedder, OnnxReranker
 
-        embedder = OnnxEmbedder(s.embed_model, s.embed_dim, models_dir=models_dir)
-        reranker = OnnxReranker(s.rerank_model, s.rerank_max_tokens, models_dir=models_dir) if s.rerank else NoReranker()
+        embedder = OnnxEmbedder(s.embed_model, s.embed_dim, models_dir=models_dir, threads=s.search_threads)
+        reranker = OnnxReranker(s.rerank_model, s.rerank_max_tokens, models_dir=models_dir, threads=s.search_threads)             if s.rerank else NoReranker()
     elif s.search_runtime == "torch":
         from app.adapters.models import CrossEncoderReranker, TransformerEmbedder
+
+        if s.search_threads > 0:  # PyTorch on the CPU uses every core by default; leave some for the call audio
+            import torch
+
+            torch.set_num_threads(s.search_threads)
 
         embedder = TransformerEmbedder(s.embed_model, s.embed_dim, s.device, models_dir=models_dir)
         reranker = CrossEncoderReranker(s.rerank_model, s.device, s.rerank_max_tokens, models_dir=models_dir) \

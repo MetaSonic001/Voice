@@ -90,6 +90,8 @@ class FakeLLM:
                 "search_query_en": question, "facts": {"senior_citizen": "unknown", "product": "", "tenure": "", "amount": "",
                                                        "account": ""},
                 "department": "credit_cards" if "credit" in first else "payments" if requests[0]["kind"] == "issue" else "general"}
+        if "turn_complete" in schema.get("properties", {}):  # TURN_COMPLETION=llm: unfinished = ends on a joining word
+            data["turn_complete"] = not re.search(r"\b(about|and|aur|but)\W*$", question.lower())
         return data, {"model": model, "latency_ms": 1, "prompt_tokens": 0, "completion_tokens": 0, "retries": 0}
 
     @staticmethod

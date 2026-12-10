@@ -100,7 +100,7 @@ class NoReranker:
 
 # ───────── ONNX Runtime (SEARCH_RUNTIME=onnx, CPU) ─────────
 
-def _onnx_load(folder: Path):
+def _onnx_load(folder: Path, threads: int = 0):
     """The tokenizer and an ONNX Runtime session for models/<folder> (from `download_models.py --onnx`)."""
     import onnxruntime as ort
     from transformers import AutoTokenizer
@@ -110,6 +110,8 @@ def _onnx_load(folder: Path):
     tok_dir = folder / "onnx" if (folder / "onnx" / "tokenizer.json").exists() else folder
     opts = ort.SessionOptions()
     opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    if threads > 0:  # SEARCH_THREADS: leave cores for the call audio (Silero, Smart Turn) in the same process
+        opts.intra_op_num_threads = threads
     session = ort.InferenceSession(str(folder / "onnx" / "model.onnx"), opts, providers=["CPUExecutionProvider"])
     return AutoTokenizer.from_pretrained(str(tok_dir)), session
 
@@ -125,10 +127,11 @@ def _onnx_run(session, batch) -> "object":
 class OnnxEmbedder:
     """bge-m3 as ONNX: the [CLS] vector, L2-normalised - the same as TransformerEmbedder."""
 
-    def __init__(self, model: str, dim: int, max_seq_length: int = 512, models_dir: Path = Path("models")):
+    def __init__(self, model: str, dim: int, max_seq_length: int = 512, models_dir: Path = Path("models"),
+                 threads: int = 0):
         self.device = "cpu (onnx)"
         self.name, self.dim, self.max_len = model, dim, max_seq_length  # same name: the stored embeddings stay valid
-        self._tok, self._session = _onnx_load(models_dir / f"{model.split('/')[-1]}-onnx")
+        self._tok, self._session = _onnx_load(models_dir / f"{model.split('/')[-1]}-onnx", threads)
         self._lock = threading.Lock()
 
     def embed(self, texts: list[str], batch_size: int = 16) -> list[list[float]]:
@@ -152,10 +155,10 @@ class OnnxEmbedder:
 class OnnxReranker:
     """bge-reranker-v2-m3 as ONNX: one logit per (question, passage), squashed to 0..1 - the same as CrossEncoderReranker."""
 
-    def __init__(self, model: str, max_length: int = 384, models_dir: Path = Path("models")):
+    def __init__(self, model: str, max_length: int = 384, models_dir: Path = Path("models"), threads: int = 0):
         self.device = "cpu (onnx)"
         self.name, self.max_len = model, max_length
-        self._tok, self._session = _onnx_load(models_dir / f"{model.split('/')[-1]}-onnx")
+        self._tok, self._session = _onnx_load(models_dir / f"{model.split('/')[-1]}-onnx", threads)
         self._lock = threading.Lock()
 
     def score(self, query: str, passages: list[str], batch_size: int = 16) -> list[float]:
