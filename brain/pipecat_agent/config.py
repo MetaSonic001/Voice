@@ -67,7 +67,10 @@ class Settings(BaseModel):
     vad_start_ms: int = 200
     end_silence_ms: int = 700
     incomplete_wait_ms: int = 2500
-    turn_completion: str = "off"  # off | llm: the brain's understanding says whether the caller finished (brain README)
+    # off | llm: the brain's understanding call also says whether the caller finished (no extra LLM call). llm since 13 Dec
+    # (voice test pick-1 / c01-fix: fewest talk-overs, P50 -174 ms, P90 -1584 ms vs built-in). Sent per call to the
+    # brain, so the brain-wide TURN_COMPLETION stays off and no other path changes.
+    turn_completion: str = "llm"
     bargein_min_ms: int = 350
     max_utterance_s: float = 30.0
     no_input_s: float = 8.0

@@ -564,6 +564,7 @@ class VoiceSession:
         self.player.enqueue(pcm)
         self._agent_audio_started = True
         await self.player.wait_done()
+        await self.send_json({"type": "phrase_played", "phrase": kind})  # the voice test speaks only after the greeting
         self._arm_no_input()
 
     # ───────── silence handling ─────────

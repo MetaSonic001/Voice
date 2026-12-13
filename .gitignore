@@ -51,6 +51,7 @@ sarvam-check/
 test_voice_pipeline.py
 .claude/launch.json
 docs/diagrams/drawio/03-dfd-level-0.drawio
+docs/loop-wiki
 
 # PII model weights (~560 MB): copied from the bank's approved store, never committed (pii_guard_v1/README.md)
 pii_guard_v1/models/

@@ -74,3 +74,50 @@ async def test_a_stuck_search_vector_does_not_hold_the_turn():
     started = _time.perf_counter()
     await r.search("fd rates", "fd rates", timings)
     assert _time.perf_counter() - started < 0.8 and timings["dense_timeout"] is True and "keyword_ms" in timings
+
+
+async def test_a_timed_out_search_still_says_how_long_and_where_it_stuck():
+    """Live calls 10-11 Dec: the vector step timed out and the call record showed no search time at all (the "missing"
+    4.2 s). The timeout, the step it was stuck in and the whole search time are kept."""
+    import time as _time
+
+    class StuckEmbedder(CountingEmbedder):
+        def embed_query(self, text):
+            _time.sleep(0.6)
+            return super().embed_query(text)
+
+    r, _ = _retriever(search_timeout_s=0.2, dense_k=5, keyword_k=5, rerank_candidates=5)
+    r.embedder = StuckEmbedder()
+    r.keyword = lambda query, k: []
+    timings: dict = {}
+    await r.search("fd rates", "fd rates", timings)
+    assert timings["dense_stuck_at"] == "embedding"
+    assert 150 <= timings["search_timeout_ms"] < 600 and timings["search_ms"] >= timings["search_timeout_ms"]
+    assert "embed_ms" not in timings  # not finished when the turn went on
+
+
+async def test_a_normal_search_records_each_step():
+    r, _ = _retriever(search_timeout_s=3, dense_k=5, keyword_k=5, rerank_candidates=5)
+    r.dense = lambda vector, k: []
+    r.keyword = lambda query, k: []
+    timings: dict = {}
+    await r.search("fd rates", "fd rates", timings)
+    assert {"embed_ms", "dense_ms", "keyword_ms", "search_ms"} <= timings.keys() and "dense_timeout" not in timings
+
+
+def test_a_slow_embedding_is_logged_with_why(monkeypatch, caplog):
+    import logging
+    import time as _time
+
+    class SlowEmbedder(CountingEmbedder):
+        def embed_query(self, text):
+            _time.sleep(0.05)
+            return super().embed_query(text)
+
+    monkeypatch.setattr(retrieval, "SLOW_EMBED_MS", 10)
+    r, _ = _retriever()
+    r.embedder = SlowEmbedder()
+    with caplog.at_level(logging.WARNING, logger="app.services.retrieval"):
+        r.embed("savings account minimum balance")
+    record = next(x for x in caplog.records if x.getMessage() == "slow query embedding")
+    assert record.data["wall_ms"] >= 40 and record.data["cpu_ms"] < record.data["wall_ms"]  # it slept: waiting, not CPU

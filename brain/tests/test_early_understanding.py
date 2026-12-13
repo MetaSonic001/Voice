@@ -135,3 +135,16 @@ async def test_the_early_reading_reports_its_verdict(client, judged, spy):
     assert await judged.conversation.prepare("I want to know about", _session(client)) == {"complete": False}
     assert await judged.conversation.prepare("What is the minimum balance for a savings account?",
                                              _session(client)) == {"complete": True}
+
+
+async def test_one_call_can_ask_for_the_check_with_it_off_brain_wide(client, container, spy):
+    """The voice test compares engines side by side: one Pipecat call asks for the check (its timings and its
+    prepare say so); calls that don't ask are unchanged."""
+    assert container.conversation.s.turn_completion == "off"
+    asked = {**VOICE, "turn_completion": "llm"}
+    kinds, _ = await _kinds(container.conversation, "I want to know about", _session(client), asked)
+    assert kinds == ["incomplete"]
+    kinds, _ = await _kinds(container.conversation, "I want to know about", _session(client), VOICE)
+    assert "incomplete" not in kinds and kinds[-1] == "done"
+    assert await container.conversation.prepare("I want to know about", _session(client), judge=True) == {"complete": False}
+    assert await container.conversation.prepare("I want to know about", _session(client)) is None

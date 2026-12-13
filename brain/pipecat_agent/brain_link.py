@@ -97,10 +97,10 @@ class BrainLink:
         finally:
             self._turns.pop(turn_id, None)
 
-    def prepare(self, text: str) -> None:
+    def prepare(self, text: str, judge: bool = False) -> None:
         """The caller paused but may not be finished: the brain reads these words now and uses that reading only if the
         turn that follows has the same understanding input ("" = drop it, the caller spoke again)."""
-        self._send({"type": "prepare", "text": text})
+        self._send({"type": "prepare", "text": text, "judge": judge})  # judge: also say whether the caller finished
 
     def cancel(self, turn_id: str) -> None:
         self._send({"type": "cancel", "id": turn_id})

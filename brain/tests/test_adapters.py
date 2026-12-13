@@ -297,3 +297,33 @@ def test_s3_store_roundtrip_with_encryption():
         assert path.read_bytes() == b"hello"
     store.delete_prefix("doc/")
     assert not s3.objects
+
+
+def test_bedrock_warm_opens_the_connection_only_after_idle():
+    """A call starts: after an idle gap the fresh connection opens while the greeting plays, not on turn 1."""
+    stub = StubBedrock()
+    pool = _pooled(stub)
+    listed = []
+    stub.list_async_invokes = lambda **kw: listed.append(kw) or {}
+    llm = BedrockLLM("ap-south-1", client=stub, idle_reset_s=50)
+    llm.warm()  # not idle: nothing sent
+    assert listed == [] and pool.closed == 0
+    llm._last_done -= 60
+    llm.warm()
+    assert len(listed) == 1 and pool.closed == 1 and llm._in_flight == 0
+    llm.warm()  # just used: kept
+    assert len(listed) == 1
+
+
+def test_bedrock_warm_ignores_a_refused_listing():
+    stub = StubBedrock()
+    _pooled(stub)
+
+    def refused(**kw):
+        raise RuntimeError("AccessDenied")
+
+    stub.list_async_invokes = refused
+    llm = BedrockLLM("ap-south-1", client=stub, idle_reset_s=50)
+    llm._last_done -= 60
+    llm.warm()  # no error: only the connection mattered
+    assert llm._in_flight == 0

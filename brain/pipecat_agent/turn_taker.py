@@ -125,6 +125,7 @@ class TurnTaker(FrameProcessor):
         if self.ai_turns and hasattr(link, "on_prepared"):
             link.on_prepared = self._on_prepared
         self.vad_stop_secs, self.tts_switch, self.barge_mode = vad_stop_secs, tts_switch, barge_mode
+        self.smart_turn_info: dict | None = None  # set by pipeline.build (watch_turns): what Smart Turn decided
         self.streaming_stt, self.greeting, self.session_id = streaming_stt, greeting, session_id
         self.language = (greeting or {}).get("language", "hi")
         self._tts_language = None
@@ -342,7 +343,7 @@ class TurnTaker(FrameProcessor):
     def _prepare(self, text: str) -> None:
         if text != self._prepared:
             self._prepared = text
-            self.brain.prepare(text)
+            self.brain.prepare(text, judge=self.ai_turns)  # TURN_COMPLETION=llm (per call): ask whether it is finished
 
     async def _decide(self, turn: Turn) -> None:
         if not turn.parts:  # the transcript can arrive just after the turn ends (it is queued behind it)
@@ -459,6 +460,8 @@ class TurnTaker(FrameProcessor):
         decided = time.monotonic()
         speech_end = self._speech_end if input_kind == "speech" else decided
         timings = {"input": input_kind, "engine": "pipecat", "turn_mode": self.s.turn_mode}
+        if self.ai_turns:
+            timings["turn_completion"] = "llm"  # this call asks the brain whether the caller finished
         if turn and input_kind == "speech":
             timings.update(endpoint_ms=round((decided - speech_end) * 1000),
                            utterance_ms=round((turn.stopped_at - turn.started) * 1000) if turn.stopped_at else None)
@@ -466,6 +469,21 @@ class TurnTaker(FrameProcessor):
                 timings["stt_ms"] = max(0, round((turn.first_text_at - speech_end) * 1000))
             if turn.held:
                 timings["held"] = turn.held
+            # Where the end-of-speech wait went: Silero's stop wait, Smart Turn's verdict (and its fallback), the final
+            # words from speech-to-text. All in ms from when the caller stopped speaking.
+            timings["vad_stop_ms"] = round(self.vad_stop_secs * 1000)
+            if turn.last_text_at:
+                timings["stt_final_ms"] = max(0, round((turn.last_text_at - speech_end) * 1000))
+            info = self.smart_turn_info
+            if info and info.get("verdict_at", 0) >= turn.started:
+                timings["smart_turn"] = info.get("verdict")
+                if isinstance(info.get("prob"), (int, float)):
+                    timings["smart_turn_prob"] = round(float(info["prob"]), 3)
+                if isinstance(info.get("model_ms"), (int, float)):
+                    timings["smart_turn_model_ms"] = round(float(info["model_ms"]))
+                timings["smart_turn_at_ms"] = max(0, round((info["verdict_at"] - speech_end) * 1000))
+                if info.get("fallback_at", 0) >= info["verdict_at"]:  # it said "not finished"; silence ended the turn
+                    timings["smart_turn_fallback_ms"] = max(0, round((info["fallback_at"] - speech_end) * 1000))
             if final:
                 timings["turn_final"] = True  # TURN_COMPLETION=llm: the wait is over; answer what was said
             if turn.ended_by_ai:
@@ -502,6 +520,12 @@ class TurnTaker(FrameProcessor):
             if sentences:
                 await self._wait_played()
         except asyncio.CancelledError:
+            # Interrupted (the caller cut in) or replaced: still record how fast the reply started, or interrupted turns
+            # disappear from the speed numbers (call 734c0db0 turn 1 had no first audio).
+            if trace_id and self._reply_audio_at and input_kind == "speech":
+                ms = round((self._reply_audio_at - speech_end) * 1000)
+                self.brain.voice_timings(trace_id, {**timings, "voice_to_voice_ms": ms, "first_audio_ms": ms,
+                                                    "interrupted": True})
             raise
         except Exception as e:
             logger.error(f"reply failed: {type(e).__name__}")
@@ -540,6 +564,7 @@ class TurnTaker(FrameProcessor):
         await self._speak(p["speech"], p.get("language") or self.language)
         if wait:
             await self._wait_played()
+            await self.tell({"type": "phrase_played", "phrase": kind})
             self._agent_text = ""
             if kind not in ("goodbye",):
                 self._arm_no_input()
@@ -555,6 +580,7 @@ class TurnTaker(FrameProcessor):
             async def greet():
                 await self._speak(self.greeting["speech"], self.language)
                 await self._wait_played()
+                await self.tell({"type": "phrase_played", "phrase": "greeting"})  # the voice test speaks only after this
                 self._agent_text = ""
                 self._arm_no_input()
 

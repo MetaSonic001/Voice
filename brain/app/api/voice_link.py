@@ -178,6 +178,8 @@ async def link(ws: WebSocket):
                 loop.run_in_executor(None, lambda: c.audit.system_error(detail.get("source", "voice"), detail.get("error", ""),
                                                                          session_id))
 
+        if hasattr(c.llm, "warm"):  # the LLM connection opens while the greeting plays, not on the first question
+            asyncio.get_running_loop().run_in_executor(None, c.llm.warm)
         audit("call_started", caller=mask_number(caller), language=first.get("language"), recorded=bool(recorder),
               engine=str(first.get("engine") or "external")[:20])
         LIVE_SESSIONS[session_id] = call
@@ -236,7 +238,7 @@ async def link(ws: WebSocket):
                 turns[turn_id] = asyncio.create_task(run_turn(turn_id, str(event["text"])[:1000], timings))
             elif kind == "prepare":  # read-only; the turn uses it only for an identical input (conversation.prepare)
                 async def prepare_and_tell(text: str = str(event.get("text") or "")[:1000]):
-                    verdict = await c.conversation.prepare(text, session_id)
+                    verdict = await c.conversation.prepare(text, session_id, judge=event.get("judge") is True)
                     if verdict and text:  # TURN_COMPLETION=llm: whether these words are a finished turn
                         await send_json({"type": "prepared", "text": text, **verdict})
 

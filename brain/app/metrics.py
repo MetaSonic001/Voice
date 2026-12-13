@@ -15,5 +15,5 @@ STAGE_SECONDS = Histogram("brain_stage_seconds", "Latency of each pipeline stage
 def observe_turn(outcome: str, language: str, timings: dict) -> None:
     TURNS.labels(outcome, language).inc()
     for stage, ms in timings.items():
-        if isinstance(ms, (int, float)):
+        if isinstance(ms, (int, float)) and not isinstance(ms, bool) and stage.endswith("_ms"):  # times only, not flags
             STAGE_SECONDS.labels(stage.removesuffix("_ms")).observe(ms / 1000)

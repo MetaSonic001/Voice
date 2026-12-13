@@ -20,7 +20,10 @@ from calls import CLIPS  # noqa: E402
 HERE = Path(__file__).resolve().parent
 RESULTS = Path(os.environ.get("VOICETEST_RESULTS") or HERE.parent / "brain" / "data" / "voicetest")
 LABELS = {"builtin": "Built-in: Silero + our rules", "pipecat_smart": "Pipecat: Silero + Smart Turn v3",
-          "pipecat_sarvam": "Pipecat: Sarvam VAD + our rules"}
+          "pipecat_sarvam": "Pipecat: Sarvam VAD + our rules",
+          "pipecat_pure": "Pipecat: Silero + Smart Turn v3, no rules of ours",
+          "pipecat_smart_ai": "Pipecat: Smart Turn v3 + the brain says when finished",
+          "pipecat_smart_short": "Pipecat: Smart Turn v3, 1.2 s fallback"}
 
 
 def label(run: dict) -> str:
@@ -116,14 +119,22 @@ def summarise(runs: list[dict]) -> dict:
     bt = [x["_brain"]["timings"] for x in clean if x.get("_brain") and x["_brain"].get("timings")]
     for k in ("understand_ms", "llm_ttft_ms", "first_reply_ms", "total_ms"):
         s[f"brain_{k}"] = med([t.get(k) for t in bt])
-    for k in ("endpoint_ms", "stt_ms"):
+    for k in ("endpoint_ms", "stt_ms", "smart_turn_at_ms", "stt_final_ms"):
         s[f"own_{k}"] = med([(x.get("engine_own") or {}).get(k) for x in clean])
+    # Pipecat's end of turn: how often Smart Turn said "not finished" and its silence fallback ended the turn anyway
+    # (a long wait), and how often our "...and" rule held the turn open
+    judged = [x for x in clean if (x.get("engine_own") or {}).get("smart_turn")]
+    s["smart_fallback"] = frac(sum("smart_turn_fallback_ms" in x["engine_own"] for x in judged), len(judged)) if judged else None
+    s["held"] = sum(bool((x.get("engine_own") or {}).get("held")) for x in clean)
+    s["ended_by_ai"] = sum((x.get("engine_own") or {}).get("ended_by") == "ai" for x in clean)
     # turn-taking
     pauses = [x for x in says if x.get("one_turn")]
     s["pause_kept"] = frac(sum(x.get("user_turns") == 1 and not x.get("talk_over") for x in pauses), len(pauses))
     s["talk_over"] = frac(sum(bool(x.get("talk_over")) for x in says), len(says))
     s["split_turns"] = sum(max(0, (x.get("user_turns") or 0) - 1) for x in says)
     s["no_reply"] = sum(x.get("voice_to_voice_ms") is None and not x.get("talk_over") for x in says)
+    # the next clip waited for the engine's "reply played" signal; "silence" = the fallback, where it may have talked over
+    s["end_by_silence"] = sum(x.get("reply_end_by") == "silence" for x in says + codes)
     # barge-in (only cuts made while the agent was really talking)
     live = [x["cut"] for x in cuts if x["cut"].get("agent_was_talking")]
     stops = [c for c in live if c["should_stop"]]
@@ -167,10 +178,16 @@ ROWS = [
         ("brain_llm_ttft_ms", "   of which: answer LLM first token (brain)", ms),
         ("brain_understand_ms", "   of which: understanding call (brain)", ms),
         ("tts_to_ear", "First sentence -> caller hears it (TTS + transport)", ms),
-        ("own_endpoint_ms", "Engine's own: end-of-turn wait", ms), ("own_stt_ms", "Engine's own: STT", ms)]),
+        ("own_endpoint_ms", "Engine's own: end-of-turn wait", ms), ("own_stt_ms", "Engine's own: STT", ms),
+        ("own_smart_turn_at_ms", "   Smart Turn's verdict, after the caller stopped", ms),
+        ("own_stt_final_ms", "   Final words, after the caller stopped", ms),
+        ("smart_fallback", "   Turns Smart Turn called unfinished (ended by its silence fallback)", str),
+        ("held", "   Turns our '...and' rule held open", str),
+        ("ended_by_ai", "   Turns ended early by the brain ('finished')", str)]),
     ("Turn-taking", [
         ("pause_kept", "Paused questions kept as one turn", str), ("talk_over", "Agent spoke while caller still talking", str),
-        ("split_turns", "Extra turns (one utterance cut in two)", str), ("no_reply", "No reply heard", str)]),
+        ("split_turns", "Extra turns (one utterance cut in two)", str), ("no_reply", "No reply heard", str),
+        ("end_by_silence", "Replies with no 'played' signal (next clip timed by silence)", str)]),
     ("Interruptions", [
         ("stopped", "Real interruptions: agent stopped", str), ("stop_p50", "Time to go quiet P50", ms),
         ("stop_p90", "Time to go quiet P90", ms), ("stop_max", "Time to go quiet max", ms),
@@ -191,6 +208,7 @@ BETTER = {k: "low" for k in ("v2v_p50", "v2v_p90", "v2v_p99", "v2v_mean", "v2v_c
                              "v2v_en_p50", "v2v_hi_p50", "v2v_hinglish_p50", "code_to_voice_p50",
                              "new_question_v2v_p50", "to_words", "brain_first_sentence", "brain_llm_ttft_ms",
                              "brain_understand_ms", "tts_to_ear", "own_endpoint_ms", "own_stt_ms", "talk_over",
+                             "own_smart_turn_at_ms", "own_stt_final_ms", "held",
                              "split_turns", "no_reply", "stop_p50", "stop_p90", "stop_max", "false_stops",
                              "intent_unmatched", "wer_en", "errors", "replies_with_gap", "gaps_per_reply",
                              "longest_gap_p90")}
@@ -272,7 +290,7 @@ def _step(st: dict) -> dict:
     """What the page shows for one turn of one call."""
     keep = ("step", "kind", "clip", "lang", "expect", "at_s", "heard_as", "user_turns", "talk_over", "voice_to_voice_ms",
             "to_words_ms", "words_to_first_sentence_ms", "first_sentence_to_audio_ms", "reply_gaps", "auth",
-            "code_to_voice_ms", "error", "one_turn")
+            "code_to_voice_ms", "error", "one_turn", "reply_end_by")
     out = {k: st.get(k) for k in keep if st.get(k) is not None}
     if st.get("clip") in CLIPS:
         out["words"] = CLIPS[st["clip"]][1]

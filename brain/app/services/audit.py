@@ -286,6 +286,7 @@ def _turn_view(t: dict) -> dict:
 
 
 REASONS = {"low_relevance": "no relevant passage was found in the knowledge base",
+           "search_timeout": "the knowledge search was too slow (its embedding step passed SEARCH_TIMEOUT_S)",
            "not_in_sources": "the knowledge base does not contain the answer",
            "figure_check_failed": "a figure could not be verified against the source",
            "unsafe_output": "the reply asked for a secret or gave a link not in the sources (blocked)",

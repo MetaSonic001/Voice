@@ -104,3 +104,18 @@ async def test_when_the_pii_model_fails_the_llm_is_not_called(client, container)
     finally:
         container.conversation.masker, container.conversation.llm.json = None, real
     assert reply.outcome == "error" and reply.route == "handoff" and not calls
+
+
+def test_pipecat_stt_is_not_counted_twice_in_the_time_shares():
+    """Live call 734c0db0: end-of-speech 68% + STT 19% - but in Pipecat the STT runs inside the end-of-speech wait."""
+    turns = [_turn(1, {"first_reply_ms": 300, "understand_ms": 200},
+                   {"engine": "pipecat", "endpoint_ms": 2000, "stt_ms": 1900, "voice_to_voice_ms": 2600})]
+    m = call_metrics(turns, [])
+    shares = m["summary"]["time_share_pct"]
+    assert "stt_ms" not in shares and m["turns"][0]["slowest"] == "endpoint_ms"
+    assert m["summary"]["stages"]["stt_ms"]["p50"] == 1900  # still shown on its own
+
+
+def test_the_whole_search_step_is_used_when_recorded():
+    m = turn_metrics({"timings": {"search_ms": 3100, "embed_ms": 0, "search_timeout_ms": 3000}, "voice": {}})
+    assert m["stages"]["search_ms"] == 3100

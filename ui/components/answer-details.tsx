@@ -12,12 +12,16 @@ import { api, type Grounding, type Trace, traceUrl } from "@/lib/api";
 
 // Steps in the order they happen. Vector search, keyword search and embedding run in parallel.
 export const STEPS: [string, string][] = [
+  ["smart_turn_at_ms", "Smart Turn decided ∥"],
+  ["smart_turn_fallback_ms", "Smart Turn fallback ended it ∥"],
+  ["stt_final_ms", "Final words arrived ∥"],
   ["endpoint_ms", "Waiting for end of speech"],
   ["stt_ms", "Speech → text"],
   ["understand_ms", "Understanding (LLM)"],
   ["embed_ms", "Embed question ∥"],
   ["dense_ms", "Vector search ∥"],
   ["keyword_ms", "Keyword search ∥"],
+  ["search_timeout_ms", "Vector search timed out ∥"],
   ["rerank_ms", "Rerank passages"],
   ["bank_ms", "Bank data"],
   ["llm_ttft_ms", "Answer: first token"],

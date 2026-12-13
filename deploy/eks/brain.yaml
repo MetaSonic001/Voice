@@ -32,6 +32,8 @@ data:
   SEARCH_PROVIDER: local       # bge-m3 inside this pod, on the CPU
   DEVICE: cpu
   RERANK: auto                 # off on a CPU: RRF order, refusal gate MIN_DENSE_SCORE (ADR 0031)
+  SEARCH_THREADS: "2"          # m7i.xlarge = 4 vCPU (2 real cores); the models see the node, not the pod: never leave 0
+  PII_THREADS: "1"             # with PII_GUARD=true; search + PII + audio models must fit the node's cores
   VECTOR_STORE: pgvector       # RDS PostgreSQL with the vector extension
   FILE_STORE: s3
   S3_BUCKET: BUCKET_NAME

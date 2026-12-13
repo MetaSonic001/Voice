@@ -160,8 +160,11 @@ export const api = {
   feedback: (id: string, verdict: "correct" | "wrong") => post<unknown>(`/v1/traces/${id}/feedback`, { verdict, note: "" }),
   callers: () => call<Caller[]>("/v1/demo/callers"),
   voiceEngine: () => call<{ engine: "pipecat" | "builtin"; fallback: "builtin" | null }>("/v1/voice/engine"),
-  newSession: (caller_number: string | null, language: string, draft = false) =>
-    post<{ id: string; draft?: boolean }>("/v1/sessions", { caller_number, language, draft }),
+  newSession: async (caller_number: string | null, language: string, draft = false) => {
+    const s = await post<{ id: string; session_token?: string; draft?: boolean }>("/v1/sessions", { caller_number, language, draft });
+    if (s.session_token) sessionTokens.set(s.id, s.session_token); // sent back on every request of this session (X-Session-Token)
+    return s;
+  },
   ask: (question: string, session_id: string) => post<Reply>("/v1/ask", { question, session_id }),
   verify: (session_id: string, code: string) =>
     post<{ auth: Auth; message: string; reply: Reply | null }>("/v1/auth/verify", { session_id, code }),

@@ -171,7 +171,7 @@ class FakeLink:
     def voice_timings(self, trace_id: str, timings: dict) -> None:
         self.timings.append(timings)
 
-    def prepare(self, text: str) -> None:
+    def prepare(self, text: str, judge: bool = False) -> None:
         self.prepared.append(text)
         if text and self.on_prepared and text in self.complete:
             asyncio.get_running_loop().call_later(self.think_s, self.on_prepared,

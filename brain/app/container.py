@@ -196,9 +196,28 @@ def build_search(s: Settings) -> tuple[Embedder, Reranker]:
             if s.rerank else NoReranker()
     else:
         raise ValueError(f"unknown SEARCH_RUNTIME '{s.search_runtime}' (use torch or onnx)")
-    embedder.embed_query("warm up")  # first call is slow; pay it at startup, not on the first question
-    reranker.score("warm up", ["warm up"])
+    # The first runs are slow (memory set-up, model pages read in); pay that at startup, not on the first question.
+    # Real questions, not "warm up": they use the token lengths and many of the words callers use. The times are logged:
+    # the first against the last shows how much warming there was, and a slow last one means the machine is slow.
+    took = []
+    for question in WARM_QUESTIONS:
+        t = time.perf_counter()
+        embedder.embed_query(question)
+        took.append(round((time.perf_counter() - t) * 1000))
+    reranker.score(WARM_QUESTIONS[0], [WARM_QUESTIONS[1]])
+    logger.info("search model warm-up", extra={"data": {"runtime": s.search_runtime, "threads": s.search_threads,
+                                                         "embed_ms": took}})
     return embedder, reranker
+
+
+WARM_QUESTIONS = (
+    "What is the minimum balance for a savings account?",
+    "fixed deposit FD senior citizen interest rate",
+    "debit card annual fee charges and how to block a lost card",
+    "home loan EMI foreclosure charges and prepayment rules",
+    "credit card statement due date late payment fee",
+    "savings account minimum balance AMB average monthly balance",
+)
 
 
 def build_stt(s: Settings, provider: str) -> STT:

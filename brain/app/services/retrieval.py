@@ -52,6 +52,21 @@ def rrf_fuse(dense: list[Hit], keyword: list[Hit]) -> list[Hit]:
 
 
 logger = logging.getLogger(__name__)
+SLOW_EMBED_MS = 300  # a query embedding slower than this is logged with why (bge-m3 on 4 CPU threads: ~100 ms)
+
+
+def _major_faults() -> int | None:
+    """The process's major page faults so far (Linux; None elsewhere): each one is a page read from disk. The whole
+    process, not this thread: the model's own worker threads do most of the reading (13 Dec: counting only this
+    thread showed 0 while ONNX Runtime was re-reading its weights file)."""
+    try:
+        import resource
+
+        return resource.getrusage(resource.RUSAGE_SELF).ru_majflt
+    except (ImportError, AttributeError, OSError):
+        return None
+
+
 EMBED_CACHE = 512  # recent query vectors kept (about 4 KB each): banking questions repeat, the same words give the same vector
 
 
@@ -72,7 +87,17 @@ class Retriever:
                 self._vectors_seen.move_to_end(text)
                 return vector
         self._last_used = time.monotonic()
+        wall, cpu, faults = time.perf_counter(), time.thread_time(), _major_faults()
         vector = self.embedder.embed_query(text)
+        wall_ms = _ms(wall)
+        if wall_ms >= SLOW_EMBED_MS:
+            # Why it was slow: cpu_ms near wall_ms = the model itself is slow (threads, CPU); cpu_ms far below wall_ms =
+            # it waited (other work on the CPU, the embedder's lock); disk_reads = model weights read from disk again
+            # (Linux major page faults, e.g. a model file on a slow Docker folder mount being paged back in).
+            after = _major_faults()
+            logger.warning("slow query embedding", extra={"data": {
+                "wall_ms": wall_ms, "cpu_ms": round((time.thread_time() - cpu) * 1000), "words": len(text.split()),
+                "disk_reads": after - faults if after is not None and faults is not None else None}})
         with self._seen_lock:
             self._vectors_seen[text] = vector
             if len(self._vectors_seen) > EMBED_CACHE:
@@ -144,14 +169,22 @@ class Retriever:
                      dense_vector: list[float] | None = None) -> tuple[list[Hit], list[Hit]]:
         """Returns (reranked candidates, fused list before reranking). Dense and keyword run in parallel."""
 
+        began = time.perf_counter()
+        progress: dict = {}  # what the vector side has done so far (read when it runs past SEARCH_TIMEOUT_S)
+
         async def dense_task():
             t = time.perf_counter()
-            vector = dense_vector or await asyncio.to_thread(self.embed, dense_query)
             if dense_vector is None:
+                progress["step"] = "embedding"
+                vector = await asyncio.to_thread(self.embed, dense_query)
                 timings["embed_ms"] = _ms(t)
+            else:
+                vector = dense_vector
             t2 = time.perf_counter()
+            progress["step"] = "vector search"
             hits = await asyncio.to_thread(self.dense, vector, self.s.dense_k)
             timings["dense_ms"] = _ms(t2)
+            progress["step"] = "done"
             return hits
 
         async def keyword_task():
@@ -163,23 +196,35 @@ class Retriever:
         async def dense_in_time():
             # A stuck search-vector step must not hold the caller in silence (live call 59253c54: keyword search was
             # done in 0.3 s, the query vector never came, 52 s of silence until the caller spoke). Past SEARCH_TIMEOUT_S
-            # the turn goes on with the keyword results alone.
+            # the turn goes on with the keyword results alone, and says so (reason search_timeout, not low_relevance).
             limit = getattr(self.s, "search_timeout_s", 0) or None
+            task = asyncio.ensure_future(dense_task())
             try:
-                return await asyncio.wait_for(dense_task(), limit)
+                return await asyncio.wait_for(asyncio.shield(task), limit)
             except TimeoutError:
                 timings["dense_timeout"] = True
-                logger.warning("search vector timed out; keyword results only", extra={"data": {"limit_s": limit}})
+                timings["search_timeout_ms"] = _ms(began)
+                timings["dense_stuck_at"] = progress.get("step", "embedding")
+                logger.warning("search vector timed out; keyword results only",
+                               extra={"data": {"limit_s": limit, "stuck_at": timings["dense_stuck_at"]}})
+                # The worker thread cannot be stopped; when it does finish, log how long it really took (the measure
+                # of how slow the model was), so a slow embedding is visible even when it was not waited for.
+                task.add_done_callback(lambda done: logger.warning(
+                    "search vector finished late", extra={"data": {"total_ms": _ms(began), "stuck_at":
+                                                                   timings.get("dense_stuck_at")}})
+                    if not done.cancelled() and done.exception() is None else None)
                 return []
 
         dense_hits, keyword_hits = await asyncio.gather(dense_in_time(), keyword_task())
         fused = rrf_fuse(dense_hits, keyword_hits)
         candidates = fused[: self.s.rerank_candidates]
         if not self.s.rerank:  # RERANK=false: keep the RRF order; no rerank_ms (the step did not run)
+            timings["search_ms"] = _ms(began)
             return without_reranker(candidates), fused
         t = time.perf_counter()
         reranked = await asyncio.to_thread(self.rerank, keyword_query or dense_query, candidates) if candidates else []
         timings["rerank_ms"] = _ms(t)
+        timings["search_ms"] = _ms(began)  # the whole step as the caller waited for it (parallel parts counted once)
         return reranked, fused
 
 

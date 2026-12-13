@@ -123,6 +123,21 @@ class BedrockLLM:
             self._in_flight += 1
         return reset
 
+    def warm(self) -> None:
+        """A call has started: if the pooled connection has been idle past idle_reset_s (it would be dropped before the
+        first question anyway), open a fresh one now, while the greeting plays, instead of on the caller's first turn
+        (a TLS handshake through the office proxy: 0.5-1 s). A tiny listing request: no model, no tokens, no cost; any
+        answer, even "access denied", leaves the connection open. Blocking: call it from a thread."""
+        if not self._begin():
+            self._end()
+            return
+        try:
+            self._client.list_async_invokes(maxResults=1)
+        except Exception:  # noqa: BLE001 - only the connection matters
+            pass
+        finally:
+            self._end()
+
     def _end(self) -> None:
         with self._pool_lock:
             self._in_flight = max(0, self._in_flight - 1)

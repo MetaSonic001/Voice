@@ -40,7 +40,10 @@ class Settings(BaseSettings):
     embed_dim: int = 1024
     rerank_model: str = "BAAI/bge-reranker-v2-m3"
     device: str = "auto"  # auto = GPU (fp16) when available, else CPU; or force "cpu" / "cuda"
-    search_threads: int = 0  # CPU threads for the search models (torch or onnx); 0 = the library default (all cores)
+    # CPU threads for the search models (torch or onnx). Never 0 (= every core) when other models share the process:
+    # PyTorch splits each embedding across its threads and waits for the slowest, so one thread losing its core to the
+    # PII model, Silero or Smart Turn stalls the whole query (measured 13 Dec: 8 threads 0.3-4 s, 4 threads 0.19-0.26 s).
+    search_threads: int = 4
     search_runtime: str = "torch"  # local search models: torch (PyTorch; GPU or CPU) | onnx (ONNX Runtime, CPU only; ADR 0029)
     # Where the two models run: "local" = inside this process (default) | "http" = our search server
     # (`python -m app search`, on a GPU machine) | "sagemaker" = the same server image as a SageMaker endpoint
@@ -200,7 +203,7 @@ class Settings(BaseSettings):
     pii_guard_dir: Path = ROOT.parent / "utils" / "pii_guard_v1"  # the folder as delivered (pii_guard/ and models/chitragupta/)
     pii_model_dir: Path | None = None  # empty = <pii_guard_dir>/models/chitragupta
     pii_threshold: float = 0.5  # the model's confidence threshold (the guard's owner sets it; do not tune here)
-    pii_threads: int = 0  # ONNX Runtime CPU threads; 0 = its default
+    pii_threads: int = 2  # ONNX Runtime CPU threads; never 0 (= every core): it would take cores from the search and audio models
 
     # ── API / ops ──
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"  # the test UI (comma-separated); "" = none

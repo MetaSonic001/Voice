@@ -45,13 +45,18 @@ RESULTS = Path(os.environ.get("VOICETEST_RESULTS") or HERE.parent / "brain" / "d
 # What is compared. Only the turn detection differs; the speech sockets, the voice and the brain are the same.
 VARIANTS = {
     "builtin": {"engine": "builtin", "label": "Built-in: Silero + our rules"},
+    # optional (--variants): the same without the brain's check, to see what the check still buys after a change
     "pipecat_smart": {"engine": "pipecat", "label": "Pipecat: Silero + Smart Turn v3",
                       "modes": {"turn_mode": "smart_turn", "barge_in": "classify", "stt_provider": "sarvam",
-                                "noise_filter": "none"}},
-    "pipecat_sarvam": {"engine": "pipecat", "label": "Pipecat: Sarvam VAD + our rules",
-                       "modes": {"turn_mode": "sarvam_vad", "barge_in": "classify", "stt_provider": "sarvam",
-                                 "noise_filter": "none"}},
+                                "noise_filter": "none", "turn_completion": "off"}},
+    # The chosen set-up (13 Dec, pick-1 and c01-fix): Smart Turn, and the brain says whether the caller finished. Removed
+    # after that decision: Sarvam VAD (P50 +600-800 ms), a 1.2 s Smart Turn fallback (talked over pauses) and Pipecat
+    # without our rules (no faster). Their past runs still show on the page.
+    "pipecat_smart_ai": {"engine": "pipecat", "label": "Pipecat: Smart Turn v3 + the brain says when finished",
+                         "modes": {"turn_mode": "smart_turn", "barge_in": "classify", "stt_provider": "sarvam",
+                                   "noise_filter": "none", "turn_completion": "llm"}},
 }
+DEFAULT_VARIANTS = ("builtin", "pipecat_smart_ai")
 RATE, FRAME = 16000, 320  # 20 ms frames at 16 kHz
 LOUD = 200  # agent audio above this peak (about -44 dBFS) counts as "audible"
 SILENT_GAP_S = 0.4  # a stop in the agent's audio at least this long counts as "went quiet"
@@ -72,11 +77,14 @@ class Caller:
         self.noise_gain = 10 ** (-(snr_db or 0) / 20) if noise is not None else 0.0  # clips and noise are levelled alike
         self.t0 = 0.0
         self.sent: list[np.ndarray] = []  # caller frames, 20 ms each, from t0
+        self.sent_at: list[float] = []  # when each of them actually left (the recording is laid out by these times)
+        self._agent_end = 0.0  # where the agent audio heard so far ends (a burst of packets still plays one after another)
         self.marks: dict[int, tuple[float, float]] = {}  # say id -> (first frame sent, last frame sent)
         self.events: list[dict] = []
         self.loud: list[float] = []  # times the agent was audible (one entry per 20 ms frame), in time order
         self.agent: list[tuple[float, np.ndarray]] = []  # (time heard, 16 kHz samples) for the recording
         self._say_id = 0
+        self.end_by = ""  # what ended the last wait for a reply: "engine" (turn_metrics) or "silence" (the fallback)
 
     # ── speaking ──
     def say(self, name: str) -> int:
@@ -102,6 +110,7 @@ class Caller:
             frame += seg * self.noise_gain
         out = np.clip(frame, -32767, 32767).astype(np.int16)
         self.sent.append(out)
+        self.sent_at.append(now)
         return out
 
     async def said(self, say_id: int) -> tuple[float, float]:
@@ -111,6 +120,10 @@ class Caller:
 
     # ── hearing ──
     def heard(self, t: float, samples: np.ndarray) -> None:
+        # Packets can arrive in bursts (network jitter, a busy CPU): a phone plays them one after another, never on top of
+        # each other, so each frame starts where the previous one ended if that is later than its arrival.
+        t = max(t, self._agent_end)
+        self._agent_end = t + len(samples) / RATE
         self.agent.append((t, samples))
         for i in range(0, len(samples), FRAME):
             if np.abs(samples[i: i + FRAME]).max(initial=0) > LOUD:
@@ -119,6 +132,7 @@ class Caller:
     def drop_after(self, t: float) -> None:
         """The built-in engine said "clear": the page drops agent audio it had buffered but not played."""
         self.loud = [x for x in self.loud if x <= t]
+        self._agent_end = min(self._agent_end, t)
         kept = []
         for at, s in self.agent:
             if at <= t:
@@ -155,10 +169,36 @@ class Caller:
             await asyncio.sleep(0.02)
         return False
 
-    async def wait_reply_end(self, since: float, quiet: float = 1.0, timeout: float = 45) -> float:
-        """Until the reply is over: the engine said reply_done (or nothing more is coming) and the audio went quiet."""
-        await self.wait_for(lambda: self.event_after("reply_done", since) or self.event_after("handoff", since), timeout)
-        await self.wait_for(lambda: self.quiet_for(quiet), 12)
+    async def wait_reply_end(self, since: float, timeout: float = 45, expect_reply: bool = True) -> float:
+        """Until the reply has been heard to the end, so the next clip never speaks into it.
+
+        Both engines send turn_metrics only after the whole reply has PLAYED (Pipecat: after its "bot stopped speaking",
+        plus 0.3 s so a gap between sentences is not the end; built-in: after its player is empty). reply_done is not
+        enough: it comes when the reply's TEXT is ready, seconds before the last sentence is heard, and a reply's own
+        pauses (between sentences, or while the search and LLM work after an opener) are often over a second, so
+        "reply_done + 1 s of quiet" made the caller talk over the answer. A short quiet check follows the event: the
+        audio arrives a little after it. A reply that never sends turn_metrics (it was cut off, or an error) falls back
+        to reply_done + quiet (5 s of quiet after reply_done, rather than waiting out the timeout). self.end_by says
+        which one ended the wait."""
+        played = lambda: any(self.event_after(k, since) for k in ("turn_metrics", "handoff", "end"))  # noqa: E731
+
+        def fallback() -> bool:  # 5 s of quiet counted from reply_done, not from the greeting or an earlier reply:
+            # Pipecat sends reply_done BEFORE its audio starts, when the agent has often been quiet for over 5 s already
+            # (13 Dec: the next clip then started with the reply, the caller cut it off, and both clips became one turn)
+            done = self.event_after("reply_done", since)
+            return bool(done) and time.monotonic() - done["at"] >= 5.0 and self.quiet_for(5.0)
+
+        if expect_reply and await self.wait_for(lambda: played() or fallback(), timeout):
+            if played():
+                await self.wait_for(lambda: self.quiet_for(0.5), 5)
+                self.end_by = "engine"
+            else:
+                self.end_by = "silence"
+            return time.monotonic()
+        await self.wait_for(lambda: self.event_after("reply_done", since) or self.event_after("handoff", since),
+                            timeout if not expect_reply else 1)
+        await self.wait_for(lambda: self.quiet_for(1.0), 12)
+        self.end_by = "silence"
         return time.monotonic()
 
 
@@ -305,9 +345,16 @@ async def builtin_call(base: str, call: dict, caller: Caller, play):
 def make_play(call: dict):
     async def play(caller: Caller, code) -> list[dict]:
         rows: list[dict] = []
-        # the greeting: wait until it has been spoken
-        await caller.wait_for(lambda: caller.loud, 15)
-        await caller.wait_for(lambda: caller.quiet_for(1.2), 30)
+        # the greeting: wait until the engine says it has been played (phrase_played). Silence alone is not enough: a
+        # greeting spoken sentence by sentence can pause over a second between sentences, and the first clip then
+        # starts over its second half. An engine without the event: loud, then 1.2 s of quiet, as before.
+        greeted = lambda: any(e.get("type") == "phrase_played" and e.get("phrase") == "greeting"  # noqa: E731
+                              for e in caller.events)
+        if await caller.wait_for(greeted, 40):
+            await caller.wait_for(lambda: caller.quiet_for(0.5), 5)
+        else:
+            await caller.wait_for(lambda: caller.loud, 15)
+            await caller.wait_for(lambda: caller.quiet_for(1.2), 30)
         for i, step in enumerate(call["steps"]):
             if step.get("code"):
                 rows.append(await keypad(caller, code, i))
@@ -333,6 +380,7 @@ async def say(caller: Caller, step: dict, i: int) -> dict:
     if not cut:
         end = await caller.wait_reply_end(started)
         row.update(turn_timeline(caller, started, said_end, end))
+        row["reply_end_by"] = caller.end_by
         return row
     # ── say, then cut in while the agent answers ──
     await caller.wait_for(lambda: caller.first_loud_after(said_end), 30)
@@ -367,8 +415,10 @@ async def say(caller: Caller, step: dict, i: int) -> dict:
         end = await caller.wait_reply_end(c_start)
         tl = turn_timeline(caller, c_start, c_end, end)
         out.update({"expect": cut["expect"], **{f"new_{k}": v for k, v in tl.items()}})
-    else:
-        end = await caller.wait_reply_end(started if not cut["should_stop"] else c_start)
+    else:  # a reply that was rightly stopped sends no turn_metrics: wait on its quiet instead
+        end = await caller.wait_reply_end(started if not cut["should_stop"] else c_start,
+                                          expect_reply=not cut["should_stop"])
+    out["reply_end_by"] = caller.end_by
     row["cut"] = out
     row["reply_trace"] = row.get("reply_trace") or next(
         (e.get("trace_id") for e in caller.events if e.get("type") == "reply_done" and said_end <= e["at"] <= c_start), None)
@@ -391,6 +441,7 @@ async def keypad(caller: Caller, code, i: int) -> dict:
     row["at_s"] = round(t - caller.t0, 2)
     code(m.group(1))
     end = await caller.wait_reply_end(t)
+    row["reply_end_by"] = caller.end_by
     onset = caller.first_loud_after(t, end)
     auth = caller.event_after("auth", t) or {}
     row.update({"auth": auth.get("status"), "code_to_voice_ms": round((onset - t) * 1000) if onset else None,
@@ -414,7 +465,10 @@ def turn_timeline(caller: Caller, started: float, said_end: float, end: float | 
            "first_sentence_to_audio_ms": round((onset - text_ev["at"]) * 1000) if onset and text_ev else None,
            "reply_trace": next((e.get("trace_id") for e in caller.events if e.get("type") == "reply_done"
                                 and e["at"] >= said_end), None),
-           "engine_own": {k: metrics.get(k) for k in ("endpoint_ms", "stt_ms", "voice_to_voice_ms", "utterance_ms")}}
+           # everything the engine timed for this turn, incl. Pipecat's end-of-turn detail: Smart Turn's verdict
+           # (smart_turn, smart_turn_prob, smart_turn_at_ms), its silence fallback (smart_turn_fallback_ms), the final
+           # words (stt_final_ms) and our "...and" wait (held)
+           "engine_own": {k: v for k, v in metrics.items() if k not in ("type", "t", "at")}}
     if end is not None and onset:
         out["reply_gaps"] = gaps(caller, onset, end)
     return out
@@ -434,7 +488,20 @@ def gaps(caller: Caller, onset: float | None, end: float) -> dict | None:
 # ───────── running and saving ─────────
 
 def save_wav(path: Path, caller: Caller) -> None:
-    left = np.concatenate(caller.sent) if caller.sent else np.zeros(0, np.int16)
+    """Both sides on one clock (time since t0). The caller's frames go where they were really sent, not by their count:
+    if the sender fell behind (a busy CPU) and caught up, counting them would pull the caller earlier than the agent
+    and show overlaps and gaps that never happened."""
+    end = max([at + len(f) / RATE for at, f in zip(caller.sent_at, caller.sent)] +
+              [at + len(s) / RATE for at, s in caller.agent] + [caller.t0])
+    size = max(0, int((end - caller.t0) * RATE))
+    left = np.zeros(size, np.int32)
+    pos = 0
+    for at, frame in zip(caller.sent_at, caller.sent):
+        k = max(pos, int((at - caller.t0) * RATE))  # never on top of the previous frame
+        seg = frame[: max(0, size - k)]
+        left[k: k + len(seg)] += seg
+        pos = k + len(frame)
+    left = np.clip(left, -32767, 32767).astype(np.int16)
     right = np.zeros(len(left) + RATE * 5, np.int32)
     for at, s in caller.agent:
         k = int((at - caller.t0) * RATE)
@@ -513,7 +580,7 @@ def write_summary(out: Path, meta: dict) -> None:
 
 async def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--variants", default=",".join(VARIANTS), help="any of " + ", ".join(VARIANTS))
+    p.add_argument("--variants", default=",".join(DEFAULT_VARIANTS), help="any of " + ", ".join(VARIANTS))
     p.add_argument("--calls", default="", help="e.g. C01,C05 (default: every call whose clips exist)")
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--brain", default=os.environ.get("VOICETEST_BRAIN", "http://127.0.0.1:8000"))

@@ -478,7 +478,7 @@ class Conversation:
                 reply = event.reply
         return reply
 
-    async def prepare(self, question: str, session_id: str) -> dict | None:
+    async def prepare(self, question: str, session_id: str, judge: bool = False) -> dict | None:
         """Early understanding (voice calls through Pipecat). While the engine waits to be sure the caller has finished
         (Smart Turn heard "not finished", or the words end in "...and / aur"), the words so far are read now. The turn
         that follows uses this reading only if its understanding input is the same, byte for byte (same words, history,
@@ -505,7 +505,7 @@ class Conversation:
         agenda.settle(state)  # as the turn does before it reads the words
         asked, focus = state.flow.get("question", ""), state.focus_text()
         key = _understand_key(question, history, facts, asked, focus)
-        judge = self.s.turn_completion == "llm"
+        judge = judge or self.s.turn_completion == "llm"  # the engine can ask per call (judge=True)
         task = asyncio.create_task(self.understand(question, history, facts, asked, focus, judge_turn=judge))
         task.add_done_callback(lambda t: t.cancelled() or t.exception())  # an unused failure is not an error
         self._early[session_id] = (key, task, time.monotonic())
@@ -827,7 +827,8 @@ class Conversation:
         key = _understand_key(question, history, facts, asked, focus)
         # TURN_COMPLETION=llm on a Pipecat speech turn: the understanding also says whether the caller finished. The
         # engine's resend after its wait ("turn_final") is answered as it is.
-        judge = (self.s.turn_completion == "llm" and timings.get("engine") == "pipecat" and timings.get("input") == "speech"
+        judge = ((self.s.turn_completion == "llm" or timings.get("turn_completion") == "llm")  # brain-wide, or this call
+                 and timings.get("engine") == "pipecat" and timings.get("input") == "speech"
                  and not timings.get("turn_final"))
         if early := self._take_early(session_id, key):
             try:  # read while the caller paused, from the same input: the result the call below would give
@@ -1512,7 +1513,9 @@ class Conversation:
             data["retrieval"].update(reranker="off", closest_dense=round(closest, 4))
             weak = not context or closest < self.s.min_dense_score
         if weak:
-            for e in refusal("low_relevance", []):
+            # A search-vector step past SEARCH_TIMEOUT_S leaves no relevance score without the reranker: say that it was
+            # the search that failed, not the knowledge base (the call record and alerts then point at the right thing).
+            for e in refusal("search_timeout" if timings.get("dense_timeout") else "low_relevance", []):
                 yield e
             return
         # Decided in code, before the answer model sees anything (PHASE-4-PLAN §5.2): which passages may be used, and

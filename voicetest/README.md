@@ -1,13 +1,17 @@
-# Voice engine test: three set-ups on the same calls
+# Voice engine test: the engines on the same calls
 
-The same recorded caller audio is played into three voice set-ups, as a real caller would. All three use the same
-speech services and the same brain, so the only difference is how a turn is detected:
+The same recorded caller audio is played into the voice set-ups, as a real caller would. All use the same speech
+services and the same brain, so the only difference is how a turn is detected:
 
 | Variant | Engine | Turn-taking | STT / TTS |
 |---|---|---|---|
 | `builtin` | the brain's own (`brain/app/voice/session.py`) | Silero VAD + our rules (700 ms end, longer after "and...", our barge-in checks) | Sarvam realtime STT socket (saaras:v4, codemix) + Bulbul WebSocket TTS |
-| `pipecat_smart` | Pipecat (`brain/pipecat_agent/`) | Silero + Smart Turn v3, our call manners on top | the same |
-| `pipecat_sarvam` | Pipecat | Sarvam's own VAD ends the turn, our call manners on top (Silero only measures) | the same |
+| `pipecat_smart_ai` | Pipecat (`brain/pipecat_agent/`), **the chosen set-up** | Silero + Smart Turn v3; the brain's understanding call also says whether the caller finished (`TURN_COMPLETION=llm`), our call manners on top | the same |
+| `pipecat_smart` | Pipecat (optional, `--variants`) | the same without the brain's check | the same |
+
+The default run is `builtin` (the baseline and fallback) and `pipecat_smart_ai`. Chosen on 13 Dec (runs `c01-fix`,
+`pick-1`); Sarvam VAD (slower by 600-800 ms), a 1.2 s Smart Turn fallback (talked over pauses) and Pipecat without our
+rules (no faster) were dropped. Their runs still show on the page.
 
 The brain's speech comes from `STT_PROVIDER=sarvam_realtime` and `TTS_PROVIDER=sarvam_ws`, the Docker Compose
 defaults. The run records which providers each engine reported, and the page shows them, so a run with different
@@ -18,7 +22,7 @@ speech settings is easy to spot.
 | `calls.py` | The clips to record (exact words) and the 22 test calls built from them |
 | `synthesize.py` | Makes all the clips with Edge TTS instead of recording them (section 1b) |
 | `prepare.py` | Your recordings → 16 kHz clips with the silence trimmed and the same loudness; noise beds (run.py calls it when needed) |
-| `run.py` | Plays every call into the three set-ups and records what the caller hears |
+| `run.py` | Plays every call into the set-ups and records what the caller hears |
 | `report.py` | The numbers (P50 / P90 / P99, stages, turn-taking, interruptions, correctness, audio) and the verdict |
 
 Results go to `brain/data/voicetest/<tag>/` (`VOICETEST_RESULTS`), and the UI's **Engine test** page (`/voicetest`)
@@ -61,7 +65,7 @@ docker compose run --rm --no-deps -v "${PWD}/voicetest:/voicetest" brain python 
 ```
 
 Behind the office proxy add `USE_SYSTEM_CERTS=true`, as for the brain. Synthetic voices are cleaner and steadier than
-real callers: good for comparing the three set-ups with each other, less so for absolute numbers. Then run as below.
+real callers: good for comparing the set-ups with each other, less so for absolute numbers. Then run as below.
 
 ## 2. Run (office laptop, Docker)
 
@@ -77,7 +81,7 @@ longest pause, flags pause clips whose pause is too short, and lists the calls i
 engines over the Docker network, so its WebRTC calls always connect. Open http://localhost:3000/voicetest for the
 results (or `brain/data/voicetest/<tag>/report.md`).
 
-Useful flags: `--variants builtin,pipecat_sarvam` (only some), `--calls C01,C05`, `--tag name`,
+Useful flags: `--variants builtin,pipecat_smart` (only some), `--calls C01,C05`, `--tag name`,
 `--pipecat-modes noise_filter=rnnoise` (added to both Pipecat variants).
 
 **Owner's laptop (no Docker).** With the brain running (Pipecat is inside it):
@@ -112,6 +116,14 @@ stop), so don't compare those across engines.
 | Audio | Stops of 0.4 s+ inside a reply; longest stop | From the agent audio timeline. Also listen on the page, or `brain/data/voicetest/<tag>/wav/` (left = caller, right = agent) |
 
 Card-action calls end with "no, don't block it", so the mock bank stays the same between runs.
+
+**When the next clip plays.** Only after the agent's reply has been heard to the end. Both engines send `turn_metrics`
+once the reply has finished playing (Pipecat after "bot stopped speaking" plus 0.3 s; built-in after its player is
+empty); the test waits for it, then for 0.5 s of quiet. `reply_done` is not used for this: it comes when the reply's
+text is ready, seconds before the audio ends, and a reply's own pauses (between sentences, or while the search and LLM
+work after an opener) made the next clip talk over the answer (fixed 13 Dec). A reply with no `turn_metrics` (cut off,
+or an error) falls back to `reply_done` + 5 s of quiet; each turn records `reply_end_by` (`engine` or `silence`) and the
+report counts the fallbacks ("Replies with no 'played' signal"). The greeting is still timed by its silence (one phrase).
 
 ## Limits
 

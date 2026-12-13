@@ -22,9 +22,9 @@ from statistics import median
 STAGES = {
     "endpoint_ms": "End-of-speech wait (VAD + turn detection)",
     "pii_ms": "PII model (runs alongside the history load)",
-    "stt_ms": "Speech to text (final words)",
+    "stt_ms": "Speech to text (final words; in Pipecat inside the end-of-speech wait, not counted twice)",
     "understand_ms": "Understanding (LLM)",
-    "search_ms": "Knowledge search (embedding + reranking)",
+    "search_ms": "Knowledge search (embedding, vector + keyword search, reranking)",
     "bank_ms": "Bank systems (tools)",
     "llm_ttft_ms": "Answer LLM: first token",
     "voice_out_ms": "Voice out: text-to-speech first audio + audio path (estimate)",
@@ -49,7 +49,9 @@ def turn_metrics(data: dict) -> dict:
     for key in ("endpoint_ms", "stt_ms", "pii_ms", "understand_ms", "bank_ms", "llm_ttft_ms"):
         if (v := pick(key)) is not None:
             stages[key] = v
-    search = sum(v for k in ("embed_ms", "rerank_ms") if (v := _num(timings.get(k))) is not None)
+    # The whole search step as the caller waited for it (its parallel parts counted once; a timed-out vector step
+    # counted up to the timeout). Older turns stored only the parts: embedding + reranking.
+    search = _num(timings.get("search_ms")) or sum(v for k in ("embed_ms", "rerank_ms") if (v := _num(timings.get(k))) is not None)
     if search:
         stages["search_ms"] = search
     first_reply = _num(timings.get("first_reply_ms"))
@@ -59,7 +61,11 @@ def turn_metrics(data: dict) -> dict:
         before = stages.get("endpoint_ms", 0) + (0 if (voice.get("engine") or timings.get("engine")) == "pipecat"
                                                  else stages.get("stt_ms", 0))
         stages["voice_out_ms"] = max(0.0, first_audio - before - first_reply)
-    slowest = max(stages, key=stages.get) if stages else None
+    # Pipecat: speech to text runs inside the end-of-speech wait (both are timed from when the caller stopped), so it
+    # is shown but not counted again in the slowest stage or the time shares.
+    overlapping = ["stt_ms"] if (voice.get("engine") or timings.get("engine")) == "pipecat" else []
+    counted = {k: v for k, v in stages.items() if k not in overlapping}
+    slowest = max(counted, key=counted.get) if counted else None
     llm = {name: _usage(data.get(f"{name}_llm")) for name in ("understand", "answer") if data.get(f"{name}_llm")}
     fallbacks = [f"{name}: {why}" for name in ("understand", "answer")
                  for why, on in (("fallback model", (data.get(f"{name}_llm") or {}).get("fallback_for")),
@@ -69,7 +75,7 @@ def turn_metrics(data: dict) -> dict:
     return {
         "first_audio_ms": first_audio,  # caller stops -> caller hears the reply (spoken turns only)
         "first_reply_ms": first_reply,  # brain: turn start -> first sentence ready (every turn, typed ones too)
-        "stages": stages, "slowest": slowest,
+        "stages": stages, "slowest": slowest, "overlapping": overlapping,
         "tokens": llm, "fallbacks": fallbacks,
         "early_understanding": bool((data.get("understand_llm") or {}).get("early")),  # read while the caller paused
         "tool_calls": len(bank), "tool_ms": [c.get("ms") for c in bank if _num(c.get("ms")) is not None],
@@ -98,7 +104,7 @@ def call_metrics(turns: list[dict], events: list[dict], prices: dict | None = No
     tokens = {k: sum(m["tokens"].get(name, {}).get(k, 0) for m in per_turn for name in ("understand", "answer"))
               for k in ("prompt_tokens", "completion_tokens", "cache_read_tokens")}
     first_audio = [m["first_audio_ms"] for m in per_turn if m["first_audio_ms"] is not None]
-    stage_totals = {k: sum(m["stages"].get(k, 0) for m in per_turn) for k in STAGES}
+    stage_totals = {k: sum(m["stages"].get(k, 0) for m in per_turn if k not in m.get("overlapping", ())) for k in STAGES}
     spoken_turns = [m for m in per_turn if m["first_audio_ms"] is not None]
     slowest_counts: dict[str, int] = {}
     for m in spoken_turns:

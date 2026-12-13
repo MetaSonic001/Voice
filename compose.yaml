@@ -77,6 +77,12 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:  # ready = database, models and content loaded (the voice test waits for this before calling)
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 240s
+      retries: 30
     # No GPU here: the search models run on the CPU and the reranker is off (RERANK=auto). With an NVIDIA GPU, add
     # compose.gpu.yaml (see the top of this file).
 
@@ -95,7 +101,8 @@ services:
     ports:
       - "127.0.0.1:3000:8080"
     depends_on:
-      - brain
+      brain:
+        condition: service_healthy   # the page's first API calls fail while the brain is still loading
 
   voicetest:  # the engine comparison (voicetest/): only with --profile test, runs once and exits
     profiles: ["test"]
@@ -118,7 +125,8 @@ services:
     entrypoint: ["python", "run.py"]
     command: []   # e.g. docker compose --profile test run --rm voicetest --repeat 3 --note "first office run"
     depends_on:
-      - brain
+      brain:
+        condition: service_healthy   # not while the brain is still loading (ClientConnectorError to brain:8000)
 
 volumes:
   pgdata:

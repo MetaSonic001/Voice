@@ -71,7 +71,9 @@ def create_app(container: Container | None = None) -> FastAPI:
         REQUESTS.labels(request.method, route_path, response.status_code).inc()
         REQUEST_SECONDS.labels(route_path).observe(elapsed)
         response.headers["x-request-id"] = rid
-        if route_path not in ("/metrics", "/health"):
+        quiet = route_path in ("/metrics", "/health") or (  # health checks every few seconds: log only failures
+            route_path in ("/health/ready", "/v1/pipecat/health") and response.status_code < 400)
+        if not quiet:
             log(logger, "request", method=request.method,
                 path=route_path if route else request.url.path, status=response.status_code, ms=round(elapsed * 1000))
         return response

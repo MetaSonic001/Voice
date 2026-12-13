@@ -9,6 +9,8 @@
     -> transport.output()  (+ CallMixer: ducking, hold music, desk audio, recording tap)
 """
 
+import time
+
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import TTSUpdateSettingsFrame
@@ -126,13 +128,43 @@ def make_turn_strategies(s: Settings, smart_turn=None) -> UserTurnStrategies:
     if s.turn_mode == "silence":
         stop = [SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=max(0.1, s.end_silence_ms / 1000 - VAD_STOP_SECS))]
     else:
-        from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
-        from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
-
-        analyzer = smart_turn or LocalSmartTurnAnalyzerV3(
-            params=SmartTurnParams(stop_secs=(s.smart_turn_stop_ms or s.incomplete_wait_ms) / 1000))
-        stop = [TurnAnalyzerUserTurnStopStrategy(turn_analyzer=analyzer)]
+        stop = [TurnAnalyzerUserTurnStopStrategy(turn_analyzer=smart_turn or make_smart_turn(s))]
     return UserTurnStrategies(start=start, stop=stop)
+
+
+def watch_turns(analyzer) -> dict:
+    """Record what Smart Turn decided, for the turn's timings: its verdict on the last pause ("complete" or
+    "incomplete"), how sure it was, how long the model took, and whether its silence fallback (stop_secs) ended the turn.
+    Wraps the analyzer's two methods on this instance only; Pipecat's own behaviour is unchanged."""
+    info: dict = {}
+    analyze, append = analyzer.analyze_end_of_turn, analyzer.append_audio
+
+    async def analyze_end_of_turn():
+        state, result = await analyze()
+        if result is None and "fallback_at" in info:
+            # Pipecat calls this once more after the silence fallback ended the turn (no model run, no result). Keep
+            # the model's own verdict ("incomplete") and the fallback mark: overwriting them hid every fallback (13 Dec)
+            return state, result
+        info.update(verdict=str(getattr(state, "name", state)).lower(), verdict_at=time.monotonic(),
+                    prob=getattr(result, "probability", None), model_ms=getattr(result, "e2e_processing_time_ms", None))
+        info.pop("fallback_at", None)
+        return state, result
+
+    def append_audio(buffer: bytes, is_speech: bool):
+        state = append(buffer, is_speech)
+        if str(getattr(state, "name", state)).upper() == "COMPLETE":  # silence reached stop_secs: the fallback ended it
+            info["fallback_at"] = time.monotonic()
+        return state
+
+    analyzer.analyze_end_of_turn, analyzer.append_audio = analyze_end_of_turn, append_audio
+    return info
+
+
+def make_smart_turn(s: Settings):
+    from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
+    from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+
+    return LocalSmartTurnAnalyzerV3(params=SmartTurnParams(stop_secs=(s.smart_turn_stop_ms or s.incomplete_wait_ms) / 1000))
 
 
 def build(transport, s: Settings, link, ready: dict, mixer, *, stt=None, tts=None, vad=None, smart_turn=None,
@@ -145,6 +177,10 @@ def build(transport, s: Settings, link, ready: dict, mixer, *, stt=None, tts=Non
                            tts_switch=switch if switch is not None else tts_switch(s), barge_mode=s.barge_in,
                            streaming_stt=streaming, greeting=ready.get("greeting"), session_id=ready.get("session_id", ""))
     turn_taker._tts_language = language
+    if s.turn_mode == "smart_turn":  # the same analyzer instance goes into the turn strategies below
+        smart_turn = smart_turn or make_smart_turn(s)
+        if hasattr(smart_turn, "analyze_end_of_turn") and hasattr(smart_turn, "append_audio"):
+            turn_taker.smart_turn_info = watch_turns(smart_turn)
     # Silero runs in every mode. With sarvam_vad, Sarvam decides where turns start and end, and Silero is only a sensor:
     # the caller's loudness (a TV vs the caller), when speech really stopped (timing), noise with no words, and the
     # VAD frames Pipecat's Sarvam service times its latency from.

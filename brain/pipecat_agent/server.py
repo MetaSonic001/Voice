@@ -53,7 +53,8 @@ _tasks: set[asyncio.Task] = set()
 router.include_router(phone.make_router(CALLS, _tasks, settings, lambda s: _modes(s)))
 
 CHOICES = {"turn_mode": ("smart_turn", "silence", "sarvam_vad"), "barge_in": ("classify", "pipecat"),
-           "noise_filter": ("none", "rnnoise", "hush", "krisp"), "stt_provider": ("sarvam", "sarvam_http", "groq")}
+           "noise_filter": ("none", "rnnoise", "hush", "krisp"), "stt_provider": ("sarvam", "sarvam_http", "groq"),
+           "turn_completion": ("off", "llm")}  # off: the voice test's "without the brain's check" comparison  # off: no "...and" wait of ours (the voice test's "pure Pipecat" variant)
 
 
 def _modes(s) -> dict:
@@ -82,11 +83,13 @@ async def offer(request: Request):
     s = load(**overrides)
     link = BrainLink(s.link_url)
     caller = str(data.get("caller_number") or "")[:20] or None
+    setup, began = {}, time.perf_counter()  # where call set-up time goes (it delays the greeting)
     try:
         ready = await link.start(caller_number=caller, language=data.get("language") or "hi",
                                  session_id=data.get("session_id"), session_token=data.get("session_token"))
     except BrainUnavailable as e:
         raise HTTPException(503, f"the brain is not reachable or busy ({e})") from e
+    setup["brain_ms"] = round((time.perf_counter() - began) * 1000)
     try:
         audio_filter = make_filter(s)
     except Exception as e:
@@ -94,11 +97,13 @@ async def offer(request: Request):
         raise HTTPException(400, str(e)) from e
 
     async def start_call(connection):
+        t_build = time.perf_counter()
         mixer = CallMixer(on_played=link.agent_audio, music_rate=s.audio_rate)
         transport = SmallWebRTCTransport(connection, TransportParams(
             audio_in_enabled=True, audio_out_enabled=True, audio_in_sample_rate=s.audio_rate,
             audio_out_sample_rate=s.audio_rate, audio_in_filter=audio_filter, audio_out_mixer=mixer))
         worker, turn_taker = build(transport, s, link, ready, mixer)
+        setup["pipeline_ms"] = round((time.perf_counter() - t_build) * 1000)  # incl. loading Smart Turn for this call
         link.on_agent_joined = turn_taker.agent_joined
         link.on_desk_audio = mixer.feed_desk
         link.on_close = turn_taker.end_call
@@ -130,12 +135,16 @@ async def offer(request: Request):
         task.add_done_callback(_tasks.discard)
         CALLS[connection.pc_id] = {"task": task, "turn_taker": turn_taker, "started": time.time(), "modes": _modes(s)}
 
+    t_rtc = time.perf_counter()
     try:
         answer = await handler.handle_web_request(SmallWebRTCRequest.from_dict(
             {k: body[k] for k in ("sdp", "type", "pc_id", "restart_pc") if k in body}), start_call)
     except Exception as e:
         await link.close("setup failed")
         raise HTTPException(500, f"could not start the call ({type(e).__name__})") from e
+    setup["webrtc_ms"] = round((time.perf_counter() - t_rtc) * 1000) - setup.get("pipeline_ms", 0)
+    setup["total_ms"] = round((time.perf_counter() - began) * 1000)
+    logger.info(f"call set up: {setup}")  # brain = the brain link opening the call; webrtc = the answer (ICE gathering)
     return {**answer, "session_id": ready["session_id"], "modes": _modes(s)}
 
 

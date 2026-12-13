@@ -91,13 +91,15 @@ def test_real_interruption_stops_the_agent_and_is_answered():
         assert h.link.questions[-1].endswith("what about senior citizens?")
         assert h.link.cancelled  # the brain's turn for the old answer was stopped
         assert h.played_seconds() < len(" ".join(LONG).split()) * 0.1  # the long answer was cut short
+        # the cut-off reply still reports how fast it started (call 734c0db0: interrupted turns had no first audio)
+        assert any(t.get("interrupted") and isinstance(t.get("first_audio_ms"), int) for t in h.link.timings)
 
     run(go())
 
 
 def test_unfinished_sentence_waits_for_the_rest():
     async def go():
-        h, script = await _harness()
+        h, script = await _harness(turn_completion="off")
         await script.say(h, 900, "I want to know about FD rates and")
         await h.quiet(1300)  # a pause longer than the normal end of turn
         await script.say(h, 700, "for senior citizens too")
@@ -116,7 +118,7 @@ def test_unfinished_sentence_waits_for_the_rest():
 
 def test_an_unfinished_sentence_with_nothing_after_it_is_recorded_as_a_wasted_wait():
     async def go():
-        h, script = await _harness()
+        h, script = await _harness(turn_completion="off")
         await script.say(h, 900, "I want to know about FD rates and")
         await h.quiet(4000)  # the caller says nothing more
         await h.stop()
@@ -253,7 +255,7 @@ def test_ai_says_unfinished_but_nothing_more_comes_so_it_is_answered():
 
 def test_the_word_rule_still_works_when_the_ai_check_is_off():
     async def go():
-        h, script = await _harness()  # TURN_COMPLETION=off (default)
+        h, script = await _harness(turn_completion="off")  # the word rule: only with the brain's check off
         await script.say(h, 900, "I want to know about FD rates and")
         await h.quiet(1300)
         await script.say(h, 700, "for senior citizens too")
@@ -262,3 +264,39 @@ def test_the_word_rule_still_works_when_the_ai_check_is_off():
         assert h.link.questions == ["I want to know about FD rates and for senior citizens too"]
 
     run(go())
+
+
+def test_smart_turn_decisions_are_recorded_for_the_turn_timings():
+    """What Smart Turn decided (verdict, how sure, model time) and whether its silence fallback ended the turn."""
+    from types import SimpleNamespace
+
+    from pipecat_agent.pipeline import watch_turns
+
+    class FakeAnalyzer:
+        def __init__(self):
+            self.states = ["INCOMPLETE", "INCOMPLETE", "COMPLETE"]
+
+        async def analyze_end_of_turn(self):
+            return SimpleNamespace(name="INCOMPLETE"), SimpleNamespace(probability=0.21, e2e_processing_time_ms=34.0)
+
+        def append_audio(self, buffer, is_speech):
+            return SimpleNamespace(name=self.states.pop(0))
+
+    analyzer = FakeAnalyzer()
+    info = watch_turns(analyzer)
+    run(analyzer.analyze_end_of_turn())
+    assert info["verdict"] == "incomplete" and info["prob"] == 0.21 and info["model_ms"] == 34.0
+    assert "fallback_at" not in info
+    for _ in range(3):
+        analyzer.append_audio(b"", False)
+    assert info["fallback_at"] >= info["verdict_at"]  # the silence fallback ended the turn after the verdict
+
+    # Pipecat then calls analyze once more with no model run (13 Dec: this overwrote the verdict and hid the fallback)
+    async def after_fallback():
+        return SimpleNamespace(name="COMPLETE"), None
+
+    analyzer.analyze_end_of_turn = after_fallback
+    info = watch_turns(analyzer)
+    info.update(verdict="incomplete", prob=0.21, verdict_at=1.0, fallback_at=2.0)
+    run(analyzer.analyze_end_of_turn())
+    assert info["verdict"] == "incomplete" and info["prob"] == 0.21 and info["fallback_at"] == 2.0

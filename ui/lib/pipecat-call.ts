@@ -9,7 +9,7 @@
 //   messages to the service (keypad code, typed text, hang-up).
 // No client library: RTCPeerConnection + one POST with the offer. The engine lives in the brain, at the same address as the API.
 
-import { API } from "./api";
+import { API, sessionToken } from "./api";
 
 export type PipecatEvent = { type: string; [key: string]: unknown };
 export type PipecatModes = { turn_mode?: string; barge_in?: string; noise_filter?: string; stt_provider?: string };
@@ -84,7 +84,8 @@ export class PipecatCall {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         sdp: pc.localDescription!.sdp, type: "offer",
-        request_data: { caller_number: callerNumber, language, modes, session_id: sessionId }, // session: continue the console's
+        request_data: { caller_number: callerNumber, language, modes, session_id: sessionId,
+                        session_token: sessionId ? sessionToken(sessionId) : undefined }, // session: continue the console's (its token proves it is ours)
       }),
     });
     if (!r.ok) throw new Error((await r.json().catch(() => null))?.detail ?? `${r.status} ${r.statusText}`);

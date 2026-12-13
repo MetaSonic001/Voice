@@ -69,6 +69,10 @@ class ReplayLLM:
             yield delta
         self._store(key, "stream", model, messages[-1]["content"], text, meta)
 
+    def warm(self) -> None:
+        if hasattr(self.inner, "warm"):
+            self.inner.warm()
+
     async def close(self) -> None:
         if hasattr(self.inner, "close"):
             await self.inner.close()

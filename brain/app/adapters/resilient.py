@@ -81,6 +81,10 @@ class ResilientLLM:
                         self.stats["fallback_failed"] += 1
                     raise
 
+    def warm(self) -> None:
+        if hasattr(self.inner, "warm"):
+            self.inner.warm()
+
     async def close(self) -> None:
         if hasattr(self.inner, "close"):
             await self.inner.close()
