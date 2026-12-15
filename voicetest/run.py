@@ -9,6 +9,9 @@ Sarvam's Bulbul WebSocket TTS and the same brain (and so the same LLM):
     builtin         the brain's own engine: Silero + our rules            (STT_PROVIDER=sarvam_realtime, TTS_PROVIDER=sarvam_ws)
     pipecat_smart   Pipecat: Silero + Smart Turn v3, our call manners on top
     pipecat_sarvam  Pipecat: Sarvam's own VAD ends turns, our call manners on top (Silero only as a sensor)
+    pipecat_smart_ai_phone  the chosen Pipecat set-up with both directions through a simulated phone line: 16 kHz ->
+                    8 kHz G.711 -> 16 kHz (phone_line.py), as a Cisco CUBE call reaches us. Not a set-up to choose:
+                    it shows what phone audio does to the same set-up (--phone-codec pcma | pcmu)
 Every clip, noise bed and caller is the same for all three.
 Everything is timed on THIS script's clock, the same way for both engines (the engines' own numbers are kept too, but
 they start their clocks at different points). The built-in engine is reached over its WebSocket exactly as the Test
@@ -55,6 +58,13 @@ VARIANTS = {
     "pipecat_smart_ai": {"engine": "pipecat", "label": "Pipecat: Smart Turn v3 + the brain says when finished",
                          "modes": {"turn_mode": "smart_turn", "barge_in": "classify", "stt_provider": "sarvam",
                                    "noise_filter": "none", "turn_completion": "llm"}},
+    # optional (--variants): the same set-up, but the caller is on a phone line. Real phone calls reach Pipecat through
+    # LiveKit as 16 kHz audio that was 8 kHz G.711 on the line; this puts the clips (and the agent's voice the caller
+    # hears) through the same loss, so the two rows on the page differ only by the line.
+    "pipecat_smart_ai_phone": {"engine": "pipecat", "label": "Pipecat: chosen set-up, over a phone line (8 kHz G.711)",
+                               "line": "pcma",
+                               "modes": {"turn_mode": "smart_turn", "barge_in": "classify", "stt_provider": "sarvam",
+                                         "noise_filter": "none", "turn_completion": "llm"}},
 }
 DEFAULT_VARIANTS = ("builtin", "pipecat_smart_ai")
 RATE, FRAME = 16000, 320  # 20 ms frames at 16 kHz
@@ -71,8 +81,14 @@ class Caller:
     """The caller's side: plays clips (with an optional noise bed under the whole call), and keeps the timeline of what
     it heard. Every time is time.monotonic()."""
 
-    def __init__(self, clips: dict[str, np.ndarray], noise: np.ndarray | None, snr_db: float | None):
+    def __init__(self, clips: dict[str, np.ndarray], noise: np.ndarray | None, snr_db: float | None,
+                 line: str | None = None):
         self.clips, self.queue = clips, []
+        # a phone line (pcma | pcmu): one per direction for this call only, so no filter state is shared between calls
+        self.line_out = self.line_in = None
+        if line:
+            from phone_line import PhoneLine
+            self.line_out, self.line_in = PhoneLine(line), PhoneLine(line)
         self.noise, self.noise_pos = noise, 0
         self.noise_gain = 10 ** (-(snr_db or 0) / 20) if noise is not None else 0.0  # clips and noise are levelled alike
         self.t0 = 0.0
@@ -109,6 +125,8 @@ class Caller:
             self.noise_pos = (self.noise_pos + FRAME) % len(self.noise)
             frame += seg * self.noise_gain
         out = np.clip(frame, -32767, 32767).astype(np.int16)
+        if self.line_out:  # what the caller's phone puts on the line, as the engine will receive it
+            out = self.line_out.process(out)
         self.sent.append(out)
         self.sent_at.append(now)
         return out
@@ -122,6 +140,8 @@ class Caller:
     def heard(self, t: float, samples: np.ndarray) -> None:
         # Packets can arrive in bursts (network jitter, a busy CPU): a phone plays them one after another, never on top of
         # each other, so each frame starts where the previous one ended if that is later than its arrival.
+        if self.line_in:  # the agent's voice as it reaches the caller's phone
+            samples = self.line_in.process(samples)
         t = max(t, self._agent_end)
         self._agent_end = t + len(samples) / RATE
         self.agent.append((t, samples))
@@ -586,6 +606,8 @@ async def main() -> None:
     p.add_argument("--brain", default=os.environ.get("VOICETEST_BRAIN", "http://127.0.0.1:8000"))
     p.add_argument("--pipecat", default=os.environ.get("VOICETEST_PIPECAT", "http://127.0.0.1:8000/api/v1/pipecat"))
     p.add_argument("--pipecat-modes", default="", help="extra Pipecat modes for every Pipecat variant, e.g. noise_filter=rnnoise")
+    p.add_argument("--phone-codec", choices=("pcma", "pcmu"), default="",
+                   help="G.711 law for the phone-line variant (default pcma, A-law, as Indian networks use)")
     p.add_argument("--tag", default="")
     p.add_argument("--note", default="", help="a line shown with the run on the page (what you changed)")
     a = p.parse_args()
@@ -604,6 +626,10 @@ async def main() -> None:
     tag = a.tag or time.strftime("%Y%m%d-%H%M%S")
     out = RESULTS / tag
     out.mkdir(parents=True, exist_ok=True)
+    if a.phone_codec:
+        for v in variants:
+            if VARIANTS[v].get("line"):
+                VARIANTS[v]["line"] = a.phone_codec
     meta = {"tag": tag, "variants": {v: {**VARIANTS[v], "modes": {**VARIANTS[v].get("modes", {}), **extra}
                                          if VARIANTS[v]["engine"] == "pipecat" else None} for v in variants},
             "repeat": a.repeat, "calls": [c["id"] for c in calls], "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -618,10 +644,11 @@ async def main() -> None:
             for variant in order:
                 v = meta["variants"][variant]
                 noise = call.get("noise")
-                caller = Caller(clips, noises.get(noise[0]) if noise else None, noise[1] if noise else None)
+                caller = Caller(clips, noises.get(noise[0]) if noise else None, noise[1] if noise else None,
+                                line=v.get("line"))
                 t = time.monotonic()
                 result = {"call": call["id"], "variant": variant, "engine": v["engine"], "rep": rep, "lang": call["lang"],
-                          "what": call["what"], "noise": noise, "pipecat_modes": v["modes"]}
+                          "what": call["what"], "noise": noise, "pipecat_modes": v["modes"], "line": v.get("line")}
                 try:
                     if v["engine"] == "pipecat":
                         sid, steps, used = await pipecat_call(a.pipecat, call, caller, v["modes"], make_play(call))

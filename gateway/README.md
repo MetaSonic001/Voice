@@ -5,11 +5,18 @@ agent. It is two open-source LiveKit services and a Redis, in their own containe
 The app does not depend on it: without it, browser calls work exactly as before.
 
 ```
-caller ── phone network ── AU's Cisco CUBE ──SIP + RTP (G.711)──▶ LiveKit SIP ──▶ LiveKit server: one room per call
-                                                                                        │ webhook "a caller joined"
-                                                                                        ▼
-                                  brain ◀── WS /api/v1/voice/link ── Pipecat (joins the room as the agent)
+caller ── phone network ── CVP IVR ─REFER─▶ AU's Cisco CUBE ──SIP + RTP (G.711, 8 kHz)──▶ LiveKit SIP
+                                                                                              │ Opus 48 kHz (WebRTC)
+                                                                                              ▼
+                                                             LiveKit server: one room per call  (+ Redis: call state)
+                                                                     │ webhook "a caller joined"   ▲ WebRTC (Opus)
+                                                                     ▼                             │
+                                  brain ◀── WS /api/v1/voice/link ── Pipecat (joins the room as the agent; 16 kHz PCM)
 ```
+
+**Cisco:** everything AU has told us (PCCE / CVP / Finesse 12.6, REFER with four SIP header values, IP trust, G.711
+only), what is built, what is on hold and every open question: [`CISCO.md`](CISCO.md). The whole call, step by step and
+checked against the code: `reference/PROJECT-GUIDE.md` §26.3.1. Diagrams: `docs/diagrams/diagrams.md` §17–18.
 
 | Piece | What it does |
 |---|---|
@@ -17,11 +24,35 @@ caller ── phone network ── AU's Cisco CUBE ──SIP + RTP (G.711)──
 | `livekit/livekit-server` | Holds the rooms. Tells Pipecat a caller has arrived (signed webhook). Carries the audio to Pipecat over WebRTC |
 | `redis` | Shared call state for the two LiveKit services. Nothing else |
 | `setup_trunk.py` | One-off set-up: which addresses may call in (CUBE only) and "each call gets its own room" |
-| `test_call.py` | A real SIP call with no softphone: the gateway dials itself, the agent answers, keys are pressed as DTMF; prints PASS / FAIL |
+| `test_call.py` | A real SIP call with no softphone: the gateway dials itself, the agent answers, keys are pressed as DTMF; prints PASS / FAIL. `--say clip.wav` speaks a caller clip over the G.711 leg, `--save reply.wav` keeps what came back over SIP |
 
 The app side is `brain/pipecat_agent/phone.py`, inside the brain: the webhook `POST /api/v1/pipecat/livekit/webhook`, then the same pipeline and
 the same brain link as a browser call. The keypad code arrives as DTMF and goes straight to the brain's check: never
 speech-to-text, the LLM or the logs.
+
+## Audio: 8 kHz on the line, 16 kHz in the agent
+
+CUBE sends **G.711 only (PCMU or PCMA), 8 kHz mono, 20 ms packets**, and does no transcoding. The agent's voice core
+stays at **16 kHz PCM16 for every call**. The conversions happen here, in the gateway, and nothing is converted twice:
+
+| Hop | Format | Converted by |
+|---|---|---|
+| Caller ↔ CUBE ↔ LiveKit SIP | G.711, 8 kHz, 20 ms (160 bytes) | — |
+| LiveKit SIP ↔ the call's room | Opus over WebRTC, 48 kHz | **LiveKit SIP** (G.711 decode and resample in; resample to 8 kHz and G.711 encode out) |
+| The room ↔ Pipecat | 16 kHz PCM16, 20 ms frames | **LiveKit SDK** in Pipecat (`LiveKitTransport`, `AUDIO_RATE=16000`) |
+| Everything after (VAD, Smart Turn, STT, TTS, mixer, desk audio, recording) | 16 kHz PCM16 | nobody |
+
+So the agent hears phone calls as 8 kHz sound carried at 16 kHz (nothing above ~3.6 kHz), and the caller hears the
+agent cut to 8 kHz. Browser calls skip the gateway and the room: the browser sends Opus over WebRTC straight to Pipecat
+(`/api/v1/pipecat/offer`). Both arrive at the pipeline as 16 kHz PCM, so everything after the transport is the same.
+A browser call routed through CUBE arrives over SIP and takes the phone path.
+
+**Testing phone audio:**
+- Simulated, measured: `python voicetest/run.py --variants pipecat_smart_ai,pipecat_smart_ai_phone` puts the same
+  calls through a simulated G.711 line (`voicetest/phone_line.py`; `--phone-codec pcmu` for µ-law) and shows both on
+  `/voicetest`.
+- Real, by ear: `test_call.py --say <16 kHz mono WAV> --save reply.wav` (below).
+- `brain/tests/pipecat/test_pipecat_phone.py` fails if the phone path is set to any rate but 16 kHz.
 
 ## Why a media gateway when AU already has CUBE
 
@@ -95,6 +126,12 @@ docker compose run --rm --no-deps -v "${PWD}/gateway:/gateway" -w /gateway brain
   ```
   It ends with `PASS`. The call is then listed on http://localhost:3000/calls (engine `pipecat`, caller
   `90•••••101`), with its recording.
+- Phone audio, by ear: speak a test clip into the call over the real G.711 leg and keep the agent's reply as the
+  caller heard it (mount `voicetest` too; `reply.wav` lands in `gateway\`):
+  ```powershell
+  docker compose run --rm --no-deps -v "${PWD}/gateway:/gateway" -v "${PWD}/voicetest:/voicetest" -w /gateway brain python test_call.py --say /voicetest/audio/clips/en_min_balance.wav --save reply.wav --seconds 30
+  ```
+  The clips come from `voicetest/` (`python voicetest\synthesize.py` makes them if `voicetest\audio\clips` is empty).
 
 **Use it**
 
@@ -176,18 +213,11 @@ one, so big ranges make it slow to start.
 
 ## Questions for AU / Cisco before the first real call
 
-| Question | Why |
-|---|---|
-| CUBE's signalling and media IP addresses | `CUBE_ADDRESSES`, and the firewall |
-| SIP transport: UDP, TCP or TLS (5061)? | TLS needs a certificate on the gateway |
-| Codec: G.711 a-law (PCMA) or µ-law? Not G.729? | LiveKit SIP takes G.711 (and G.722, Opus). G.729 must be converted to G.711 on CUBE |
-| SRTP (encrypted audio) required? | `SIP_MEDIA_ENCRYPTION=require` |
-| Keypad tones: RFC 2833 / 4733 (not in-band, not SIP INFO)? | The keypad code depends on it |
-| The number(s) (DID) CUBE sends calls to | `PHONE_NUMBERS`, and the room names |
-| Which header carries the caller's number (From, P-Asserted-Identity)? | The agent uses it to find the customer; it is still verified by keypad code |
-| Hand-off to a human agent: SIP REFER back to CUBE, or a new call? | Transfer to AU's contact centre is not built yet |
-| Network path between CUBE and our server (VPN, Direct Connect, MPLS)? | Where the gateway's private IP must be reachable |
-| Expected peak concurrent calls | RTP port range, `MAX_LIVE_CALLS`, server size |
+All of them, with why each matters, are in [`CISCO.md`](CISCO.md) §5: calls coming to us (A1–A16: header names and
+layout, which Session ID, whether CUBE copies the headers, the codec law, what CVP should get when we are down, IP
+addresses, numbers, volumes), calls going back to CVP (B1–B6) and product questions (C1–C4). The ones that block the
+first CUBE test call: CUBE's IP addresses (A14), the number to call (A15), PCMA or PCMU (A10), RFC 4733 keypad tones
+(A11), SRTP or not (A12), UDP or TCP (A13).
 
 ## Not done yet (say so in reviews)
 
@@ -206,8 +236,11 @@ one, so big ranges make it slow to start.
 - Transfer to a human agent on the Cisco side (SIP REFER, `transfer_sip_participant`) is not built. The desk hand-off
   inside the app still works.
 - Only the Pipecat engine can answer phone calls. The built-in engine would need its own LiveKit bridge.
-- The phone leg is 8 kHz G.711; the voice test (`voicetest/`) measures 16 kHz digital audio, so phone numbers will
-  differ a little.
+- The phone leg is 8 kHz G.711. The voice test can now simulate it (`pipecat_smart_ai_phone`), but no phone-line run
+  has been made yet, and no real CUBE audio has been heard.
+- AU's four SIP header values (Session ID, Token ID, language, name) are **not read**: on hold until AU names the
+  headers and their layout (`CISCO.md` §4). Phone calls start in Hindi (`PIPECAT_PHONE_LANGUAGE`).
+- `test_call.py --say/--save` (14 Dec) has not been run yet: Docker wasn't running on the laptop where it was written.
 
 Sources: LiveKit SIP (github.com/livekit/sip), LiveKit self-hosting docs (docs.livekit.io/home/self-hosting/),
 LiveKit SIP trunks and dispatch rules (docs.livekit.io/sip/), Pipecat LiveKit transport

@@ -1347,7 +1347,7 @@ Already pluggable: `STT_PROVIDER`, `TTS_PROVIDER`, `LLM_PROVIDER`, `DATABASE_URL
 
 ### 26.3 Telephony on Cisco
 
-AU's Cisco contact centre already receives the bank's calls. **Confirm which product** (Webex Contact Center, UCCE/PCCE with CVP, or UCCX); it decides the integration. Per the owner, the official material says only "callers → AU's Cisco → our agent"; the details come later.
+AU's Cisco contact centre already receives the bank's calls. **Known since Dec 2026:** Cisco PCCE 12.6, CVP 12.6 and Finesse 12.6, with CUBE as the voice gateway (3 in production, 1 in UAT); calls reach a voice bot from the CVP IVR by SIP REFER with four values in SIP headers; the trunk trusts by IP on UDP 5060; audio is G.711 8 kHz with no transcoding on Cisco's side. Everything AU told us, what it means, what is on hold and every open question: **`gateway/CISCO.md`**.
 
 | Option | How | Pros | Cons |
 |---|---|---|---|
@@ -1355,20 +1355,75 @@ AU's Cisco contact centre already receives the bank's calls. **Confirm which pro
 | **B. Cisco's own virtual-agent streaming** (Webex CC "Bring Your Own Virtual Agent" over gRPC; CVP streaming) | Cisco streams call audio to our service and plays our audio back; a "Virtual Agent Voice" step hands the call to us and back. Cisco publishes a Python gateway sample | No SIP layer to run | Product-specific; tied to Cisco's API, licences and limits; needs a TLS endpoint reachable by Webex |
 | C. Amazon Connect or a cloud telephony provider (Exotel etc.) | Move or duplicate the contact centre | | AU already runs Cisco; not recommended |
 
-**Built (9 Dec, ADR 0037): option A with LiveKit SIP.** `gateway/` runs LiveKit server + LiveKit SIP + Redis on its own server; each CUBE call becomes a room; a signed webhook makes the Pipecat engine join it (`brain/pipecat_agent/phone.py`, inside the brain since 10 Dec, ADR 0038) with the same pipeline and brain link as a browser call; keypad digits arrive as DTMF. Tested offline only. Set-up, production placement and the questions for AU: `gateway/README.md`. Not built: transfer back to Cisco (SIP REFER), the built-in engine on the phone.
+**Built (9 Dec, ADR 0037): option A with LiveKit SIP.** `gateway/` runs LiveKit server + LiveKit SIP + Redis on its own server; each CUBE call becomes a room; a signed webhook makes the Pipecat engine join it (`brain/pipecat_agent/phone.py`, inside the brain since 10 Dec, ADR 0038) with the same pipeline and brain link as a browser call; keypad digits arrive as DTMF. Tested offline only. Set-up, production placement and the questions for AU: `gateway/README.md`. Not built: reading AU's SIP headers (on hold until AU names them, `gateway/CISCO.md` §4), transfer back to Cisco (SIP REFER; production-only), the built-in engine on the phone. The full call, step by step: §26.3.1.
 
-**For AU's Cisco team** (open): UCCE/CVP versions; Cloud Connect and the Webex region where audio is processed; BYOVA licences; SIP trunk details if BYOVA isn't possible.
+**For AU's Cisco team** (open): the full list, with why each matters, is in `gateway/CISCO.md` §5 (header names and layout, which Session ID, the codec law, the return path, what CVP should get when we are down).
 
 **Telephony work in either case:**
-- **8 kHz audio:** phone audio is G.711 at 8 kHz. Silero supports 8 kHz natively; send 8 kHz to Sarvam if supported rather than upsampling. **Re-tune** VAD and end-of-turn timings on real phone audio: browser numbers won't carry over.
-- **Keypad (DTMF):** OTP digits arrive as RFC 2833 DTMF events, not audio, and go to `/v1/auth/verify`, so codes never touch speech-to-text. DTMF tones must also be **stripped from the recording**. This replaces today's on-screen keypad.
+- **8 kHz audio (decided 14 Dec):** the phone line is G.711 at 8 kHz; **the voice core stays at 16 kHz PCM16 for every call**. LiveKit SIP and the LiveKit SDK convert at the gateway's edge (table in §26.3.1); our code converts nothing and never runs at 8 kHz. What phone audio does to STT and turn-taking is measured with the voice test's phone-line variant (`pipecat_smart_ai_phone`). Only if that shows STT losing words: send Sarvam the 8 kHz audio directly (its realtime socket takes 8000), everything else unchanged. Re-tune VAD and end-of-turn timings on real phone audio when it exists.
+- **Keypad (DTMF):** code digits arrive as RFC 4733 events through LiveKit SIP (`InputDTMFFrame`), not audio, and go over the brain link as `otp` to the brain's check, so codes never touch speech-to-text, the LLM or the logs. Check on the first CUBE call that the tones are **not** in the audio or the recording (in-band tones would be). Browser calls keep the on-screen keypad (sent over the WebRTC data channel).
 - **Echo:** phone lines have line echo; the handset and network cancel most of it, the gateway's echo cancellation plus our barge-in filters handle the rest.
 - **Caller ID:** CUBE passes the calling number (ANI). It's used only to decide where to send the OTP, never as proof of identity.
-- **Transfer to a human:** the agent hands the call back to Cisco with SIP REFER (or CVP's transfer) to the right skill group (our departments map to Cisco skill groups). **Context travels with the call** as Cisco call variables (CTI attached data / ECC variables): call ID, department, verified flag, short reason, and a link to the AI summary in the staff UI. If no agent is free, Cisco's own queue and IVR take over (replacing our `handoff_wait_s` logic).
+- **Transfer to a human:** AU's existing design (from the earlier bot): the bot sends the call back to CVP with SIP headers **Cisco Session ID** and **Agent Transfer Flag** (and the intent); CVP finds the caller's saved row by Session ID, skips authentication, picks the skill group, and pops "came via the bot" on Finesse. LiveKit can send that REFER with our headers (`TransferSIPParticipant`). Not built (production-only; needs AU's answers, `gateway/CISCO.md` §5 B). The Session ID sent back must be exactly the one received. If no agent is free, Cisco's own queue and IVR take over (replacing our `handoff_wait_s` logic).
 - **Our `/desk` page** is a stand-in for AU's Cisco Finesse agent desktop. In production agents keep Finesse; we add a summary panel (a Finesse gadget or a link). The audio bridge isn't needed: Cisco bridges the audio.
 - **Recording:** either we record (we hold both sides anyway) or Cisco records via **CUBE SIPREC** to AU's existing recorder (CUBE's older WebSocket media forking is deprecated). Ask which recorder is official; ours may then be a QA copy.
-- **Disaster fallback:** if the brain is unhealthy, Cisco routes calls to the normal IVR or agents ("fail to human").
+- **Disaster fallback:** if the brain is unhealthy, Cisco routes calls to the normal IVR or agents ("fail to human"). AU's IVR already sends callers to the agent queue when its own API or database step fails; which SIP response from us should trigger the same is question A9 in `gateway/CISCO.md`.
 - **Regulatory:** inbound calls answered by AI are a service call, not telemarketing. TRAI's 2026 amendment on AI voice agents applies mainly to automated **outbound** calls; confirm with AU's compliance team before any outbound use (callbacks, EMI reminders). Indian numbers require SIP termination on Indian infrastructure, which AU's setup already meets.
+
+#### 26.3.1 A phone call, technically (checked against the code, 14 Dec 2026)
+
+Diagrams: `docs/diagrams/diagrams.md` §17 (the parts) and §18 (call set-up, in order).
+
+**1. Caller → CUBE → gateway (SIP and RTP).** The caller dials AU; CVP hands the call to the bot (a SIP REFER to CUBE), and CUBE sends a SIP INVITE to `GATEWAY_IP`:5060 (UDP or TCP; TLS on 5061 once there are certificates). The `sip` container (LiveKit SIP 1.28) accepts it only from `CUBE_ADDRESSES`; no SIP password. Audio is RTP over UDP 10000–10100 (`RTP_PORT_*`): **G.711 only, PCMU or PCMA, 8 kHz mono, 20 ms packets (160 bytes)**; CUBE does no transcoding (G.729 would have to be converted on CUBE, and AU says it won't be used). SRTP follows `SIP_MEDIA_ENCRYPTION` (now `allow`). Keypad digits arrive as RFC 4733 events.
+
+**2. Gateway → a LiveKit room.** The dispatch rule from `setup_trunk.py` creates one room per call, `call-<number dialled>_<random>` (never the caller's number). LiveKit SIP joins it as the SIP participant; the caller's number is its `sip.phoneNumber` attribute. **LiveKit SIP decodes G.711 and publishes the caller as an Opus WebRTC track (48 kHz)** in the room, and does the reverse for the agent's voice (resample to 8 kHz, encode G.711, 20 ms packets). Call state is shared with the LiveKit server through Redis. Today only the number is read from the SIP message; AU's four header values are not (on hold, `gateway/CISCO.md` §4).
+
+**3. Webhook → Pipecat answers.** On `participant_joined`, the LiveKit server (1.13, :7880) sends a signed webhook to `PIPECAT_WEBHOOK_URL` (laptop default `http://host.docker.internal:8000/api/v1/pipecat/livekit/webhook`; in UAT the brain's internal address). The engine checks the JWT signature (the shared `LIVEKIT_API_KEY/SECRET`), the body's hash, that a SIP caller joined, the `call-` prefix, duplicates (one call per room), and `MAX_LIVE_CALLS` (over it: the room is deleted, so the caller is hung up). It replies `answering` and starts the call.
+
+**4. The brain link opens before any audio.** `BrainLink` connects to `ws://127.0.0.1:8000/api/v1/voice/link` (loopback in both modes, ADR 0038) and sends `start` with the caller's number and `PIPECAT_PHONE_LANGUAGE` (`hi`). The brain creates the session, picks the content release (main or canary), writes `call_started` to the hash-chained audit with the number masked, starts the encrypted recorder, warms the LLM connection, and replies `ready` with the session ID and the greeting. If the brain is busy or down, the agent never joins and the room is deleted. LiveKit sends 200 OK only when an agent joins, so the call should end unanswered; not yet confirmed with a packet capture, and what CVP should get instead is question A9.
+
+**5. Pipecat joins the room.** `LiveKitTransport` joins with an agent token for that one room (2 hours), signed with the same key pair. Signalling over :7880; media is WebRTC over UDP 50000–50100 (`RTC_PORT_*`, TCP 7881 as a fallback), DTLS-SRTP encrypted. **The LiveKit SDK decodes Opus and resamples to 16 kHz mono PCM16** (`AUDIO_RATE=16000`), one mixed stream (`audio_in_user_tracks=False`). On a phone call this is 8 kHz sound carried at 16 kHz: nothing above ~3.6 kHz.
+
+**6. The pipeline, frame by frame.**
+`transport.input → [noise filter: none by default] → Silero VAD → Sarvam STT → UserTurnProcessor → TurnTaker → Sarvam TTS → transport.output (+ CallMixer)`
+- **Silero VAD:** speech has started after 200 ms (`VAD_START_MS`) and stopped after 0.2 s. It runs in every mode; in Sarvam-VAD mode it is only a sensor (loudness, timing, noise).
+- **STT:** Sarvam Saaras realtime WebSocket, `saaras:v4`, mode `codemix`, `stream_type=fast`, up to 50 key terms from the bank vocabulary, language auto-detected, partial transcripts while the caller talks. Endpointing `manual` (we decide when the turn ends), or `vad` in Sarvam-VAD mode.
+- **End of turn (default Smart Turn v3):** when Silero hears silence, Smart Turn (a small ONNX audio model on the CPU, one thread, ~200 ms) judges from the intonation whether the sentence is finished. If it says "not finished", the turn ends anyway after 2.5 s of silence (`INCOMPLETE_WAIT_MS`). Our rule waits longer after "…and / aur / matlab". **And the brain's check (`turn_completion=llm`, Pipecat's default since 13 Dec):** the early understanding call also says whether the caller finished; if it says finished while Smart Turn still waits, the reply starts at once. Other modes: silence (700 ms, `END_SILENCE_MS`) or Sarvam's own VAD.
+- **TurnTaker (our call manners):**
+  - *Early understanding:* while a turn is held open, the words so far go to the brain as `prepare`; the reading is used only if the final words and context are identical.
+  - *Noise and unclear speech:* empty text is ignored; unclear speech gets "sorry, I didn't catch that".
+  - *Barge-in (`classify`):* while the agent talks, the caller's speech ducks the agent to 30%; then echo in the first 0.3 s or speech much quieter than the caller's own voice is ignored, "haan / hmm / ok" brings the volume back, and a stop word or 3+ real words stops the agent and is answered.
+  - *Keypad:* DTMF digits arrive as `InputDTMFFrame` and go straight to the brain as `otp`; never STT, the LLM or the logs.
+  - *Silence:* a reprompt after 8 s (`NO_INPUT_S`), or 30 s while a code is awaited; after two, goodbye.
+  - *Hand-over:* hold music with "thank you for waiting"; the desk person's audio is mixed in when they take the call; after 180 s with nobody, a callback is booked.
+- The finished turn goes to the brain: `{"type":"turn","text":…,"timings":…}`.
+
+**7. In the brain (`Conversation.turn`).**
+1. Mask: `redact()`, plus the PII model when `PII_GUARD=true`, while the call's history loads.
+2. Understand: one LLM call with strict JSON (language, request type, standalone question, English search keywords, and with `turn_completion=llm` whether the caller finished). UAT: Bedrock `in.openai.gpt-5.6-luna` (India profile); the owner's laptop: Groq. Not streamed: the decision needs the whole JSON.
+3. Route (code decides): general questions → knowledge answer; personal requests and actions → keypad verification first, then the mock bank; human → hand-over; smalltalk, out of scope or manipulation → fixed replies.
+4. Retrieve: bge-m3 on the CPU searches pgvector, with Postgres full-text search alongside; merged with RRF; the reranker only with a GPU (`RERANK=auto`); up to 6 passages; weak evidence (`MIN_DENSE_SCORE` 0.35) → a refusal without calling the answer model.
+5. Answer: the same model, streamed token by token, split into sentences.
+6. Figure check on every sentence before it is released: every number must be in its cited sources or the bank data, or the reply stops and refuses. Unsafe output is blocked too.
+7. Each checked sentence goes back over the link as a `turn_event` (display text and spoken form), then `turn_end`.
+
+**8. Back to the caller.** The TurnTaker sends each sentence to Sarvam Bulbul TTS over a WebSocket (`bulbul:v4-flash`, the Ishita voices per language, pace 1.0), switching voice and language per sentence without reconnecting. The 16 kHz PCM goes through the CallMixer (ducking, hold music, the desk person's audio, the recording tap), then out as Opus over WebRTC into the room; **LiveKit SIP resamples it to 8 kHz, encodes G.711 in 20 ms packets** and CUBE plays it to the caller. The first sentence plays while later ones are still being made.
+
+**9. Alongside, and after the call.** The caller's audio (tag `0x01`) and the agent's audio as played (`0x02`) stream to the brain over the link for the encrypted recording, all at 16 kHz. Interruptions and errors go to the audit timeline. On hang-up the room is deleted (LiveKit SIP sends BYE to CUBE), the audit closes, the recording is sealed, the post-call review and judge run, and the call record is written, with per-turn speed and cost on `/calls`.
+
+**Browser calls** do **not** use the gateway or a LiveKit room: the browser sends Opus over WebRTC straight to `/api/v1/pipecat/offer` (SmallWebRTC), with its own echo cancellation, and keypad codes come over the data channel. From step 4 on, everything is the same: both transports hand the pipeline 16 kHz PCM. A browser call routed through CUBE arrives over SIP and takes the phone path.
+
+**Audio formats, hop by hop.** The voice core is 16 kHz PCM16 mono for every call; only the phone line is 8 kHz.
+
+| Hop | Format | Converted by |
+|---|---|---|
+| Caller ↔ CUBE ↔ LiveKit SIP | G.711 PCMU or PCMA, 8 kHz, 20 ms (160 bytes) | — |
+| LiveKit SIP ↔ room | Opus WebRTC, 48 kHz | LiveKit SIP |
+| Room ↔ Pipecat | 16 kHz PCM16, 20 ms frames | LiveKit SDK (`LiveKitTransport`) |
+| Browser ↔ Pipecat | Opus WebRTC → 16 kHz PCM16 | SmallWebRTC transport |
+| Pipeline, Silero, Smart Turn, STT, TTS, mixer, desk audio, recording | 16 kHz PCM16 | nobody |
+
+A guard test (`tests/pipecat/test_pipecat_phone.py`) fails if the phone path is set to any other rate, so nothing is ever converted twice. To hear and measure phone audio: the voice test's `pipecat_smart_ai_phone` variant (simulated G.711 line, `voicetest/phone_line.py`) and `gateway/test_call.py --say … --save …` (a real SIP call).
 
 ### 26.4 Speech on Sarvam
 
@@ -1716,7 +1771,7 @@ Container (1 process, 1 event loop)
 
 The only queues a call uses are tiny, in memory and its own: the incoming audio buffer, and the sentences waiting to be spoken (an `asyncio.Queue` in `VoiceSession._reply`). Work that can wait (document ingestion, later the after-call review) uses the Postgres `jobs` table (section 26.6). Going over Sarvam's per-minute limit returns an error (429), which a queue can't fix because the caller can't wait; that is why the Sarvam plan is chosen by its request limits (section 26.4).
 
-**In production:** AU's Cisco may not send audio over a WebSocket; it usually sends SIP/RTP, so a media gateway in front of our app may turn each call into one WebSocket (section 26.3). Inside our app nothing above changes: still one stream per call. To confirm with AU's Cisco team.
+**In production (updated 14 Dec):** AU's Cisco sends SIP/RTP (G.711, 8 kHz). The media gateway (`gateway/`, LiveKit SIP) turns each call into a LiveKit room, and the Pipecat engine joins it over WebRTC with 16 kHz audio (§26.3.1). Inside our app nothing above changes: still one stream per call.
 
 **So for sizing, three things matter:** (1) the always-on CPU on the main thread (steps 1, 2 and 9: about 4% per call, measured), (2) the short bursts on the main thread per turn (steps 3–8: estimated 0.3–1%), and (3) the external services' own limits (Sarvam streams and requests a minute, the Bedrock quota, the GPU server), which don't use our CPU but cap the calls just the same (sections 26.4 and 26.6). Waiting time on Sarvam and Bedrock costs no CPU; it is why one event loop can carry several calls.
 

@@ -160,3 +160,36 @@ def test_the_call_pipeline_builds_on_the_livekit_transport():
         assert worker is not None and turn_taker is not None
 
     asyncio.run(go())
+
+
+def test_a_phone_call_runs_the_voice_core_at_16_khz(monkeypatch):
+    """The voice core stays at 16 kHz PCM16 for phone calls too. The 8 kHz G.711 leg ends at the gateway: LiveKit SIP
+    turns G.711 into the room's audio and back, and the LiveKit SDK hands Pipecat 16 kHz. If someone sets the phone
+    transport, the mixer, STT, TTS or VAD to another rate, this fails, so nothing is ever converted twice."""
+    from pipecat_agent import pipeline
+    from pipecat_agent.testing import FakeLink
+
+    seen: dict = {}
+
+    class StopHere(Exception):
+        pass
+
+    def fake_transport(url, token, room, params):  # record what the call asks LiveKit for, then stop the call
+        seen["params"] = params
+        raise StopHere
+
+    async def no_hang_up(s, room):
+        seen["hung_up"] = room
+
+    monkeypatch.setattr(phone, "BrainLink", lambda url: FakeLink())
+    monkeypatch.setattr(phone, "LiveKitTransport", fake_transport)
+    monkeypatch.setattr(phone, "hang_up", no_hang_up)
+    s = load(livekit_url="ws://gateway:7880", livekit_api_key=KEY, livekit_api_secret=SECRET, sarvam_api_key="x")
+    assert s.audio_rate == 16000
+    calls = {"call-1": {}}
+    asyncio.run(phone._phone_call(s, "call-1", "9000000101", calls, lambda s: {}))
+    p = seen["params"]
+    assert (p.audio_in_sample_rate, p.audio_out_sample_rate, p.audio_out_mixer.rate) == (16000, 16000, 16000)
+    assert seen["hung_up"] == "call-1" and "call-1" not in calls  # a failed set-up still frees the line
+    for part in (pipeline.make_stt(s), pipeline.make_tts(s), pipeline.make_vad(s)):
+        assert part._init_sample_rate == 16000, type(part).__name__

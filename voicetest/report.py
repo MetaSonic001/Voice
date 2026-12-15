@@ -23,7 +23,8 @@ LABELS = {"builtin": "Built-in: Silero + our rules", "pipecat_smart": "Pipecat: 
           "pipecat_sarvam": "Pipecat: Sarvam VAD + our rules",
           "pipecat_pure": "Pipecat: Silero + Smart Turn v3, no rules of ours",
           "pipecat_smart_ai": "Pipecat: Smart Turn v3 + the brain says when finished",
-          "pipecat_smart_short": "Pipecat: Smart Turn v3, 1.2 s fallback"}
+          "pipecat_smart_short": "Pipecat: Smart Turn v3, 1.2 s fallback",
+          "pipecat_smart_ai_phone": "Pipecat: chosen set-up, over a phone line (8 kHz G.711)"}
 
 
 def label(run: dict) -> str:
@@ -242,8 +243,10 @@ def verdict(variants: list[dict]) -> dict:
        no worse than the best by 10 points, and no more wrong stops on backchannels than the fewest + 10 points;
     2. among those that pass, the fastest voice-to-voice P50 wins;
     3. a Pipecat set-up is worth switching to only if, against the built-in engine, P50 is at least 150 ms better,
-       P90 no more than 200 ms worse, intent the same or better and wrong stops no higher."""
-    by = {v["key"]: v["metrics"] for v in variants}
+       P90 no more than 200 ms worse, intent the same or better and wrong stops no higher.
+    A phone-line variant (the same set-up on simulated 8 kHz G.711 audio) is a condition, not a set-up to choose, so it
+    is left out of the verdict and compared on the page instead."""
+    by = {v["key"]: v["metrics"] for v in variants if not v.get("line")}
     if not by:
         return {}
 
@@ -333,7 +336,7 @@ def build_summary(runs: list[dict], meta: dict | None = None) -> dict:
         mismatches = m.pop("_mismatch")
         info = (meta.get("variants") or {}).get(key) or {}
         variants.append({"key": key, "label": info.get("label") or LABELS.get(key, key), "engine": info.get("engine"),
-                         "modes": info.get("modes"), "metrics": {k: value(v) for k, v in m.items()},
+                         "modes": info.get("modes"), "line": info.get("line"), "metrics": {k: value(v) for k, v in m.items()},
                          "wrong_intents": [{"clip": c, "expected": e, "got": g, "heard_as": h} for c, e, g, h in mismatches]})
     calls: dict[str, dict] = {}
     for r in runs:

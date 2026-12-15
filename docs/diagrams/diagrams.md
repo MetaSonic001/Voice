@@ -1,6 +1,6 @@
 # Diagrams
 
-> **25 Nov 2026:** UAT runs on AWS EKS (one CPU node, `/api/*` → brain, ADR 0031, `deploy/README.md`). The AWS diagrams below show the earlier ECS proposal; the parts and data flows are the same, only the container platform differs.
+> **14 Dec 2026:** diagrams 4 and 11–16 are updated to what runs now: UAT on AWS EKS (one CPU node, ADR 0031), the Pipecat voice engine inside the brain (ADR 0038) and the media gateway for phone calls (LiveKit SIP + LiveKit server + Redis, ADR 0037). New: 17 (the phone path, every part) and 18 (a phone call set up, answered and ended). Diagram 5 is the earlier production proposal (ECS), kept for its sizing; 6–10 are research and sizing from November, kept as they were.
 
 All project diagrams in one place, in Mermaid. They render on GitHub, in VS Code (with a Mermaid extension) and at mermaid.live.
 Each section has a short explanation to use when presenting it.
@@ -10,20 +10,22 @@ Each section has a short explanation to use when presenting it.
 | 1 | [Product overview and scenario flows](#1-product-overview) | What are we building, and what happens in each kind of call? |
 | 2 | [One-page call flow (presentation version)](#2-one-page-call-flow) | How does one call move through every scenario? (slide version) |
 | 3 | [Authentication and verified bank access](#3-authentication) | How is a caller verified, and how is their data protected? |
-| 4 | [Current dev setup (how the system works today)](#4-current-dev-setup) | How does the system work today, part by part? |
+| 4 | [Current dev setup (how the system works today)](#4-current-dev-setup) | How does the system work today, part by part? (updated 14 Dec) |
 | 5 | [Deployed architecture (AWS Mumbai, proposed)](#5-deployed-architecture) | Where will it run in production? |
 | 6 | [Early architecture and tech options (2 Nov research)](#6-early-tech-options) | Which tech options did we compare at the start? |
 | 7 | [Timeline A: one caller turn, our container mostly waits](#7-one-turn-timeline) | Where does the time go in one turn? (Excalidraw chart A) |
 | 8 | [Timeline B: while call A waits, the container listens to B, C and D](#8-many-calls-timeline) | Why can one container take several calls? (Excalidraw chart B) |
 | 9 | [Sizing: from one call to the servers](#9-sizing) | How many servers do 100 (or 400) calls at once need? |
 | 10 | [Where the money goes each month](#10-monthly-cost) | What does it cost, and what is the biggest item? |
-| 11 | [Solution architecture](#11-solution-architecture) | What are the agent's parts (speech in, bot, speech out) and what is around them? |
-| 12 | [AWS deployment (pilot)](#12-aws-deployment) | Where does each part run on AWS for the pilot? |
+| 11 | [Solution architecture](#11-solution-architecture) | What are the agent's parts (gateway, voice engine, bot, speech) and what is around them? |
+| 12 | [AWS deployment (UAT on EKS)](#12-aws-deployment) | Where does each part run on AWS for UAT? |
 | 13 | [Data flow diagram, level 0](#13-dfd-level-0) | Who sends the system data, and what data? |
 | 14 | [Data flow diagram, level 1](#14-dfd-level-1) | Inside the system: steps, data stores, trust boundaries, where personal data goes |
 | 15 | [Deploy and update (CI/CD)](#15-deploy-and-cicd) | How does a code change reach the server? |
 | 16 | [Sequence: a verified card block](#16-card-block-sequence) | In what order are the controls checked in one action? |
-| — | [draw.io versions](#drawio) | Presentation versions (7 files in `docs/diagrams/drawio/`) |
+| 17 | [A phone call: every part](#17-phone-call-parts) | How does a call get from AU's Cisco to the brain: servers, ports, audio formats? |
+| 18 | [Sequence: a phone call set up, answered and ended](#18-phone-call-setup) | In what order do CUBE, the gateway, Pipecat and the brain act? |
+| — | [draw.io versions](#drawio) | Presentation versions (9 files in `docs/diagrams/drawio/`) |
 | A | [Appendix: 16 Nov timelines (with an interruption)](#appendix) | A more detailed version of 7 and 8: barge-in, bursts colliding |
 
 <a id="1-product-overview"></a>
@@ -520,7 +522,7 @@ flowchart TB
 1. **Call starts:** a session is created in PostgreSQL with `verified = false`.
 2. **General questions** (no personal data) are answered from the knowledge base. No verification is needed.
 3. **Personal data needed:** the task registry marks it as "verified only" and `auth.start()` runs. We look up the caller's number at the bank using our **service token**. If it isn't registered, we ask for their registered mobile.
-4. **OTP:** code makes a random 6-digit code. We store only an HMAC (a keyed fingerprint) of it, never the code itself, and send it by SMS. The caller types it on the **keypad**, so it never goes through speech-to-text or the LLM.
+4. **OTP:** code makes a random 6-digit code. We store only an HMAC (a keyed fingerprint) of it, never the code itself, and send it by SMS. The caller keys it in on the **keypad** (on a phone call it arrives as keypad tones, DTMF), so it never goes through speech-to-text or the LLM.
 5. **Wrong code:** we count attempts. After 3, the session is locked and the call goes to a human.
 6. **Right code:** the session is marked verified with the customer's CIF (customer ID), and we answer the original question.
 7. **Every later personal-data turn:** we re-check the session, then mint a short-lived **customer token** (CIF, audience, scopes, expiry). The bank checks **both** tokens and that the CIF in the URL matches the token. If either check fails, the request is rejected.
@@ -557,7 +559,7 @@ flowchart TD
         hmac --> storeHmac["Store the fingerprint, expiry,<br/>attempts and sends in the session"]
         storeHmac --> otpSent["Log otp_sent · send the SMS"]
         otpSent --> enterOtp["Caller types the code<br/>on the keypad"]
-        enterOtp --> verifyApi["POST /v1/auth/verify"]
+        enterOtp --> verifyApi["Code to the brain's check<br/>phone: keypad tones (DTMF) · console: keypad<br/>text API: POST /api/v1/auth/verify"]
         verifyApi --> otpValid{"Code right,<br/>not expired,<br/>not locked?"}
         otpValid -- No --> increment["Count the attempt"]
         increment --> exceeded{"3 wrong<br/>attempts?"}
@@ -614,122 +616,122 @@ flowchart TD
 
 ## 4. Current dev setup (how the system works today)
 
-**What it is:** the system as built and run locally. The numbers ①–⑨ follow one turn of a call.
+**What it is:** the system as built and run on a laptop with Docker Compose (updated 14 Dec 2026). The numbers ①–⑨ follow one turn of a call.
 
 **How to explain it:**
-- **① UI** (Next.js, port 3000): the test console (chat, live voice, keypad) and the staff pages (calls, fixes, KB, desk).
-- **② Brain API** (FastAPI, port 8000): text arrives over REST and voice over a WebSocket.
-- **③ Voice in:** a voice detector (VAD) finds speech in 32 ms frames. Turn-taking decides when the caller has finished (0.7–1.5 s) and handles barge-in.
-- **④ Understand:** input guards (keypad gate, PII masking, injection screen), then **one** router LLM call, then code safety nets, then the task registry, which decides what is allowed.
-- **⑤ Act and check:** handlers do the work (knowledge answer, own-data templates, card actions, fraud, complaint, transfer). Output guards then check figures, speech, markup and length.
-- **⑥ RAG:** vector search + keyword search (top 30 each), merged (RRF), reranked to the top 16, and refused if the best score is too low. An ingest worker parses, chunks and embeds documents on the GPU.
-- **⑦ Identity and bank:** keypad OTP auth, then the HttpBank adapter (service + customer tokens, 3 s timeout) to the mock bank.
-- **⑧ Voice out:** the player speaks sentence by sentence. The recorder saves encrypted stereo audio.
-- **⑨ Audit and review:** hash-chained turns and events, then a post-call review (10 code checks + an LLM judge) that feeds the fix list.
-- **Dotted lines:** the external AI used **only in dev** (Groq Whisper, Groq LLMs, Edge TTS, all US-hosted).
-- **Storage:** PostgreSQL + pgvector, and an encrypted local disk. **Evals:** offline tests, the smoke set and the golden set, run on the same code.
+- **① UI** (Next.js, port 3000): the test console (chat, live call, keypad; its **Voice** menu picks the engine) and the staff pages (`/calls`, `/kb`, `/desk`, `/fixes`, `/journeys`, `/voicetest`).
+- **② Brain API** (FastAPI, port 8000, every route under `/api/v1`): text over REST; a live browser call over WebRTC to the Pipecat engine (`/api/v1/pipecat/offer`), or over a WebSocket to the built-in engine (the fallback).
+- **③ Voice engine** (Pipecat, inside the brain process): Silero VAD, Sarvam's speech-to-text socket, Smart Turn v3 plus the brain's "finished?" check for the end of turn, our call manners (barge-in, keypad, silence, hand-over), Sarvam's text-to-speech socket, and the mixer. It reaches the conversation only over the brain link (a loopback WebSocket).
+- **④ Understand:** input guards (keypad gate, PII masking, injection screen), **one** understanding LLM call, code safety nets, then the task registry, which decides what is allowed.
+- **⑤ Act and check:** handlers do the work (knowledge answer, own-data templates, card actions, fraud, complaint, transfer). Output guards check figures, speech, markup and length.
+- **⑥ RAG:** vector search + keyword search (top 30 each), merged with RRF; the reranker only with a GPU; up to 6 passages; refused when the closest passage is too far (`MIN_DENSE_SCORE` 0.35). bge-m3 runs on the CPU (on the GPU on the owner's laptop).
+- **⑦ Identity and bank:** keypad-code auth, then the bank adapter (service + customer tokens) to the mock bank.
+- **⑧ Audit and recording:** hash-chained turns and events, encrypted stereo recordings, then a post-call review (code checks + an LLM judge) that feeds the fix list.
+- **⑨ Phone calls (optional):** the media gateway (`gateway/`, its own Compose file) turns a SIP call into a LiveKit room, and the Pipecat engine joins it. A softphone or `gateway/test_call.py` stands in for AU's Cisco CUBE.
+- **Outside services:** Sarvam (speech, India), the LLM (Bedrock GPT-5.6 Luna on the office laptop, Groq on the owner's laptop). Edge TTS only makes the voice test's caller clips.
 
-**Colours:** blue = people and their screens, red = safety checks done in code, grey dashed = outside AI used only in dev, purple = storage.
+**Colours:** blue = people and their screens, red = safety checks done in code, grey dashed = outside services, purple = storage, teal = the phone gateway.
 
 ```mermaid
 flowchart TD
-    tester["Tester<br/>speaks or types"]
+    tester["Tester<br/>speaks, types or keys in"]
+    phone["Softphone or test_call.py<br/>(stands in for AU's CUBE)"]
 
-    subgraph ui["① ui/ · Next.js 16 · React 19 · shadcn · port 3000"]
+    subgraph ui["① ui/ · Next.js · shadcn · port 3000"]
         direction LR
-        console["Console<br/>chat · live voice · keypad"]
-        pages["/calls · /fixes · /kb · /desk<br/>evidence · review · KB admin"]
+        console["Console<br/>chat · live call · keypad<br/>Voice menu: engine"]
+        pages["/calls · /kb · /desk · /fixes<br/>/journeys · /voicetest"]
     end
 
-    api["② brain/ API · FastAPI + uvicorn · port 8000<br/>/v1/ask · /v1/voice/stream WS · /v1/auth<br/>/v1/documents · /v1/calls · /v1/desk · /metrics"]
-
-    subgraph voiceIn["③ Voice in · app/voice"]
+    subgraph gateway["⑨ gateway/ · own Docker Compose"]
         direction LR
-        vad["Silero VAD<br/>32 ms frames · 16 kHz PCM"] --> turn["Turn-taking<br/>end of turn 0.7–1.5 s<br/>barge-in · speculative STT"]
+        sip["LiveKit SIP<br/>:5060 · RTP G.711"] --> lk["LiveKit server<br/>:7880 · room per call"]
+        redis[("Redis<br/>call state")]
+        sip -.- redis
+        lk -.- redis
     end
+
+    api["② brain/ API · FastAPI · port 8000 · /api/v1/...<br/>ask · sessions · auth · documents · calls · desk · journeys<br/>pipecat/offer · pipecat/livekit/webhook · voice/stream (built-in)"]
+
+    subgraph voice["③ Voice engine · Pipecat 1.17, inside the brain"]
+        direction LR
+        vin["Silero VAD · 16 kHz<br/>Sarvam STT socket"] --> turn["End of turn<br/>Smart Turn v3 + 'finished?' check<br/>barge-in · keypad · silence"]
+        turn --> vout["Sarvam TTS socket<br/>mixer · hold music · desk audio"]
+    end
+
+    link["Brain link<br/>WS /api/v1/voice/link · loopback"]
 
     subgraph understand["④ Understand · services/conversation.py"]
         direction LR
-        inGuards["INPUT GUARDS<br/>keypad-code gate · PII redact<br/>injection screen · smalltalk"] --> router["ROUTER · 1 LLM call<br/>requests · language · facts<br/>English search query"]
-        router --> safety["CODE SAFETY NETS<br/>card_failing · own_data<br/>broad_charges · with_risk"]
-        safety --> registry["TASK REGISTRY<br/>open · verified<br/>confirm · people"]
+        inGuards["INPUT GUARDS<br/>keypad-code gate · PII redact<br/>injection screen · smalltalk"] --> router["UNDERSTANDING · 1 LLM call<br/>requests · language · facts<br/>English search query"]
+        router --> safety["CODE SAFETY NETS"] --> registry["TASK REGISTRY<br/>open · verified<br/>confirm · people"]
     end
 
     subgraph act["⑤ Act and check"]
         direction LR
-        handlers["HANDLERS<br/>knowledge answer · own-data templates<br/>card actions · fraud · complaint · transfer"] --> outGuards["OUTPUT GUARDS<br/>figure check · speech filter<br/>markup clean · length limit"]
+        handlers["HANDLERS<br/>knowledge · own data · card actions<br/>fraud · complaint · transfer"] --> outGuards["OUTPUT GUARDS<br/>figure check · speech filter<br/>markup · length"]
     end
 
-    subgraph rag["⑥ RAG and KB indexing · retrieval.py · kbmeta.py · worker.py"]
+    subgraph rag["⑥ RAG · retrieval.py"]
         direction LR
-        search["pgvector top 30<br/>+ full-text top 30"] --> rrf["RRF fusion"] --> rerank["Reranker<br/>top 16"] --> gate["Gate + trim<br/>refuse below 0.03"]
-        ingest["Ingest worker<br/>parse → chunk → embed"] --> gpu["GPU models<br/>bge-m3 · bge-reranker-v2-m3<br/>in the brain, or a separate search server"]
+        search["pgvector top 30<br/>+ full-text top 30"] --> rrf["RRF"] --> gate["6 passages<br/>refuse below 0.35<br/>reranker only with a GPU"]
+        ingest["Ingest worker<br/>parse → chunk → embed<br/>bge-m3"]
     end
 
     subgraph identity["⑦ Identity and bank"]
         direction LR
-        auth["AUTH<br/>RMN + 6-digit code<br/>HMAC · 3 tries"] --> httpBank["HttpBank adapter<br/>service + customer token<br/>3 s timeout · idempotency"] --> mockBank["Mock bank · 8 systems<br/>cif · payments · cards<br/>deposits · crm"]
+        auth["AUTH<br/>registered mobile + 6-digit code<br/>HMAC · 3 tries"] --> bankAd["Bank adapter<br/>service + customer token"] --> mockBank["Mock bank · 8 systems"]
     end
 
-    subgraph voiceOut["⑧ Voice out"]
-        direction LR
-        player["Player<br/>sentence by sentence<br/>filler · hold music"] --> recorder["Recorder<br/>stereo Opus · AES-256-GCM"]
-    end
-
-    subgraph after["⑨ Audit and after the call"]
+    subgraph after["⑧ Audit, recording, review"]
         direction TB
-        audit["AUDIT<br/>hash-chained turns · events<br/>alerts · bank-call evidence"] --> review["POST-CALL REVIEW<br/>10 code checks + LLM judge<br/>findings → fix list"]
+        audit["AUDIT · hash-chained turns, events<br/>encrypted stereo recording"] --> review["POST-CALL REVIEW<br/>code checks + LLM judge → fix list"]
     end
 
-    subgraph external["External AI · dev only · US-hosted"]
-        whisper["Groq Whisper<br/>speech-to-text"]
-        llm["Groq LLM<br/>gpt-oss-120b router + answer<br/>gpt-oss-20b judge + fallback"]
-        tts["Edge TTS<br/>text-to-speech"]
+    subgraph external["Outside services"]
+        sarvam["Sarvam (India)<br/>STT + TTS sockets"]
+        llm["LLM<br/>Bedrock GPT-5.6 Luna (office)<br/>Groq (owner's laptop)"]
     end
 
     subgraph storage["Storage"]
         direction LR
-        pg[("PostgreSQL + pgvector · pgserver · on disk<br/>sessions · traces · chunks · jobs<br/>auth_events · reviews · corebank.*")]
-        disk[("Local disk<br/>encrypted recordings · uploads · logs")]
-    end
-
-    subgraph evals["Evals · offline, on the same code"]
-        direction LR
-        offline["328 offline tests<br/>fake LLM"]
-        smoke["Smoke 24 · routing 54<br/>decisions 20 · replay cache"]
-        golden["Golden 105 · context replay<br/>hit@k · MRR · fact accuracy"]
+        pg[("Docker Postgres 16 + pgvector<br/>sessions · traces · chunks · audit<br/>content releases · corebank.*")]
+        disk[("brain/data<br/>encrypted recordings · uploads<br/>call records · voice test results")]
     end
 
     tester --> ui
-    ui -- "text REST · voice WebSocket" --> api
-    api -- audio --> voiceIn
+    ui -- "text: REST" --> api
+    ui -- "live call: WebRTC (Opus)" --> voice
+    phone -- "SIP + RTP (G.711)" --> sip
+    lk -- "webhook" --> api
+    lk <-->|"WebRTC (Opus)"| voice
+    voice <--> link
+    link <--> understand
     api -- "typed text" --> understand
-    voiceIn -- "caller text" --> understand
     understand --> act
-    act -- "knowledge question ↔ passages" --> rag
+    act -- "question ↔ passages" --> rag
     act -- "own data · card actions" --> identity
-    act -- "checked sentences" --> voiceOut
+    act -- "checked sentences" --> link
     act --> after
-
-    voiceIn -.-> whisper
-    understand -.-> llm
-    act -.-> llm
+    vin -.-> sarvam
+    vout -.-> sarvam
+    router -.-> llm
+    handlers -.-> llm
     review -.-> llm
-    voiceOut -.-> tts
-
     rag --> storage
     identity --> storage
     after --> storage
-    voiceOut --> storage
 
     classDef person fill:#E8F1FF,stroke:#3B6FD1,color:#10264d
     classDef guard fill:#FDE8E8,stroke:#C94141,color:#4a1010
     classDef ext fill:#F4F4F6,stroke:#8A8AA0,stroke-dasharray:5 4,color:#333333
     classDef store fill:#EDE4F7,stroke:#7B4FC0,color:#2a1440
-    class tester,console,pages person
+    classDef gw fill:#E6F6F4,stroke:#1F9A8A,color:#0e3d37
+    class tester,console,pages,phone person
     class inGuards,safety,outGuards,auth guard
-    class whisper,llm,tts ext
-    class pg,disk store
+    class sarvam,llm ext
+    class pg,disk,redis store
+    class sip,lk gw
     style external fill:#FAFAFA,stroke:#8A8AA0,stroke-dasharray:5 4
 ```
 
@@ -740,7 +742,7 @@ flowchart TD
 **What it is:** where everything would run in production.
 
 **How to explain it:**
-- **Callers** ring AU's Cisco contact centre, which streams the call audio to us. **AU staff** use the screens over HTTPS.
+- **Callers** ring AU's Cisco contact centre. *(Updated 14 Dec: Cisco's CUBE sends SIP + G.711 audio to our media gateway on its own server, and the brain's voice engine joins each call from there, diagram 17. The ECS layout below is the earlier production proposal; UAT runs on EKS, diagram 12.)* **AU staff** use the screens over HTTPS.
 - Everything enters through **one load balancer with a WAF** (a web firewall) inside one AWS VPC in Mumbai, spread over 2 availability zones.
 - An **ECS cluster** runs three services (counts from the Servers sheet, for 100 calls at once):
   - **au-ui:** the staff screens (static pages), 2 small containers so one can fail.
@@ -776,10 +778,12 @@ flowchart LR
     sarvam["Sarvam · India<br/>speech-to-text, text-to-speech"]
     bank["AU bank APIs<br/>provided by AU"]
 
-    cisco -- "call audio" --> alb
+    gw["Media gateway<br/>own EC2 · LiveKit SIP"]
+    cisco -- "SIP + G.711" --> gw
+    gw -- "webhook · WebRTC" --> brain
     staff -- "pages and API" --> alb
     alb -- pages --> ui
-    alb -- "/v1/* API, call audio" --> brain
+    alb -- "/api/v1/* API" --> brain
     brain -- search --> searchSrv
     brain --> aurora
     brain --> endpoints --> bedrock
@@ -789,6 +793,7 @@ flowchart LR
     classDef outside fill:#F4F4F6,stroke:#8A8AA0,color:#222222
     classDef app fill:#FFF4E5,stroke:#FF9900,stroke-width:2px,color:#232F3E
     class caller,cisco,staff,bank outside
+    class gw app
     class ui,brain,searchSrv app
 ```
 
@@ -1201,63 +1206,51 @@ pie
 
 ## 11. Solution architecture: the parts of the agent
 
-**What it is:** the agent's building blocks in one picture, in the same style as a vendor's solution slide. New 18 Nov 2026. It shows the parts, not the servers; diagram 12 shows where they run.
+**What it is:** the agent's building blocks in one picture. New 18 Nov 2026, **updated 14 Dec 2026** for the Pipecat engine, the media gateway and UAT on EKS. It shows the parts, not the servers; diagram 12 shows where they run, diagram 17 the phone path in detail.
 
 **How to explain it:**
-- **A call comes in.** Today it comes from the test console in a browser. Later it will come from AU's Cisco contact centre; how Cisco hands over the audio is still to be agreed.
-- **The rule for the left side (changed 19 Nov 2026):** the **call orchestrator decides when**; the two speech layers only **sense** (audio → signals and text) and **produce** (text → audio).
-- **The call orchestrator** runs one live call (`voice/session.py`, `voice/turntaking.py`, `voice/player.py`, `voice/hold.py`):
-  - **end-of-turn decision:** has the caller finished? Silence length plus "does it sound unfinished?" ("…and", "aur");
-  - **barge-in decision:** is sound during our reply noise, echo, a "hmm", or a real interruption?
-  - **playback:** paces the reply audio and stops it the moment the caller interrupts;
-  - hold messages, and at most 9 calls per container.
-- **Speech-in layer (senses):**
-  - Speech activity detection (Silero) runs **inside our app**, every 32 ms. It must stay local: barge-in needs its answer within milliseconds, while our own reply is playing.
-  - Speech-to-text is a Sarvam client. Sarvam returns the text and the language.
-- **Bot application:**
-  - Guardrails mask personal data and check the request is in scope.
-  - The LLM only turns the words into a short JSON summary.
-  - **Code decides** the rest: routing, keypad verification, permissions, and which bank call or journey runs.
-  - Product answers come from the knowledge base (search, then rerank). Personal answers come from the bank systems.
-  - The response generator uses fixed templates, or LLM phrasing, and a figure check blocks any number not in the source.
-- **Speech-out layer (produces):** it writes numbers the way people say them (₹, dates, account digits), fixes the pronunciation of names and terms, and plays common phrases from a cache. Everything else goes to Sarvam for speech. The audio goes back to the orchestrator's playback.
-- **Network boundaries:**
-  - The app, the staff screens and the database sit in **private subnets of a VPC**. Nothing on the internet can reach them directly.
-  - Bedrock, SageMaker, S3, CloudWatch, Secrets Manager and ECR are AWS services **outside the VPC**, reached privately through VPC endpoints (no internet).
-  - **Sarvam is outside AWS.** Both speech clients reach it over HTTPS with an API key, out through the **NAT gateway**. This is the only call that leaves AWS.
-- **Around it:**
-  - the staff screens: console, KB, calls, desk and fixes;
-  - the database, the recordings store, logs and alerts, secrets, and the image registry.
+- **Two ways in.** A phone call comes from AU's Cisco (CVP IVR → CUBE) as SIP with G.711 audio at 8 kHz; the **media gateway** (LiveKit SIP + LiveKit server + Redis, on its own server) turns it into a room. A browser call (the test console) goes straight to the voice engine over WebRTC.
+- **The voice engine decides when** (Pipecat, inside the brain process): the transports hand it 16 kHz audio either way; it decides when the caller has finished (Silero + Smart Turn v3 + the brain's "finished?" check), handles barge-in (duck, then echo / "haan" / real), the keypad, silence and hold music, and paces the reply. At most 9 calls per brain.
+- **Speech in and out only sense and produce:** Silero runs in our app; speech-to-text and text-to-speech are Sarvam's sockets.
+- **The brain link** (a loopback WebSocket) is the only door between the voice engine and the bot: turns go in, checked sentences come out.
+- **Bot application:** guardrails mask personal data; the LLM only turns words into a short JSON; **code decides** routing, keypad verification, permissions and which bank call or journey runs; the knowledge base answers product questions (bge-m3 on the CPU + full-text, RRF); the bank systems answer personal ones; a figure check blocks any number not in the source.
+- **Network boundaries:** the app, the staff screens and the database sit in private subnets. Bedrock, S3, CloudWatch, Secrets Manager and ECR are AWS services reached with the brain's IAM role (private endpoints in production). **Sarvam is outside AWS**, reached over HTTPS through the NAT gateway. The gateway accepts SIP only from CUBE's addresses.
 
-**Not used, on purpose:** no Redis and no separate microservices. One app process holds all the layers, which is simpler to run and to audit.
+**Not used, on purpose:** no microservices and no Redis for the app. Redis exists only inside the gateway, for LiveKit's own call state.
 
 ```mermaid
 flowchart LR
     caller["Caller<br/>any phone"]
-    cisco["AU contact centre<br/>Cisco (later)"]
+    cisco["AU Cisco<br/>CVP IVR + CUBE"]
     tester["Tester<br/>browser console"]
 
     subgraph cloud["AU's AWS account · Mumbai"]
       subgraph vpc["VPC · private subnets · no inbound internet"]
+        subgraph gw["Media gateway · own EC2 server"]
+            sip["LiveKit SIP<br/>G.711 8 kHz ↔ Opus"]
+            lks["LiveKit server<br/>one room per call"]
+            redis[("Redis<br/>call state only")]
+            sip <--> lks
+            sip -.- redis
+            lks -.- redis
+        end
         nat["NAT gateway<br/>outbound only"]
-        subgraph app["Voice agent app (au-brain)"]
-            subgraph orch["Call orchestrator · decides when"]
-                eot["End-of-turn decision<br/>silence + sounds unfinished?"]
-                barge["Barge-in decision<br/>noise · echo · interruption"]
-                play["Playback<br/>pace · stop on barge-in"]
-                hold["Hold messages · 9 calls max"]
+        subgraph app["Voice agent app · au-brain pod (EKS)"]
+            subgraph engine["Voice engine · Pipecat · decides when"]
+                transport["Transports · 16 kHz PCM<br/>phone: LiveKit room<br/>browser: WebRTC"]
+                eot["End of turn<br/>Smart Turn v3 + 'finished?' check"]
+                barge["Barge-in · keypad · silence<br/>hold music · desk audio"]
             end
-
-            subgraph asr["Speech-in layer · senses"]
-                vad["Speech activity detection<br/>Silero, in our app"]
-                stt["Speech-to-text + language<br/>Sarvam client"]
+            subgraph asr["Speech in · senses"]
+                vad["Silero VAD<br/>in our app"]
+                stt["Speech-to-text<br/>Sarvam Saaras socket"]
             end
-
-            subgraph bot["Bot application"]
+            link["Brain link<br/>loopback WebSocket"]
+            subgraph bot["Bot application (the brain)"]
                 guard["Guardrails<br/>PII masking · scope"]
                 und["Understanding<br/>words → JSON"]
                 dec["Decision code<br/>routing · verification<br/>permissions · journeys"]
-                kb["Knowledge base<br/>search + rerank (RAG)"]
+                kb["Knowledge base<br/>bge-m3 (CPU) + full-text · RRF"]
                 bank["Bank integration<br/>mock bank → AU APIs"]
                 resp["Response generator<br/>templates · phrasing<br/>figure check"]
                 hand["Hand-over<br/>tickets · desk"]
@@ -1266,47 +1259,47 @@ flowchart LR
                 dec --> bank --> resp
                 dec --> hand
             end
-
-            subgraph tts["Speech-out layer · produces"]
+            subgraph tts["Speech out · produces"]
                 spoken["Spoken form<br/>₹ · dates · digits"]
-                pron["Pronunciation<br/>names · terms"]
-                cache["Phrase cache"]
-                synth["Text-to-speech<br/>Sarvam client"]
-                spoken --> pron --> synth
-                cache --> synth
+                synth["Text-to-speech<br/>Sarvam Bulbul socket"]
+                spoken --> synth
             end
         end
-        ui["Staff screens (au-ui)<br/>console · KB · calls · desk · fixes"]
+        ui["Staff screens · au-ui pod<br/>console · KB · calls · desk · fixes · journeys"]
         db[("Database<br/>RDS PostgreSQL + pgvector")]
       end
 
-      subgraph aws["AWS services · outside the VPC · reached privately"]
-        llm["LLM<br/>Bedrock"]
-        search["Search models<br/>SageMaker GPU"]
-        store[("Call recordings + KB files<br/>S3, encrypted")]
-        logs["Logs · monitoring · alerts<br/>CloudWatch"]
-        reg["Container registry<br/>ECR"]
+      subgraph aws["AWS services · the brain's IAM role"]
+        llm["LLM<br/>Bedrock GPT-5.6 Luna"]
+        store[("Recordings + KB files<br/>S3, encrypted")]
+        logs["Logs · alerts<br/>CloudWatch"]
+        reg["Images<br/>ECR"]
         sec["Secrets<br/>Secrets Manager"]
       end
     end
 
     sarvam["Sarvam (India) · OUTSIDE AWS<br/>speech-to-text · text-to-speech"]
 
-    caller -- "phone call" --> cisco -- "call audio" --> orch
-    tester -- "WebSocket" --> orch
-    orch -- "audio" --> vad
+    caller -- "phone call" --> cisco -- "SIP + RTP · G.711 8 kHz" --> sip
+    lks -- "webhook: a caller joined" --> transport
+    lks <-->|"WebRTC · Opus"| transport
+    tester -- "WebRTC · Opus" --> transport
+    transport -- "audio" --> vad
     vad -- "speaking / silent" --> eot
-    eot -- "turn ended" --> stt
-    stt -- "text + language" --> bot
-    bot -- "reply text" --> tts
-    synth -- "audio" --> play
+    transport -- "audio" --> stt
+    stt -- "words + language" --> eot
+    eot -- "turn" --> link
+    barge --- eot
+    link <--> guard
+    resp -- "checked sentences" --> link
+    link --> spoken
+    synth -- "16 kHz audio" --> transport
     stt <--> nat
     synth <--> nat
-    nat <-->|"HTTPS + API key · internet<br/>only call that leaves AWS"| sarvam
+    nat <-->|"HTTPS + API key<br/>the only call that leaves AWS"| sarvam
     und <--> llm
     resp <--> llm
-    kb <--> search
-    ui -- "/v1 API" --> app
+    ui -- "/api/v1" --> app
     app --> db
     app --> store
     app --> logs
@@ -1314,71 +1307,66 @@ flowchart LR
 
 <a id="12-aws-deployment"></a>
 
-## 12. AWS deployment (pilot)
+## 12. AWS deployment (UAT on EKS)
 
-**What it is:** where each part runs for the pilot in AWS Mumbai. New 18 Nov 2026. The bigger production layout (ECS, many copies) is diagram 5. Steps are in `deploy/aws-pilot-guide.md`.
+**What it is:** where each part runs for UAT in AWS Mumbai. **Rewritten 14 Dec 2026** for EKS (ADR 0031, `deploy/README.md`) and the media gateway (ADR 0037). The earlier EC2 + SageMaker pilot is gone: one CPU node, no GPU, no SageMaker.
 
 **How to explain it:**
-- **Everything comes in through one HTTPS load balancer.** It sends pages to the UI container, and the API and live calls to the brain container. Both containers run with Docker on **one EC2 server**.
-- **The brain is the only part that talks to the other services.** It uses the server's IAM role, so no keys are stored.
-  - **RDS PostgreSQL:** one database, two schemas.
-  - **SageMaker:** the search models on a GPU.
-  - **Bedrock:** the LLM.
-  - **S3:** KB files and encrypted recordings.
-  - **Secrets Manager:** the database address, the Sarvam key and the recording key.
-- **AWS services are reached over private VPC endpoints.** Sarvam is the only call that leaves AWS, through the NAT gateway.
-- **Images:** two Dockerfiles make three images (`au-brain` without models, `au-ui`, and `au-search` with the models, for SageMaker).
+- **Staff and testers** reach one **internal ALB** from AU's approved network: `/api/*` goes to the brain pod, everything else to the UI pod.
+- **One EKS node** (`m7i.xlarge`, 4 vCPU, 16 GB) runs two pods: `au-ui` (nginx) and `au-brain` (the API, the brain, the Pipecat voice engine, the bge-m3 search model on the CPU and the mock bank). The brain uses its own IAM role (Pod Identity), so no AWS keys are stored.
+- **The brain talks to:** RDS PostgreSQL + pgvector; Bedrock (GPT-5.6 Luna, India profile); S3 (KB files, encrypted recordings, call records); Secrets Manager (read at pod start); CloudWatch (its JSON log lines); Sarvam through the NAT gateway (the only call that leaves AWS).
+- **Phone calls (planned):** the media gateway runs on its **own EC2 server**, not in EKS (SIP and RTP need fixed addresses and big UDP port ranges). CUBE sends SIP and RTP to it, from CUBE's addresses only. The gateway sends a webhook to the brain, and the brain's voice engine joins the call's room over WebRTC.
+- **Open:** browser calls carry their audio over WebRTC (UDP) straight to the brain pod, which the ALB does not carry; how testers' browsers reach the pod (or a TURN server) is not settled yet.
 
 ```mermaid
 flowchart LR
-    staff["Staff / testers<br/>browser"]
-    caller["Caller<br/>via AU's Cisco (later)"]
+    staff["Staff / testers<br/>AU's approved network"]
+    caller["Caller"] --> cisco["AU Cisco<br/>CVP + CUBE"]
 
     subgraph aws["AWS Mumbai ap-south-1"]
-        subgraph vpc["VPC"]
-            alb["Load balancer (ALB)<br/>HTTPS · certificate · WAF"]
-            subgraph ec2["EC2 server · Docker"]
-                ui["au-ui<br/>nginx :8080"]
-                brain["au-brain<br/>:8000"]
+        subgraph vpc["VPC · private subnets"]
+            alb["Internal ALB<br/>HTTPS · AU network only"]
+            subgraph eks["EKS · 1 node m7i.xlarge · namespace au-voice"]
+                ui["au-ui pod<br/>nginx :8080"]
+                brain["au-brain pod :8000<br/>API · brain · Pipecat engine<br/>bge-m3 on the CPU · mock bank"]
             end
-            rds[("RDS PostgreSQL<br/>au_voice")]
-            vpce["VPC endpoints"]
+            gw["Media gateway · own EC2 (planned)<br/>LiveKit SIP + LiveKit server + Redis"]
+            rds[("RDS PostgreSQL + pgvector<br/>au_voice")]
             nat["NAT gateway"]
         end
-        sm["SageMaker endpoint<br/>au-search · GPU"]
-        bedrock["Bedrock<br/>LLM"]
-        s3[("S3<br/>KB files · recordings")]
-        secrets["Secrets Manager"]
-        ecr["ECR<br/>3 images"]
-        cw["CloudWatch<br/>logs · alarms"]
+        bedrock["Bedrock<br/>GPT-5.6 Luna · India profile"]
+        s3[("S3<br/>KB files · recordings · call records")]
+        secrets["Secrets Manager<br/>au/brain"]
+        ecr["ECR au-voice<br/>brain-v · ui-v"]
+        cw["CloudWatch Logs<br/>alarm on 'alert' lines"]
     end
 
     sarvam["Sarvam (India)"]
 
     staff -- "HTTPS" --> alb
-    caller -.-> alb
-    alb -- "pages" --> ui
-    alb -- "/v1/* · live calls" --> brain
+    alb -- "everything else" --> ui
+    alb -- "/api/*" --> brain
+    cisco -- "SIP 5060 · RTP 10000–10100<br/>from CUBE only" --> gw
+    gw -- "webhook" --> brain
+    brain <-->|"WebRTC · 7880 + UDP 50000–50100"| gw
     brain -- "SQL over TLS" --> rds
-    brain --> vpce
-    vpce --> sm
-    vpce --> bedrock
-    vpce --> s3
-    vpce --> secrets
-    vpce --> cw
-    brain --> nat -- "HTTPS + API key" --> sarvam
-    ecr -. "images" .-> ec2
-    ecr -. "image" .-> sm
+    brain -- "IAM role (Pod Identity)" --> bedrock
+    brain -- "IAM role" --> s3
+    secrets -. "at pod start (CSI driver)" .-> brain
+    brain -- "HTTPS + API key" --> nat --> sarvam
+    ecr -. "images" .-> eks
+    brain -. "stdout JSON" .-> cw
 ```
 
 <a id="13-dfd-level-0"></a>
 
 ## 13. Data flow diagram, level 0 (context)
 
-**What it is:** the whole system as one box, with everyone who sends it data or gets data from it. New 18 Nov 2026. Each arrow names the data.
+**What it is:** the whole system as one box, with everyone who sends it data or gets data from it. New 18 Nov 2026, **updated 14 Dec 2026** with AU's Cisco contact centre. Each arrow names the data.
 
 **How to explain it:**
-- **The caller** sends their voice and keypad digits and hears replies. The keypad code is typed, never spoken.
+- **The caller** reaches us through **AU's Cisco** (CVP IVR → CUBE): voice as G.711 audio and keypad digits as phone tones; they hear our replies the same way. Later Cisco also sends call context (Session ID, Token ID, language, name: on hold, `gateway/CISCO.md`), and we send the call back to CVP with the Session ID when a person is needed.
+- **Testers** call from a browser instead.
 - **AU staff** upload KB documents and read calls, tickets and hand-overs.
 - **Sarvam** gets the caller's speech and the reply text. **Bedrock** gets **masked** text only: no names, numbers or codes.
 - **AU's bank systems** (today the mock bank) return the verified caller's own data and carry out confirmed card actions.
@@ -1387,6 +1375,8 @@ flowchart LR
 ```mermaid
 flowchart LR
     caller["Caller"]
+    cisco["AU Cisco<br/>CVP IVR + CUBE"]
+    tester["Tester<br/>browser"]
     staff["AU staff"]
     sarvam["Sarvam<br/>speech service"]
     bedrock["Bedrock<br/>LLM"]
@@ -1395,8 +1385,12 @@ flowchart LR
 
     sys(("AU voice agent"))
 
-    caller -- "voice · keypad code" --> sys
-    sys -- "spoken replies" --> caller
+    caller -- "voice · keypad" --> cisco
+    cisco -- "spoken replies" --> caller
+    cisco -- "voice (G.711) · keypad tones<br/>call context (later)" --> sys
+    sys -- "spoken replies<br/>transfer + Session ID (later)" --> cisco
+    tester -- "voice · keypad" --> sys
+    sys -- "spoken replies" --> tester
     sys -- "caller speech · reply text" --> sarvam
     sarvam -- "transcript · reply audio" --> sys
     sys -- "masked text" --> bedrock
@@ -1413,27 +1407,28 @@ flowchart LR
 
 ## 14. Data flow diagram, level 1 (inside the system)
 
-**What it is:** the main steps inside the agent, where data is stored, and where it crosses a trust boundary (the dashed boxes). New 18 Nov 2026. Circles are processes, cylinders are data stores, rectangles are outside parties.
+**What it is:** the main steps inside the agent, where data is stored, and where it crosses a trust boundary (the dashed boxes). New 18 Nov 2026, **updated 14 Dec 2026** (media gateway, search on the CPU in the brain). Circles are processes, cylinders are data stores, rectangles are outside parties.
 
 **How to explain it:**
-- **Process 1** receives the call. **Process 2** turns speech into text with Sarvam.
-- **Process 3** checks the keypad code. Digits go straight from the keypad to the check: **never through speech-to-text, the LLM or the logs.**
+- **Process 0** is the media gateway: it takes the SIP call from CUBE and turns it into a room (G.711 → Opus). Its Redis (**D5**) holds call state only: rooms and participants, including the caller's number, and nothing after the call.
+- **Process 1** (the voice engine) receives the call audio at 16 kHz. **Process 2** turns speech into text with Sarvam.
+- **Process 3** checks the keypad code. Digits go straight from the keypad (phone tones or the console keypad) to the check: **never through speech-to-text, the LLM or the logs.**
 - **Process 4** masks personal data, asks Bedrock for the intent, then **code** decides what is allowed.
-- **Processes 5 and 6** fetch the caller's own bank data (only once verified; card actions only after a clear "yes") or search the KB.
+- **Processes 5 and 6** fetch the caller's own bank data (only once verified; card actions only after a clear "yes") or search the KB (bge-m3 inside the brain).
 - **Process 7** builds the reply and speaks it with Sarvam.
-- **Process 8** writes the audit trail:
-  - masked transcripts and events go to the database;
-  - recordings are encrypted by the app before they go to S3;
-  - logs carry no personal data.
+- **Process 8** writes the audit trail: masked transcripts and events to the database; recordings encrypted by the app before they go to S3; logs carry no personal data. (The gateway's own logs carry SIP headers, including the caller's number: access-controlled.)
 - **Process 9** is staff adding KB documents.
 
 ```mermaid
 flowchart LR
     caller["Caller"]
+    cisco["AU Cisco CUBE"]
+    tester["Tester (browser)"]
     staff["AU staff"]
 
     subgraph aws["Trust boundary: AU's AWS account (Mumbai)"]
-        p1(("1. Receive<br/>call"))
+        p0(("0. Media<br/>gateway"))
+        p1(("1. Receive<br/>call audio"))
         p2(("2. Speech<br/>to text"))
         p3(("3. Verify<br/>keypad code"))
         p4(("4. Mask ·<br/>understand ·<br/>decide"))
@@ -1446,8 +1441,8 @@ flowchart LR
         d2[("D2 Knowledge base<br/>(RDS + S3)")]
         d3[("D3 Recordings<br/>(S3, encrypted)")]
         d4[("D4 Logs<br/>(CloudWatch, masked)")]
+        d5[("D5 Call state<br/>(gateway Redis)")]
         bedrock["Bedrock LLM"]
-        sm["SageMaker search"]
     end
 
     subgraph ext["Trust boundary: outside AWS"]
@@ -1455,8 +1450,13 @@ flowchart LR
         bank["AU bank systems<br/>(mock bank today)"]
     end
 
-    caller -- "voice" --> p1
-    caller -- "keypad digits" --> p3
+    caller -- "voice · keypad" --> cisco
+    cisco -- "SIP · G.711 audio · keypad tones" --> p0
+    p0 <--> d5
+    p0 -- "call audio (Opus → 16 kHz)" --> p1
+    p0 -- "keypad digits" --> p3
+    tester -- "voice (WebRTC)" --> p1
+    tester -- "keypad digits" --> p3
     p1 -- "speech" --> p2
     p2 <-->|"audio / transcript"| sarvam
     p2 -- "transcript" --> p4
@@ -1465,12 +1465,12 @@ flowchart LR
     p4 -- "allowed request" --> p5
     p4 -- "product question" --> p6
     p5 <-->|"customer ID / own data"| bank
-    p6 <-->|"question / passages"| sm
     d2 -- "passages" --> p6
     p5 -- "facts" --> p7
     p6 -- "facts + source" --> p7
     p7 <-->|"reply text / audio"| sarvam
-    p7 -- "spoken reply" --> caller
+    p7 -- "spoken reply" --> p1
+    p1 -- "spoken reply" --> p0
     p7 -- "turn" --> p8
     p1 -- "call audio" --> p8
     p8 -- "masked transcript, events" --> d1
@@ -1485,37 +1485,38 @@ flowchart LR
 
 ## 15. Deploy and update (CI/CD)
 
-**What it is:** how a code change reaches the server. New 18 Nov 2026. Details in `deploy/aws-pilot-guide.md` §4–5.
+**What it is:** how a code change reaches UAT. New 18 Nov 2026, **rewritten 14 Dec 2026** for EKS (`deploy/README.md` §3–5). Today these steps are run by hand; there is no CI pipeline in the repository yet. A pipeline would run the same steps.
 
 **How to explain it:**
-- **Every pull request runs the offline tests and the UI build.** A failure blocks the merge.
-- **A merge to `main` builds the images.** They are tagged with the git commit and pushed to ECR.
-- **The server is updated through AWS Systems Manager** (no SSH). It pulls the new images, restarts the containers and checks `/health/ready`. If the check fails, it goes back to the previous version.
-- **Production waits for a person to approve.**
-- **Search changes are rare and done separately.** SageMaker swaps to the new version with no downtime.
+- **Test first:** the offline tests (`pytest`, no LLM cost) and the UI build must pass. Accuracy-sensitive changes also run the smoke set on Bedrock.
+- **Build two images** from the repository root: `brain-<version>` (with the bge-m3 model inside, `SEARCH_MODELS=embed`) and `ui-<version>`, and push them to the one ECR repository `au-voice`.
+- **Deploy:** `kubectl set image` swaps the image; the brain is replaced, not rolled (one copy), so the API is away for 1–2 minutes and live calls get up to 5 minutes to finish. A setting change is a ConfigMap edit plus `rollout restart`.
+- **Check** `/health/ready`; if it doesn't come up, `kubectl rollout undo` goes back.
+- **Database changes** come as new migration files that only add, so the old image still works.
+- **The media gateway** is updated on its own server with `docker compose pull` + `up -d` (pinned image versions), outside calling hours.
 
 ```mermaid
 flowchart LR
-    pr["Pull request"] --> test["1. Test<br/>pytest (offline) · UI build"]
-    test -- "merge to main" --> build["2. Build images<br/>au-brain · au-ui<br/>tag = git commit"]
-    build --> ecr["ECR"]
-    ecr --> deploy["3. Deploy pilot<br/>SSM runs deploy.sh<br/>pull · restart"]
+    change["Code change"] --> test["1. Test<br/>pytest (offline) · bun run build<br/>smoke set on Bedrock if accuracy may move"]
+    test --> build["2. Build<br/>brain-&lt;v&gt; (SEARCH_MODELS=embed)<br/>ui-&lt;v&gt;"]
+    build --> ecr["ECR au-voice"]
+    ecr --> deploy["3. Deploy UAT<br/>kubectl set image<br/>(settings: ConfigMap + rollout restart)"]
     deploy --> check{"/health/ready<br/>OK?"}
-    check -- "yes" --> done["Live on pilot"]
-    check -- "no" --> back["Roll back to<br/>previous tag"]
-    done -- "approval" --> prod["4. Production<br/>same steps"]
-    sch["Search code changed<br/>(rare, by hand)"] --> sbuild["Build au-search"] --> sm["SageMaker<br/>update-endpoint<br/>no downtime"]
+    check -- "yes" --> done["Live on UAT"]
+    check -- "no" --> back["kubectl rollout undo"]
+    mig["New migration file<br/>(only adds)"] --> deploy
+    gwc["Gateway change<br/>(pinned versions)"] --> gwd["docker compose pull + up -d<br/>on the gateway server<br/>outside calling hours"]
 ```
 
 <a id="16-card-block-sequence"></a>
 
 ## 16. Sequence: a verified card block
 
-**What it is:** one controlled action from start to end, in the order the checks happen. New 18 Nov 2026. In draw.io: Arrange → Insert → Advanced → Mermaid, then paste this code.
+**What it is:** one controlled action from start to end, in the order the checks happen. New 18 Nov 2026, updated 14 Dec 2026 (the voice engine is Pipecat; on a phone call the keypad code arrives as phone tones). In draw.io: Arrange → Insert → Advanced → Mermaid, then paste this code.
 
 **How to explain it:**
 - **Before anything else:** the LLM sees masked text only and returns the intent. Code then decides that a card action needs a verified caller.
-- **Verification:** the code is typed on the keypad. It never goes through speech-to-text, the LLM or the logs.
+- **Verification:** the code is keyed in (phone keypad tones, or the console keypad). It never goes through speech-to-text, the LLM or the logs.
 - **Confirmation:** the agent asks for the block type, then gets an explicit "yes" before anything changes.
 - **The block itself:** the bank call carries an idempotency key, so a retry can't block twice.
 - **Audit:** the action, the events, the masked transcript and the encrypted recording are all stored.
@@ -1524,35 +1525,189 @@ flowchart LR
 sequenceDiagram
     autonumber
     actor C as Caller
-    participant O as Call orchestrator (au-brain)
+    participant V as Voice engine (Pipecat, in au-brain)
     participant S as Sarvam (speech)
-    participant D as Decision code
+    participant D as Brain: decision code
     participant L as Bedrock LLM
     participant B as Bank systems (mock bank)
     participant A as Audit (RDS + S3)
-    C->>O: "Block my debit card" (voice)
-    O->>S: caller speech
-    S-->>O: transcript
-    O->>D: transcript
+    C->>V: "Block my debit card" (voice)
+    V->>S: caller speech
+    S-->>V: transcript
+    V->>D: turn (over the brain link)
     D->>L: masked text (no names, numbers, codes)
     L-->>D: intent = block card
     D->>D: card action needs a verified caller
-    D-->>C: "Please type the code sent to your registered mobile"
-    C->>D: keypad digits (never speech-to-text, LLM or logs)
+    D-->>C: "Please key in the code sent to your registered mobile"
+    C->>V: keypad digits (phone tones / console keypad)
+    V->>D: otp (never speech-to-text, LLM or logs)
     D->>D: code correct, caller verified
     D->>B: list cards (customer ID)
     B-->>D: debit card ending 4321
     D-->>C: "Temporary or permanent block?"
-    C->>O: "Temporary"
+    C->>V: "Temporary"
     D-->>C: "Block debit card ending 4321 temporarily? Say yes to confirm"
-    C->>O: "Yes"
+    C->>V: "Yes"
     D->>B: block card (idempotency key)
     B-->>D: blocked, reference number
     D->>A: card action, events, masked transcript
-    O->>S: reply text
-    S-->>O: reply audio
-    O-->>C: "Done. Your card ending 4321 is blocked. Reference ..."
-    O->>A: encrypted call recording (end of call)
+    V->>S: reply text
+    S-->>V: reply audio
+    V-->>C: "Done. Your card ending 4321 is blocked. Reference ..."
+    V->>A: encrypted call recording (end of call)
+```
+
+<a id="17-phone-call-parts"></a>
+
+## 17. A phone call: every part, from Cisco to the brain
+
+**What it is:** the whole phone path with every server, port and audio format. New 14 Dec 2026. The step-by-step text is `reference/PROJECT-GUIDE.md` §26.3.1; the Cisco facts and open questions are `gateway/CISCO.md`. draw.io: `08-phone-call-parts.drawio`.
+
+**How to explain it:**
+- **AU's side:** the caller reaches AU's Cisco. When the caller picks the bot, CVP sends a SIP REFER and **CUBE** sends our gateway a SIP INVITE. Audio is **G.711 (PCMU or PCMA), 8 kHz**, 20 ms packets; no transcoding on Cisco's side. Keypad digits travel as RFC 4733 events. Trust is by IP address (UDP 5060), no SIP password.
+- **The media gateway** (our own server): **LiveKit SIP** answers the SIP call, decodes G.711 and puts the caller into a new **room** as Opus (48 kHz); the **LiveKit server** holds the rooms and sends the brain a signed webhook; **Redis** is their shared call state.
+- **The brain:** the **Pipecat** engine checks the webhook, opens the brain link, then joins the room over WebRTC and gets **16 kHz PCM**. From there on, a phone call and a browser call are the same: STT and TTS on Sarvam, the conversation in the brain, Bedrock, the database and S3.
+- **Browser calls** skip the gateway: WebRTC straight to the Pipecat engine.
+- **Later (dashed):** the call context in SIP headers coming in, and the transfer back to CVP (REFER with the Session ID). Both wait for AU's answers.
+
+```mermaid
+flowchart LR
+    caller["Caller<br/>any phone"]
+    tester["Tester<br/>browser"]
+
+    subgraph au["AU's Cisco contact centre"]
+        cvp["CVP 12.6 IVR<br/>(PCCE 12.6 · Finesse 12.6)"]
+        cube["CUBE<br/>voice gateway (SBC)<br/>3 prod · 1 UAT"]
+        cvp -- "SIP REFER<br/>(+ context headers)" --> cube
+    end
+
+    subgraph gw["Media gateway · our EC2 server · private subnet"]
+        sip["LiveKit SIP 1.28<br/>:5060 UDP/TCP · RTP 10000–10100<br/>G.711 ↔ Opus 48 kHz · DTMF"]
+        lks["LiveKit server 1.13<br/>:7880 API · 7881 TCP · UDP 50000–50100<br/>one room per call: call-&lt;dialled&gt;_&lt;random&gt;"]
+        redis[("Redis 7<br/>call state only")]
+        sip <-->|"room audio (Opus)"| lks
+        sip -.- redis
+        lks -.- redis
+    end
+
+    subgraph brainpod["au-brain (EKS pod) · :8000"]
+        hook["Webhook check<br/>/api/v1/pipecat/livekit/webhook<br/>signature · body hash · call- · line limit"]
+        pipe["Pipecat voice engine<br/>LiveKitTransport · 16 kHz PCM16<br/>Silero · Smart Turn v3 · TurnTaker · mixer"]
+        offer["/api/v1/pipecat/offer<br/>SmallWebRTC (browser)"]
+        link["Brain link<br/>WS /api/v1/voice/link · loopback"]
+        conv["Conversation<br/>understand · decide · RAG · bank<br/>figure check · audit · recording"]
+        hook --> pipe
+        offer --> pipe
+        pipe <--> link <--> conv
+    end
+
+    sarvam["Sarvam (India)<br/>Saaras STT · Bulbul TTS sockets"]
+    bedrock["Bedrock<br/>GPT-5.6 Luna"]
+    data[("RDS + pgvector · S3")]
+
+    caller -- "phone call" --> cvp
+    cube -- "SIP INVITE · RTP G.711 8 kHz<br/>RFC 4733 keypad · from CUBE IPs only" --> sip
+    lks -- "signed webhook<br/>participant_joined" --> hook
+    pipe <-->|"WebRTC (Opus) · agent token<br/>decoded to 16 kHz"| lks
+    tester -- "WebRTC (Opus)<br/>keypad over data channel" --> offer
+    pipe <-->|"16 kHz audio in · text out"| sarvam
+    conv <--> bedrock
+    conv <--> data
+    pipe -. "transfer back: SIP REFER<br/>+ Session ID (later)" .-> lks
+
+    classDef cisco fill:#E8F0FD,stroke:#3B6FD1,color:#10264d
+    classDef gwc fill:#E6F6F4,stroke:#1F9A8A,color:#0e3d37
+    classDef app fill:#FFF4E5,stroke:#FF9900,color:#232F3E
+    classDef ext fill:#F4F4F6,stroke:#8A8AA0,stroke-dasharray:5 4,color:#333333
+    classDef store fill:#EDE4F7,stroke:#7B4FC0,color:#2a1440
+    class cvp,cube cisco
+    class sip,lks gwc
+    class hook,pipe,offer,link,conv app
+    class sarvam,bedrock ext
+    class redis,data store
+```
+
+**Audio, hop by hop:** the voice core is 16 kHz PCM16 for every call; only the phone line is 8 kHz.
+
+| Hop | Format | Converted by |
+|---|---|---|
+| Caller ↔ CUBE ↔ LiveKit SIP | G.711 PCMU / PCMA, 8 kHz, 20 ms (160 bytes) | — |
+| LiveKit SIP ↔ room | Opus WebRTC, 48 kHz | LiveKit SIP |
+| Room ↔ Pipecat | 16 kHz PCM16 | LiveKit SDK |
+| Browser ↔ Pipecat | Opus WebRTC → 16 kHz PCM16 | SmallWebRTC |
+| Everything after | 16 kHz PCM16 | nobody |
+
+<a id="18-phone-call-setup"></a>
+
+## 18. Sequence: a phone call is set up, answered and ended
+
+**What it is:** the order of events from the caller's dial to the hang-up. New 14 Dec 2026. draw.io: `09-phone-call-setup.drawio`.
+
+**How to explain it:**
+- **Before any audio:** the gateway makes a room, the webhook reaches the brain, and the brain link opens (session, content release, masked audit entry, recorder). Only then does the agent join the room, and LiveKit SIP answers the call.
+- **If the line limit is reached or the brain is down,** the room is deleted, and the call ends without being answered (to confirm with a packet capture; what CVP should get instead is question A9 in `gateway/CISCO.md`).
+- **Each turn** goes through Sarvam and the brain; the keypad code goes straight to the brain's check.
+- **On hang-up** the room is deleted, the audit closes, the recording is sealed and the review runs.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Caller
+    participant X as AU Cisco (CVP + CUBE)
+    participant S as LiveKit SIP
+    participant K as LiveKit server (+ Redis)
+    participant P as Pipecat (in au-brain)
+    participant B as Brain (conversation)
+    participant V as Sarvam (STT + TTS)
+
+    C->>X: dials AU, picks the bot in the IVR
+    X->>X: CVP: SIP REFER to CUBE (context headers: later)
+    X->>S: SIP INVITE (from a CUBE address) · SDP: G.711 PCMA / PCMU
+    S->>S: trunk check: source IP in CUBE_ADDRESSES
+    S->>K: dispatch rule: new room call-[dialled]_[random], join as SIP participant (sip.phoneNumber)
+    K->>P: signed webhook: participant_joined
+    P->>P: check signature, body hash, SIP caller, call- prefix, duplicate, MAX_LIVE_CALLS
+    alt over the line limit
+        P->>K: delete room
+        K->>S: room gone
+        S->>X: call ended (not answered)
+    end
+    P-->>K: 200 "answering"
+    P->>B: brain link: start (caller number, language hi)
+    B->>B: session · content release · audit call_started (number masked) · recorder
+    alt brain busy or down
+        P->>K: delete room (the call ends unanswered)
+    end
+    B-->>P: ready (session ID, greeting)
+    P->>K: join the room (agent token) · WebRTC
+    S->>X: 200 OK (answered when the agent joins)
+    X-->>S: RTP G.711 8 kHz both ways
+    S-->>P: caller audio: G.711 → Opus → 16 kHz PCM
+    P->>V: greeting text
+    V-->>P: greeting audio (16 kHz)
+    P-->>C: greeting (→ Opus → G.711 8 kHz → CUBE)
+    loop every turn
+        C->>P: speech
+        P->>V: 16 kHz audio
+        V-->>P: words (partial, then final)
+        P->>P: end of turn: Silero + Smart Turn v3 + "finished?" check
+        P->>B: turn
+        B-->>P: checked sentences
+        P->>V: sentence by sentence
+        V-->>P: audio
+        P-->>C: reply
+    end
+    C->>X: keypad digits
+    X->>S: RFC 4733 events
+    S->>P: DTMF (InputDTMFFrame)
+    P->>B: otp (never STT, the LLM or logs)
+    C->>X: hangs up
+    X->>S: SIP BYE
+    S->>K: SIP participant leaves
+    K->>P: participant disconnected
+    P->>B: link close (reason)
+    B->>B: audit closed · recording sealed · review and judge · call record
+    P->>K: delete room
 ```
 
 <a id="drawio"></a>
@@ -1563,13 +1718,15 @@ The presentation versions, in the style of a vendor solution slide (coloured box
 
 | File | Shows | Mermaid twin |
 |---|---|---|
-| `01-solution-architecture.drawio` | The agent's layers in a U-shape (speech in → bot → speech out). The orchestrator holds the decisions (end of turn, barge-in, playback); the speech layers only sense and produce. Network boundaries: VPC, AWS services reached privately, Sarvam outside AWS through the NAT gateway. Around them the staff console, database, logs, storage, secrets and registry | §11 |
-| `02-aws-deployment.drawio` | AWS icons: VPC, subnets, ALB + WAF, EC2 with both containers, RDS, SageMaker, Bedrock, S3, CloudWatch, SNS, KMS, ECR, SSM, CloudTrail, GuardDuty, NAT to Sarvam | §12 |
-| `03-dfd-level-0.drawio` | Data flow diagram, context | §13 |
-| `04-dfd-level-1.drawio` | Data flow diagram: 9 processes, 5 data stores, trust boundaries | §14 |
-| `05-cicd-pipeline.drawio` | Test → build → ECR → deploy → health check / rollback → approval → production; search updates; database changes | §15 |
-| `06-logging-monitoring-audit.drawio` | Every log source and where it is stored (CloudWatch Logs, S3 archive, RDS audit tables, S3 recordings), alarms to SNS, who reads what | — |
-| `07-database-layout.drawio` | RDS → database `au_voice` → schemas `public` and `corebank` with their table groups, the logins, the link to S3 | — |
+| `01-solution-architecture.drawio` | The agent's layers in a U-shape (speech in → bot → speech out). The voice engine (Pipecat, in the brain) holds the decisions (end of turn, barge-in, playback); the speech layers only sense and produce. AU's Cisco and the media gateway on the left. Network boundaries: VPC, AWS services, Sarvam outside AWS through the NAT gateway | §11 |
+| `02-aws-deployment.drawio` | AWS icons: VPC, internal ALB, EKS node with the two pods, the media gateway's EC2, RDS, Bedrock, S3, CloudWatch, SNS, KMS, ECR, CloudTrail, GuardDuty, NAT to Sarvam, AU's Cisco | §12 |
+| `03-dfd-level-0.drawio` | Data flow diagram, context, with AU's Cisco | §13 |
+| `04-dfd-level-1.drawio` | Data flow diagram: the gateway and 9 processes, 6 data stores, trust boundaries | §14 |
+| `05-cicd-pipeline.drawio` | Test → build → ECR → `kubectl set image` → health check / rollback; the gateway's updates; database changes | §15 |
+| `06-logging-monitoring-audit.drawio` | Every log source and where it is stored (CloudWatch Logs, RDS audit tables, S3 recordings), the gateway's logs, alarms to SNS, who reads what | — |
+| `07-database-layout.drawio` | RDS → database `au_voice` → schemas `public` (22 tables, migrations 001–016) and `corebank` with their table groups, the logins, the link to S3 | — |
+| `08-phone-call-parts.drawio` | The phone path: AU's Cisco (CVP, CUBE) → media gateway (LiveKit SIP, LiveKit server, Redis) → the brain's Pipecat engine → Sarvam, Bedrock, data; ports and audio formats | §17 |
+| `09-phone-call-setup.drawio` | The phone call set-up, answer, turns, keypad and hang-up, in order | §18 |
 | Sequence (above, §16) | A verified card block | §16 |
 
 <a id="appendix"></a>
