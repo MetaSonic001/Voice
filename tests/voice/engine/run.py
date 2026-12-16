@@ -550,7 +550,8 @@ async def fetch_record(brain: str, session_id: str | None) -> dict | None:
                 if r.status == 200:
                     rec = await r.json()
                     return {"turns": [{k: t.get(k) for k in ("id", "question", "intent", "outcome", "language", "total_ms",
-                                                              "timings", "input", "journey", "route")}
+                                                              "timings", "input", "journey", "route", "answer",
+                                                              "bank_calls")}
                                       for t in rec.get("turns", [])]}
             await asyncio.sleep(2)
     return None
@@ -616,7 +617,8 @@ async def main() -> None:
     manifest = json.loads((AUDIO / "manifest.json").read_text(encoding="utf-8"))
     clips = {n: read_wav(AUDIO / "clips" / f"{n}.wav") for n in manifest["clips"]}
     noises = {n: read_wav(AUDIO / "noise" / f"{n}.wav") for n in manifest["noise"]}
-    wanted = [c for c in a.calls.split(",") if c] or manifest["runnable_calls"]
+    on_request = {c["id"] for c in CALLS if c.get("on_request")}  # the spoken attacks: only when named
+    wanted = [c for c in a.calls.split(",") if c] or [c for c in manifest["runnable_calls"] if c not in on_request]
     calls = [c for c in CALLS if c["id"] in wanted and c["id"] in manifest["runnable_calls"]]
     variants = [v for v in a.variants.split(",") if v]
     unknown = [v for v in variants if v not in VARIANTS]

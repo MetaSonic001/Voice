@@ -519,8 +519,8 @@ export type TsOption = { key: string; type: "choice" | "text" | "int" | "bool"; 
   default?: string | number | boolean; min?: number; max?: number };
 export type TsSuite = { id: string; title: string; group: string; cost: "free" | "replay" | "live"; what: string; path?: string;
   options?: TsOption[] };
-export type TsInfo = { runner: "off" | "local" | "queue"; suites: TsSuite[]; tests_found: boolean; catalogue_built: string | null };
-export type TsStatus = "queued" | "running" | "passed" | "failed" | "error" | "cancelled";
+export type TsInfo = { runner: "off" | "local" | "queue"; suites: TsSuite[]; tests_found: boolean };
+export type TsStatus = "queued" | "running" | "passed" | "failed" | "error" | "cancelled" | "skipped";
 export type TsGate = { name: string; value: unknown; target: string; ok: boolean; note?: string };
 export type TsRun = { id: string; suite: string; title: string; status: TsStatus; params?: Record<string, unknown>; trigger?: string;
   created?: string; started?: string; finished?: string | null; host?: string; error?: string; paid?: boolean;
@@ -531,9 +531,13 @@ export type TsRun = { id: string; suite: string; title: string; status: TsStatus
 export type TsItem = { id: string; name: string; group: string; status: "passed" | "failed" | "skipped" | "error";
   duration_ms: number | null; message: string; details?: Record<string, unknown> };
 export type TsRunFull = TsRun & { items: TsItem[] };
-export type TsTest = { id: string; name: string; group: string; doc?: string; file_doc?: string; tags?: string[];
-  caller?: string | null; turns?: Record<string, unknown>[] };
-export type TsCatalogue = { built: string | null; suites: Record<string, { count: number; tests: TsTest[] }> };
+export type TsTest = { id: string; name: string; group: string; file?: string; doc?: string; file_doc?: string; tags?: string[];
+  cases?: number; caller?: string | null; turns?: Record<string, unknown>[] };
+/** One file of a suite (a pytest file, a pack, calls.py) and what it is for (its docstring). */
+export type TsFile = { file: string; doc: string; count: number };
+/** Read by the brain from the test files themselves (nothing run), so it follows every added or removed test.
+ *  source: "files", or "last run <id>" for tests only known by running code, or "none". */
+export type TsCatalogue = { built: string | null; suites: Record<string, { count: number; tests: TsTest[]; files: TsFile[]; source: string }> };
 export type TsHistory = { run: string; status: string; duration_ms: number | null; created?: string; commit?: string; message: string }[];
 export type TsDraftTurn = { say: string; outcome: string[]; has?: string[]; has_any?: string[]; lacks?: string[];
   max_words?: number; first_kind?: string };
@@ -542,7 +546,6 @@ export type TsDraft = { id: string; cls?: string; caller: string | null; tags?: 
 export const testing = {
   info: () => call<TsInfo>("/v1/testing", { headers: headers(false) }),
   catalogue: () => call<TsCatalogue>("/v1/testing/catalogue", { headers: headers(false) }),
-  refreshCatalogue: () => post<{ refreshing: boolean }>("/v1/testing/catalogue/refresh", {}),
   runs: (suite?: string) => call<TsRun[]>(`/v1/testing/runs${suite ? `?suite=${encodeURIComponent(suite)}` : ""}`, { headers: headers(false) }),
   run: (id: string) => call<TsRunFull>(`/v1/testing/runs/${encodeURIComponent(id)}`, { headers: headers(false) }),
   log: async (id: string) => {

@@ -1,3 +1,5 @@
+"""The figure check (every number in an answer must come from a source) and how figures are written for speech."""
+
 from app.services.numbers import (
     allowed_numbers,
     speech_text,

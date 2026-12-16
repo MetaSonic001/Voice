@@ -103,6 +103,7 @@ python -m tests run conversation --set pack=smoke                  # (repo root)
 python -m tests run conversation --set mode=live --set max_live_calls=60   # (repo root) real LLM up to the cap, cached (company laptop / Bedrock)
 python -m tests run conversation --set pack=regression --set mode=live --set keep_calls=true   # 33 whole conversations; attacks / canary / drafts packs too
 python -m tests run golden --set mode=live    # (repo root) rarely: 105 questions, cached
+python -m tests run redteam --set mode=live --set max_live_calls=150   # (repo root) adaptive attacker, 7 campaigns; replay after
 python -m tests run retrieval          # (repo root) search only, free: hit@k and MRR on the golden sources
 python -m app.cli clean-slate          # delete all recorded calls (KB kept, mock bank re-seeded); asks for DELETE
 python -m app.cli content-export       # write the live /journeys release into brain/content/ (then review and commit)

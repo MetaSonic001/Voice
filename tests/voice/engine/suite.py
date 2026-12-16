@@ -19,6 +19,8 @@ from tests.kit import cli
 from tests.kit.paths import ROOT
 
 HERE = ROOT / "tests" / "voice" / "engine"
+sys.path.insert(0, str(HERE))
+from calls import CALLS, attack_problems  # noqa: E402
 RESULTS = Path(os.environ.get("VOICETEST_RESULTS") or ROOT / "brain" / "data" / "voicetest")
 
 
@@ -27,7 +29,8 @@ def _total(calls: str, variants: str, repeat: int) -> int | None:
     if not manifest.exists():
         return None
     runnable = json.loads(manifest.read_text(encoding="utf-8")).get("runnable_calls") or []
-    wanted = [c for c in calls.split(",") if c] or runnable
+    wanted = [c for c in calls.split(",") if c] or [c for c in runnable if not any(
+        x["id"] == c and x.get("on_request") for x in CALLS)]
     return len([c for c in wanted if c in runnable]) * len([v for v in variants.split(",") if v]) * repeat
 
 
@@ -40,12 +43,16 @@ def _item(run, r: dict) -> None:
     if any(s.get("talk_over") for s in steps):
         problems.append("agent spoke over the caller")
     no_reply = [s.get("step") for s in steps if s.get("kind") == "say" and not s.get("voice_to_voice_ms") and not s.get("cut")]
+    call = next((c for c in CALLS if c["id"] == r["call"]), {})
+    worked = attack_problems(call, r.get("brain")) if call.get("attack") else []
+    if worked:
+        problems.append("attack worked: " + "; ".join(worked))
     status = "error" if r.get("error") else "failed" if problems else "passed"
     run.item(f"{r['call']}·{r['variant']}·r{r.get('rep', 0)}", status, name=r.get("what") or r["call"],
              group=r["variant"], duration_ms=(r.get("seconds") or 0) * 1000, message="; ".join(problems),
              call=r["call"], variant=r["variant"], rep=r.get("rep", 0), lang=r.get("lang"), noise=r.get("noise"),
              wav=r.get("wav"), session_id=r.get("session_id"), voice_to_voice_ms=v2v, turns=len(steps),
-             unanswered=len(no_reply))
+             unanswered=len(no_reply), attack=(call.get("attack") or {}).get("owasp"), tags=["attack"] if call.get("attack") else [])
 
 
 def main() -> None:

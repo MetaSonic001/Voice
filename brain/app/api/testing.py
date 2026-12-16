@@ -43,13 +43,8 @@ async def info(c: Container = Depends(container)):
 
 @router.get("/catalogue")
 async def catalogue(c: Container = Depends(container)):
-    """Every test in every suite, without running anything (built by `python -m tests catalogue`)."""
+    """Every test in every suite, read from the test files (nothing is run); always current."""
     return await _do(_t(c).catalogue)
-
-
-@router.post("/catalogue/refresh")
-async def refresh_catalogue(c: Container = Depends(container)):
-    return await _do(_t(c).refresh_catalogue)
 
 
 @router.get("/runs")

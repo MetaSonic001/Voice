@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 
 export const STATUS_TEXT: Record<string, string> = {
   passed: "Passed", failed: "Failed", error: "Error", cancelled: "Stopped", queued: "Queued", running: "Running",
-  skipped: "Skipped",
+  skipped: "Nothing judged",
 };
 
 const STATUS_STYLE: Record<string, string> = {

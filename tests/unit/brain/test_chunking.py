@@ -1,3 +1,6 @@
+"""How the knowledge base documents are cut into search chunks: one product per chunk, headings kept as a path,
+table rows with their headers, no duplicates, long sections split."""
+
 from app.domain import Block
 from app.services.chunking import SEP, _table_chunks, chunk_blocks
 

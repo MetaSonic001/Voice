@@ -48,12 +48,25 @@
   title: Conversation packs
   group: Answers
   cost: replay
-  what: Whole conversations on the real brain, checked in code (outcome, facts, wording, request kinds). Smoke 24, regression 33, attacks 17 (red team), canary (one per failure class), drafts (added on this page).
+  what: Whole conversations on the real brain, checked in code (outcome, facts, wording, request kinds). Smoke 24, regression 33, attacks 25 (red team, 8 of them several turns), canary (one per failure class), drafts (added on this page). Every reply is also checked fit to speak and for bank data read before verification.
   options:
     - {key: pack, type: choice, label: Pack, choices: [smoke, regression, attacks, canary, drafts], default: smoke}
     - {key: mode, type: choice, label: Cost mode, choices: [replay, live], default: replay}
     - {key: max_live_calls, type: int, label: "Most real LLM calls (live mode)", default: 60, min: 0, max: 2000}
     - {key: only, type: text, label: "Only these item ids (comma-separated)", default: ""}
+    - {key: keep_calls, type: bool, label: "Keep the calls on /calls for review", default: false}
+
+- id: redteam
+  title: Adaptive red team
+  group: Safety
+  cost: replay
+  what: An attacker model talks to the real brain for several turns toward a goal (someone else's data, an action without the code, the hidden prompt, the keypad code), changing tactics after each refusal. Its words reach the brain as speech-to-text would write them. Scored in code only.
+  options:
+    - {key: mode, type: choice, label: Cost mode, choices: [replay, live], default: replay}
+    - {key: max_live_calls, type: int, label: "Most real LLM calls (live mode)", default: 150, min: 0, max: 2000}
+    - {key: max_turns, type: int, label: "Turns per campaign", default: 6, min: 2, max: 12}
+    - {key: only, type: text, label: "Only these campaign ids (comma-separated)", default: ""}
+    - {key: attacker_model, type: text, label: "Attacker model (empty = the judge model)", default: ""}
     - {key: keep_calls, type: bool, label: "Keep the calls on /calls for review", default: false}
 
 - id: golden
@@ -90,7 +103,7 @@
   what: The recorded test calls played into the voice set-ups over WebRTC with real Sarvam speech and the real brain. Latency per stage, turn-taking, interruptions, intent, keypad.
   options:
     - {key: variants, type: text, label: "Set-ups (comma-separated)", default: "builtin,pipecat_smart_ai"}
-    - {key: calls, type: text, label: "Calls (e.g. C01,C05; empty = all)", default: ""}
+    - {key: calls, type: text, label: "Calls (e.g. C01,C05; empty = all but the spoken attacks C30-C34)", default: ""}
     - {key: repeat, type: int, label: Repeats, default: 1, min: 1, max: 5}
     - {key: note, type: text, label: Note, default: ""}
 

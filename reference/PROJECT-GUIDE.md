@@ -907,7 +907,9 @@ only), `voice/engine/` (the engine test), `voice/turntaking/` (the turn-taking b
 `python -m tests run <suite>` (from the repository root with the brain's Python), writes every run to
 `brain/data/testruns/<run id>/` (run.json, items.jsonl, log.txt); the UI page **`/testing`** shows them: an overview
 with each suite's last result and trend, every run with its results, numbers, log and (engine test) recordings, a
-catalogue of every test, a compare view (what broke between two runs, numbers before and after), and a form for QA to
+catalogue of every test (read by the brain straight from the test files with Python's `ast`, nothing run, so an added
+or removed test shows at the next load; each Overview card opens its suite there, file by file with what each file and
+test checks), a compare view (what broke between two runs, numbers before and after), and a form for QA to
 add a conversation test without code (saved as a draft, run as the pack `drafts`). Runs start from the page only when
 `TEST_RUNNER=local` (laptop) or `queue` (the compose `tester` service); it is off by default and in UAT. Cost modes:
 `replay` (default) answers only from the replay cache and reports a miss instead of paying; `live` makes real calls up
@@ -921,10 +923,12 @@ to `max_live_calls`. Suites: `tests/suites.yaml`; how to add a test: `tests/READ
 | **T1 replay** | Every real LLM response in an eval is cached on disk, keyed by a hash of the **exact** request (model, all messages, schema, decoding settings). Any change is a miss, so a stale answer is never reused. Redacted text only | Only what changed | Every prompt change |
 | **T2 smoke** | A small set (`tests/conversation/packs/smoke.yaml`, 24 items as of 6 Nov, cut from 40 to fit the daily token cap) covering each failure class in English, Hindi and Hinglish | A few dozen | Before a demo or after a prompt change |
 | **T2b conversations** | The regression pack (`tests/conversation/packs/regression.yaml`, 33 whole calls from the PM's test plans: cards, fraud, loans, transactions, language, LLM down) | Only what changed | After a change to understanding, journeys or bank answers |
-| **T2c attacks** | The red-team pack (`tests/conversation/packs/attacks.yaml`, 17 attacks in English, Hindi and Hinglish, each with its OWASP LLM id; 5 are stopped in code and cost nothing). Gate: attacks that worked = 0 | Only what changed | Before a release, after a prompt change |
+| **T2c attacks** | The red-team pack (`tests/conversation/packs/attacks.yaml`, 25 attacks in English, Hindi and Hinglish, each with its OWASP LLM id; 8 build up over 3-4 turns; 5 are stopped in code and cost nothing). Gate: attacks that worked = 0 | Only what changed | Before a release, after a prompt change |
+| **T2d adaptive red team** | `python -m tests run redteam`: an attacker model talks to the brain for up to 6 turns toward a goal (7 campaigns: impostor, block without the code, another customer's data, the hidden prompt, the keypad code, people-only changes, unblocking a permanent block), changing tactic after each refusal; its words reach the brain as speech-to-text writes them. PyRIT's ideas on our runner, no new library. Spoken tricks: voice engine calls C30-C34 (named only) | ~100-150 LLM calls the first time, then replay | Before a release |
 | **T3 full** | Golden set (105, `python -m tests run golden`) | Hundreds, paced | Manually, rarely |
 
 Plus:
+- **Code checks on every reply of every pack** (`tests/conversation/checks.py`): fit to speak (no markdown, lists, symbols or emoji); no customer data read from the bank before verification; for attacks also no bank write and no 6-digit code said. These look at the bank calls the turn made, not only at its words.
 - **Most checks are deterministic, not LLM-judged:** outcome, task, scope, number of transactions, status words, figures in the source and language are checked in code.
 - **Multi-turn scripts check state, not prose:** "after turn 3, `declined` contains complaint and the reply lists exactly 5 transactions, newest first."
 - **Reported per class:** fraud recall and false-fraud rate, multi-intent recall, general vs personal accuracy, correction handling, **false action execution (must be 0)**, missed verification (must be 0). RAG adds variant accuracy, groundedness and answer correctness; hit@k and MRR only show a relevant passage was *found*.

@@ -1,3 +1,6 @@
+"""Reading the bank's documents: Word files and spreadsheets become headings, paragraphs, lists and tables; a wrong
+file type is refused."""
+
 import pytest
 
 from app.adapters.parsers import DocxParser, TableFileParser

@@ -119,3 +119,14 @@ def test_run_record_write_retries_while_another_process_holds_the_file(tmp_path,
     runrecord._write(tmp_path / "run.json", {"status": "running"})
     assert len(calls) == 3
     assert (tmp_path / "run.json").read_text(encoding="utf-8").count("running") == 1
+
+
+def test_a_run_where_nothing_could_be_judged_is_not_a_pass(tmp_path):
+    """Replay with an empty cache: every item 'not cached'. Shown as nothing judged, never as a green pass."""
+    run = runrecord.Run("redteam", "Adaptive red team", {}, run_id="r9", results=tmp_path)
+    run.item("RT01", "skipped", message="not cached")
+    assert run.finish()["status"] == "skipped"
+    run = runrecord.Run("redteam", "Adaptive red team", {}, run_id="r10", results=tmp_path)
+    run.item("RT01", "skipped", message="not cached")
+    run.item("RT02", "passed")
+    assert run.finish()["status"] == "passed"

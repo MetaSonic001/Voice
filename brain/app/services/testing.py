@@ -21,9 +21,11 @@ from pathlib import Path
 
 import yaml
 
+from app.services import test_catalogue
+
 RUN_ID = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 ITEM_ID = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,59}$")
-FINAL = {"passed", "failed", "error", "cancelled"}
+FINAL = {"passed", "failed", "error", "cancelled", "skipped"}  # skipped = nothing could be judged
 PACK_TURN_KEYS = {"say", "outcome", "has", "has_any", "lacks", "max_words", "first_kind", "kinds"}
 OUTCOMES = {"answered", "clarify", "confirm", "refused", "auth_required", "needs_verification", "handoff", "smalltalk",
             "out_of_scope", "error", "cancelled", "action_done", "action_failed"}
@@ -74,11 +76,11 @@ class Testing:
         raise TestingError(404, f"no suite '{suite_id}'")
 
     def catalogue(self) -> dict:
-        return _read(self.root / "catalogue.json") or {"built": None, "suites": {}}
+        """Every test, read from the test files (nothing run); built again only when a file changes."""
+        return test_catalogue.catalogue(self.tests_dir, self.root, self.suites())
 
     def info(self) -> dict:
-        return {"runner": self.s.test_runner, "suites": self.suites(), "tests_found": self.tests_dir.is_dir(),
-                "catalogue_built": (self.catalogue() or {}).get("built")}
+        return {"runner": self.s.test_runner, "suites": self.suites(), "tests_found": self.tests_dir.is_dir()}
 
     # ── runs ──
     def _folder(self, run_id: str) -> Path:
@@ -266,20 +268,6 @@ class Testing:
             data.update(status="cancelled", finished=_now())
             _write(folder / "run.json", data)
         return data
-
-    def refresh_catalogue(self) -> dict:
-        if self.s.test_runner == "off":
-            raise TestingError(403, "TEST_RUNNER=off: refresh it with `python -m tests catalogue`")
-        if self.s.test_runner == "local":
-            env = os.environ | {"TESTRUNS_DIR": str(self.root)}
-            subprocess.Popen([sys.executable, "-m", "tests", "catalogue"], cwd=self.tests_dir.parent, env=env,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:  # the worker builds it when it sees a queued run of the pseudo-suite "catalogue"
-            folder = self.root / f"{time.strftime('%Y%m%d-%H%M%S')}-catalogue"
-            folder.mkdir(parents=True, exist_ok=True)
-            _write(folder / "run.json", {"id": folder.name, "suite": "catalogue", "title": "Refresh the catalogue",
-                                         "status": "queued", "params": {}, "trigger": "ui", "created": _now()})
-        return {"refreshing": True}
 
     # ── drafts: conversation tests added on the page, run as the pack "drafts", reviewed into a real pack in git ──
     def _drafts_path(self) -> Path:

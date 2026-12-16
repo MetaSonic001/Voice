@@ -5,7 +5,7 @@
 // test, the full engine view with recordings (Runs), what changed between two runs (Compare), and add conversation
 // tests without code (Add a test). Runs start here when this brain allows it (TEST_RUNNER=local or queue); otherwise
 // the page shows the command for a laptop, and results land here either way.
-import { FlaskConical, Play, RefreshCw } from "lucide-react";
+import { FlaskConical, ListTree, Play, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { HistoryStrip, CostBadge, StatusBadge, ago, headline, secs } from "@/components/testing/bits";
@@ -41,8 +41,8 @@ function readUrl() {
   return { tab, run: p.get("run") ?? "", suite: p.get("suite") ?? "" };
 }
 
-function SuiteCard({ s, runs, onOpen, onRun, canRun }: {
-  s: TsSuite; runs: TsRun[]; onOpen: (id: string) => void; onRun: () => void; canRun: boolean;
+function SuiteCard({ s, runs, count, onOpen, onRun, onTests, canRun }: {
+  s: TsSuite; runs: TsRun[]; count: number | undefined; onOpen: (id: string) => void; onRun: () => void; onTests: () => void; canRun: boolean;
 }) {
   const last = runs[0];
   return (
@@ -63,7 +63,12 @@ function SuiteCard({ s, runs, onOpen, onRun, canRun }: {
             <span className="block text-xs text-muted-foreground">{ago(last.finished ?? last.created)}{last.summary?.seconds ? ` · ${secs(last.summary.seconds)}` : ""}{last.git?.commit ? ` · ${last.git.commit}` : ""}</span>
           </button>
         ) : <p className="text-sm text-muted-foreground">Not run yet.</p>}
-        <Button size="sm" variant={canRun ? "default" : "outline"} onClick={onRun}><Play className="size-4" /> {canRun ? "Run" : "How to run"}</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant={canRun ? "default" : "outline"} onClick={onRun}><Play className="size-4" /> {canRun ? "Run" : "How to run"}</Button>
+          <Button size="sm" variant="outline" onClick={onTests}>
+            <ListTree className="size-4" /> {count ? `See the ${count} tests` : "What's in it"}
+          </Button>
+        </div>
       </CardContent>
     </Card>
   );
@@ -90,7 +95,7 @@ function RunList({ runs, suites, suite, setSuite, onOpen }: {
           <SelectTrigger className="w-full sm:w-44"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value={ALL}>Any result</SelectItem>
-            {["running", "queued", "passed", "failed", "error", "cancelled"].map((s) => <SelectItem key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</SelectItem>)}
+            {["running", "queued", "passed", "failed", "error", "skipped", "cancelled"].map((s) => <SelectItem key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</SelectItem>)}
           </SelectContent>
         </Select>
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search runs (id, option, commit)" className="w-full sm:ml-auto sm:w-64" />
@@ -234,7 +239,8 @@ export default function TestingPage() {
             <section key={g} className="space-y-2">
               <h2 className="text-sm font-semibold text-muted-foreground">{g}</h2>
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {list.map((s) => <SuiteCard key={s.id} s={s} runs={bySuite[s.id] ?? []} onOpen={open} onRun={() => run(s.id)} canRun={canRun} />)}
+                {list.map((s) => <SuiteCard key={s.id} s={s} runs={bySuite[s.id] ?? []} count={catalogue?.suites[s.id]?.count} onOpen={open}
+                                            onRun={() => run(s.id)} onTests={() => { setSuite(s.id); setTabState("catalogue"); window.scrollTo({ top: 0 }); }} canRun={canRun} />)}
               </div>
             </section>
           ))}
@@ -247,7 +253,7 @@ export default function TestingPage() {
         </TabsContent>
 
         <TabsContent value="catalogue" className="mt-3">
-          <Catalogue info={info} catalogue={catalogue} onRun={run} onRefresh={loadCatalogue} />
+          <Catalogue info={info} catalogue={catalogue} suite={suite} setSuite={setSuite} onRun={run} />
         </TabsContent>
 
         <TabsContent value="compare" className="mt-3">

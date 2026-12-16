@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]  # the repository
 RESULTS = Path(os.environ.get("TESTRUNS_DIR") or ROOT / "brain" / "data" / "testruns")
-STATUSES = ("queued", "running", "passed", "failed", "error", "cancelled")
+STATUSES = ("queued", "running", "passed", "failed", "error", "cancelled", "skipped")
 
 
 def now() -> str:
@@ -127,7 +127,9 @@ class Run:
         c = self.counts
         if status is None:
             failed = c["failed"] or c["error"] or any(not g["ok"] for g in self.data["gates"])
-            status = "failed" if failed else "passed"
+            # nothing judged (every item not cached or not run): not a pass, say so
+            nothing = not (c["passed"] or c["failed"] or c["error"]) and c["skipped"]
+            status = "failed" if failed else "skipped" if nothing else "passed"
         self.data.update({"status": status, "finished": now(), "summary": c | {"total": sum(c.values())}})
         if error:
             self.data["error"] = error[:4000]

@@ -22,10 +22,10 @@ from tests.kit.runrecord import RESULTS, ROOT
 MODULES = {
     "unit": "tests.kit.pytest_suite", "integration": "tests.kit.pytest_suite", "security": "tests.kit.pytest_suite",
     "resilience": "tests.kit.pytest_suite",
-    "conversation": "tests.conversation.packs_run", "golden": "tests.conversation.golden", "retrieval": "tests.conversation.retrieval",
+    "conversation": "tests.conversation.packs_run", "redteam": "tests.conversation.redteam", "golden": "tests.conversation.golden", "retrieval": "tests.conversation.retrieval",
     "turntaking": "tests.voice.turntaking.suite", "voice-engine": "tests.voice.engine.suite", "load": "tests.load.run",
 }
-FINAL = {"passed", "failed", "error", "cancelled"}
+FINAL = {"passed", "failed", "error", "cancelled", "skipped"}
 
 
 def _read(path: Path) -> dict:
@@ -102,9 +102,6 @@ def worker(poll_s: float = 2.0) -> None:
     """Runs queued runs (written by the brain's POST /api/v1/testing/runs), oldest first, one at a time."""
     print(f"test runner: watching {RESULTS} for queued runs (Ctrl+C to stop)", flush=True)
     RESULTS.mkdir(parents=True, exist_ok=True)
-    from tests.kit import catalogue
-
-    catalogue.build()
     while True:
         queued = []
         for f in RESULTS.glob("*/run.json"):
@@ -121,11 +118,6 @@ def worker(poll_s: float = 2.0) -> None:
             continue
         print(f"\n=== {run_id} ({d.get('suite')}) ===", flush=True)
         try:
-            if d.get("suite") == "catalogue":
-                catalogue.build()
-                d.update({"status": "passed", "finished": runrecord.now()})
-                (RESULTS / run_id / "run.json").write_text(json.dumps(d, indent=1), encoding="utf-8")
-                continue
             result = run(d["suite"], d.get("params"), run_id=run_id, trigger=d.get("trigger", "ui"), echo=False)
             print(f"=== {run_id}: {result.get('status')} {result.get('summary', {})}", flush=True)
         except Exception as e:  # a bad request must not stop the worker
