@@ -7,7 +7,7 @@ What is left, in three lists. Tick items here and log them in `progress-tracker.
 
 | # | Item | Why |
 |---|---|---|
-| A1 | Run `pytest`, then the smoke set on Bedrock Luna (`python -m evals.smoke`), then the regression pack | No real-LLM numbers on Bedrock yet; nothing may get worse (last: 19/24 on Groq, 17 Nov) |
+| A1 | Run `pytest`, then the smoke set on Bedrock Luna (`python -m tests run conversation --set mode=live`), then the regression pack | No real-LLM numbers on Bedrock yet; nothing may get worse (last: 19/24 on Groq, 17 Nov) |
 | A2 | Measure first-audio latency (each call's **Speed & cost** tab on `/calls`); try `ANSWER_REASONING_EFFORT=none` | Only one measurement exists (12 Nov, Groq) |
 | A3 | Watch `MIN_DENSE_SCORE` on real Hindi / Hinglish calls (`/calls`: "closest passage by meaning") | Checked offline 25 Nov (0.35 never refuses a golden question); confirm on live calls |
 | A4 | Optional: `SEARCH_RUNTIME=onnx` for a faster query embedding on the CPU | ~3x faster embedding (ADR 0029); check it on `/calls` → Speed & cost |

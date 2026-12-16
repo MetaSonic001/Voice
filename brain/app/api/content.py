@@ -4,6 +4,7 @@ Staff access in synthetic UAT is restricted by the deployment network. Every sav
 """
 
 import asyncio
+from pathlib import Path
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,7 +12,6 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.api.deps import container
-from app.config import ROOT
 from app.container import Container
 from app.services.registry import GUARDRAILS
 from app.services.releases import ReleaseError
@@ -128,8 +128,8 @@ async def releases(c: Container = Depends(container)):
     return await asyncio.to_thread(_status, _releases(c))
 
 
-def _pack(name: str) -> list[dict]:
-    path = ROOT / "evals" / f"{name}.yaml"
+def _pack(packs: Path, name: str) -> list[dict]:
+    path = packs / f"{name}.yaml"
     if not path.is_file():
         return []
     items = yaml.safe_load(path.read_text(encoding="utf-8")) or []
@@ -139,12 +139,13 @@ def _pack(name: str) -> list[dict]:
 
 
 @router.get("/reference")
-def reference():
+def reference(c: Container = Depends(container)):
     """Read-only: the guardrails code enforces, and the test conversations run before a change ships."""
-    golden = ROOT / "evals" / "golden" / "v1.yaml"
+    packs = Path(c.settings.test_packs_dir)
+    golden = packs / "golden.yaml"
     return {
         "guardrails": [{"name": n, "what": w, "where": f} for n, w, f in GUARDRAILS],
-        "tests": {"smoke": _pack("smoke"), "regression": _pack("regression"),
+        "tests": {"smoke": _pack(packs, "smoke"), "regression": _pack(packs, "regression"),
                   "golden_count": len(yaml.safe_load(golden.read_text(encoding="utf-8")) or []) if golden.is_file() else 0},
     }
 

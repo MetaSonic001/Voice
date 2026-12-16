@@ -25,12 +25,12 @@ growing into a production proof of concept for the bank. The owner builds it; AU
 |---|---|
 | `brain/` | Python 3.12 FastAPI service: text and voice agent, RAG (bge-m3 embeddings, pgvector + Postgres full-text, RRF; reranker only with a GPU), mock bank, call audit, evals. All API routes under `/api/v1/...` |
 | `brain/content/` | The journey catalogue: every fixed sentence (domain > journey > step), prompts, team settings. Edited by the PM on `/journeys` as releases (ADR 0032) |
-| `ui/` | Next.js + shadcn test console, built as static files served by nginx: `/` console (its **Voice** menu picks the live-call engine and Pipecat's modes), `/kb`, `/calls` (each call's **Speed & cost** tab), `/desk`, `/fixes`, `/journeys`, `/voicetest` |
-| `brain/pipecat_agent/` | The default voice engine (`VOICE_ENGINE=pipecat`; `builtin` falls back to the brain's own) on Pipecat 1.17, **inside the brain process** by default, or as a second container in its pod (ADR 0038; routes under `/api/v1/pipecat`; `PIPECAT_IN_BRAIN`, `python -m pipecat_agent`, `deploy/eks-pipecat-sidecar`): WebRTC, Silero, Smart Turn v3, Sarvam streaming STT/TTS. Only the voice layer; it imports nothing from `app/` and reaches the conversation over `WS /api/v1/voice/link` (loopback). Picked per call in the console's **Voice** menu. Tests in `brain/tests/pipecat/`, bench in `brain/pipecat_bench/`. Comparison: `brain/pipecat_agent/COMPARISON.md` |
+| `ui/` | Next.js + shadcn test console, built as static files served by nginx: `/` console (its **Voice** menu picks the live-call engine and Pipecat's modes), `/kb`, `/calls` (each call's **Speed & cost** tab), `/desk`, `/fixes`, `/journeys`, `/testing` (every test suite: run, results, history, compare, add a test; ADR 0039) |
+| `brain/pipecat_agent/` | The default voice engine (`VOICE_ENGINE=pipecat`; `builtin` falls back to the brain's own) on Pipecat 1.17, **inside the brain process** by default, or as a second container in its pod (ADR 0038; routes under `/api/v1/pipecat`; `PIPECAT_IN_BRAIN`, `python -m pipecat_agent`, `deploy/eks-pipecat-sidecar`): WebRTC, Silero, Smart Turn v3, Sarvam streaming STT/TTS. Only the voice layer; it imports nothing from `app/` and reaches the conversation over `WS /api/v1/voice/link` (loopback). Picked per call in the console's **Voice** menu. Tests in `tests/integration/pipecat/`, bench in `tests/voice/turntaking/`. Comparison: `brain/pipecat_agent/COMPARISON.md` |
 | `gateway/` | The media gateway for phone calls (ADR 0037): LiveKit server + LiveKit SIP + Redis, its own compose and server. CUBE's SIP calls become rooms; a signed webhook starts a Pipecat phone call (`pipecat/voice_agent/phone.py`). `setup_trunk.py` sets which addresses may call |
-| `voicetest/` | The engine test: the same recorded calls played into the built-in engine, Pipecat + Smart Turn and Pipecat + Sarvam VAD (all on the same Sarvam WebSockets, ADR 0036). Results on the UI page `/voicetest` |
+| `tests/` | Every test, by type then part (ADR 0039): `unit/`, `integration/`, `security/`, `resilience/` (pytest), `conversation/` (packs: smoke, regression, attacks; golden; search only), `voice/engine/` (the engine test, was `voicetest/`), `voice/turntaking/` (the bench, was `brain/pipecat_bench/`), `load/`, `kit/` (runner, run records). `python -m tests run <suite>`; results on `/testing`. `tests/README.md` |
 | `deploy/` | `eks/` (Kubernetes files), `database/` (RDS SQL), `README.md` (UAT steps, IAM role, updates) |
-| `compose.yaml` | Laptop: Postgres + pgvector, brain, Pipecat and UI in Docker; `voicetest` with `--profile test` (`compose.gpu.yaml` adds an NVIDIA GPU) |
+| `compose.yaml` | Laptop: Postgres + pgvector, brain, Pipecat and UI in Docker; the test runner `tester` with `--profile test` (`compose.gpu.yaml` adds an NVIDIA GPU) |
 
 ## Read before doing anything
 
@@ -96,10 +96,14 @@ Don't compare speed numbers between the two. Real-LLM accuracy runs happen on th
 
 ```
 python app.py                          # brain on http://127.0.0.1:8000 (API /api/v1, docs /docs); ~1 min to load models
-python -m pytest                       # offline tests incl. the Pipecat engine (fake LLM/voice, throwaway Postgres), ~3.5 min, no LLM calls
-python -m evals.smoke                  # real LLM, 24 items, replay-cached (company laptop / Bedrock)
-python -m evals.smoke --pack regression --keep   # 33 whole conversations, real LLM, cached
-python -m evals.golden_run             # rarely: 105 questions, paced, cached
+python -m pytest ../tests              # every offline test (unit, integration, security, resilience; fake LLM/voice, throwaway Postgres), ~4 min, no LLM calls
+python -m pytest ../tests/unit         # the fast loop: ~10 s, no database
+python -m tests run <suite>            # (repo root, brain venv) any suite, recorded for the /testing page; `python -m tests list` shows them
+python -m tests run conversation --set pack=smoke                  # (repo root) replay only: free; a request not in the cache is reported, never paid
+python -m tests run conversation --set mode=live --set max_live_calls=60   # (repo root) real LLM up to the cap, cached (company laptop / Bedrock)
+python -m tests run conversation --set pack=regression --set mode=live --set keep_calls=true   # 33 whole conversations; attacks / canary / drafts packs too
+python -m tests run golden --set mode=live    # (repo root) rarely: 105 questions, cached
+python -m tests run retrieval          # (repo root) search only, free: hit@k and MRR on the golden sources
 python -m app.cli clean-slate          # delete all recorded calls (KB kept, mock bank re-seeded); asks for DELETE
 python -m app.cli content-export       # write the live /journeys release into brain/content/ (then review and commit)
 python scripts/download_models.py      # the search models (--embed-only without a GPU)
@@ -107,8 +111,8 @@ bun run dev                            # UI on http://localhost:3000
 bun run build                          # UI production build; must pass after UI changes
 docker compose up -d db                # (repo root) Postgres 16 + pgvector; DATABASE_URL in brain/.env points at it
 docker compose up -d --build           # (repo root) database + brain (with Pipecat inside) + UI (add -f compose.gpu.yaml with a GPU)
-docker compose --profile test run --rm voicetest --repeat 3   # (repo root) the three-way engine test; results on /voicetest
-python voicetest\synthesize.py          # (repo root, brain venv) the caller clips made with Edge TTS instead of recording
+docker compose --profile test run --rm tester python -m tests run voice-engine --set repeat=3   # (repo root) the engine test; results on /testing
+python tests/voice/engine/synthesize.py          # (repo root, brain venv) the caller clips made with Edge TTS instead of recording
 python gateway\configure.py            # (repo root) gateway/.env + the key pair in brain/.env (IP, keys, CUBE_ADDRESSES)
 docker compose up -d                   # (gateway/) the media gateway for phone calls; then setup_trunk.py, test_call.py (gateway/README.md)
 ```
@@ -121,13 +125,15 @@ No uv: plain `python` and `pip` everywhere (the office laptop blocks uv). Demo c
 - One unit at a time, small and verifiable, with a test. Don't mix boundaries in one step (conversation core, mock bank, UI, evals).
 - Before moving on:
   - it works end to end;
-  - `pytest` passes, and `bun run build` passes if the UI changed;
+  - `python -m pytest ../tests` passes (from `brain/`), and `bun run build` passes if the UI changed;
   - no invariant in `context/architecture.md` is broken;
   - accuracy and latency are no worse, or are stated as not measured;
   - the tracker is updated.
-- Every bug from a real call becomes a regression test: a unit test when code decides, a smoke item when the LLM decides.
+- Every bug from a real call becomes a regression test: a unit test when code decides, a pack item when the LLM decides
+  (`tests/conversation/packs/`; QA can draft one on `/testing` → Add a test).
 - **Protected:**
   - `Sample Questions/` is never edited (corrected copies go under `brain/seed/`);
+  - tests live in `tests/` (ADR 0039), never back under `brain/`;
   - `ui/components/ui/*` comes from the shadcn CLI;
   - fixed sentences, prompts and team settings live in `brain/content/`, not in Python files (see its README);
   - migrations only add, and old migration files are never edited.

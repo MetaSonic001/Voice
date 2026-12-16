@@ -1,7 +1,7 @@
 "use client";
 
 // Top bar shared by every page, and the live alerts (polled every few seconds, shown as toasts).
-import { BookOpen, Headset, ListChecks, Menu, MessagesSquare, Route, Scale, ShieldCheck } from "lucide-react";
+import { BookOpen, FlaskConical, Headset, ListChecks, Menu, MessagesSquare, Route, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -19,7 +19,7 @@ const NAV = [
   { href: "/calls", label: "Call audit", icon: ShieldCheck },
   { href: "/fixes", label: "Fix list", icon: ListChecks },
   { href: "/journeys", label: "Journeys", icon: Route },
-  { href: "/voicetest", label: "Engine test", icon: Scale },
+  { href: "/testing", label: "Testing", icon: FlaskConical },
 ];
 
 const isActive = (path: string, href: string) => (href === "/" ? path === "/" : path.startsWith(href));

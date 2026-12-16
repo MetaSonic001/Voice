@@ -43,7 +43,7 @@ export function ReferenceTab() {
         <CardHeader>
           <CardTitle className="text-base">Test conversations</CardTitle>
           <CardDescription>
-            Run by a developer on the real AI (python -m evals.smoke, and --pack regression) before a change goes to every
+            Run by a developer on the real AI (python -m tests run conversation --set mode=live, and --pack regression) before a change goes to every
             caller. Each turn lists what the caller says and what the reply must or must not contain. There are also{" "}
             {ref.tests.golden_count} product questions with known answers (the golden set).
           </CardDescription>

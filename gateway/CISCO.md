@@ -73,13 +73,13 @@ reaches one of our WebSockets (the brain link carries text, plus 16 kHz audio fo
 per-call resamplers and rate checks at "start" would be code that never runs.
 
 **How to test it:**
-- `python voicetest/run.py --variants pipecat_smart_ai,pipecat_smart_ai_phone` (or the Docker command in
-  `voicetest/README.md`): the same calls with and without a simulated phone line (16 kHz → 8 kHz G.711 → 16 kHz, both
-  directions, `voicetest/phone_line.py`). The `/voicetest` page shows the two side by side: words heard, intent,
+- `python tests/voice/engine/run.py --variants pipecat_smart_ai,pipecat_smart_ai_phone` (or the Docker command in
+  `tests/voice/engine/README.md`): the same calls with and without a simulated phone line (16 kHz → 8 kHz G.711 → 16 kHz, both
+  directions, `tests/voice/engine/phone_line.py`). The `/voicetest` page shows the two side by side: words heard, intent,
   turn-taking, talk-overs, speed. The recordings sound like the phone. `--phone-codec pcmu` for µ-law.
 - `gateway/test_call.py --say <clip.wav> --save reply.wav`: a real SIP call through the gateway. The clip crosses the
   SIP leg as real G.711, the agent answers, and `reply.wav` is what came back over SIP. Listen to it.
-- `brain/tests/pipecat/test_pipecat_phone.py` fails if anyone changes the phone path away from 16 kHz.
+- `tests/integration/pipecat/test_pipecat_phone.py` fails if anyone changes the phone path away from 16 kHz.
 - If the phone-line run shows the speech-to-text getting worse, the next thing to try is sending Sarvam the 8 kHz
   audio directly (its realtime socket takes `sample_rate=8000`), with everything else staying at 16 kHz. Not done:
   only if the numbers ask for it.

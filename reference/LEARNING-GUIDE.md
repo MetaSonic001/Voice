@@ -519,7 +519,7 @@ Grouped by job. Sizes are lines.
 | `audit.py` (414) | `turn_hash`, `verify_chain`, `grounding()`, `AuditStore` (events, alerts, call records), `mask_number` |
 | `recordings.py` (179) | `CallRecorder` (stereo in memory), `encode_ogg`, `RecordingStore` (AES-GCM, retention) |
 | `review.py` (450) | Post-call code checks + LLM judge + fix list |
-| `evals.py`, `maintenance.py` | Golden-set scoring and reports (run from `evals/golden_run.py`; there is no API route for it any more); clean slate and delete a call |
+| `evals.py`, `maintenance.py` | Golden-set scoring and reports (run from `tests/conversation/golden.py`; there is no API route for it any more); clean slate and delete a call |
 
 ## B8. `brain/app/voice/` (ears, mouth, manners)
 
@@ -1140,7 +1140,7 @@ A **cache** keeps the result of slow work so the next time is fast. Each one her
 | **HTTP connection pools (keep-alive)** | every `httpx` client (LLM, STT, TTS, search, bank) | Open TLS connections: saves 100–250 ms per request to Groq/Sarvam | `keepalive_expiry=300`; `warm()` at call start opens them |
 | **Model warm-up** | `build_search()`; `Retriever.warm()` | First run of a model is slow; an idle GPU clocks down (~1 s to wake) | Done at startup; `warm()` runs while the LLM is understanding the turn, only if idle > 8 s |
 | **Verified-customer prefetch** | `AuthService._customers` | One bank read of the customer, shared by the calls of one turn | **8 s TTL**; `invalidate()` after a card change so the read-back sees the new state |
-| **LLM replay cache (evals only)** | `ReplayLLM`, `evals/cache/` | Real LLM responses keyed by SHA-256 of the exact request | Any change in model, prompt, input, schema or token limit = a different key = a real call. Never used in the live agent |
+| **LLM replay cache (evals only)** | `ReplayLLM`, `tests/conversation/cache/` | Real LLM responses keyed by SHA-256 of the exact request | Any change in model, prompt, input, schema or token limit = a different key = a real call. Never used in the live agent |
 | **`get_settings()`** | `@lru_cache` in `config.py` | The parsed `Settings` | Read once per process; restart to change |
 | **Hold music** | `@cache` on `hold_music()` | The generated PCM | Pure function of its arguments |
 | **Postgres's own caches** | shared buffers, OS page cache | Hot table and index pages in memory | Managed by Postgres |
@@ -1274,9 +1274,9 @@ Every piece of call data is owned by that call's objects:
 | Tier | What | Command |
 |---|---|---|
 | Offline tests | 395 tests pass (tracker, 17 Nov; about 260 test functions, some run with several inputs): the full app with **fakes** (`FakeLLM` keyword rules, `FakeEmbedder` hashed bag-of-words, `FakeReranker` word overlap, `FakeSTT` scripted, `FakeTTS`, `FakeVAD`) and a throwaway Postgres. No network | `python -m pytest` (about 1.5 min) |
-| Smoke set | 24 single questions, real LLM, **replay-cached** (a re-run with nothing changed makes 0 requests), paced under 8k tokens/min | `python -m evals.smoke` |
-| Regression pack | 33 whole conversations | `python -m evals.smoke --pack regression --keep` |
-| Golden set | 105 product questions with expected facts and sources | `python -m evals.golden_run` (rarely: about an hour on a cold cache) |
+| Smoke set | 24 single questions, real LLM, **replay-cached** (a re-run with nothing changed makes 0 requests), paced under 8k tokens/min | `python -m tests run conversation --set mode=live` |
+| Regression pack | 33 whole conversations | `python -m tests run conversation --set pack=regression --set mode=live --set keep_calls=true` |
+| Golden set | 105 product questions with expected facts and sources | `python -m tests run golden --set mode=live` (rarely: about an hour on a cold cache) |
 
 How the fakes plug in: `tests/conftest.py` calls `build(settings, overrides={"embedder": FakeEmbedder(), "llm": FakeLLM(), "voice": VoiceRuntime(FakeSTT(...), ...)})` and `create_app(container)`. Because services depend on ports, nothing else changes. `pytest-asyncio` with `asyncio_mode = "auto"` runs `async def` tests.
 
@@ -1382,8 +1382,8 @@ This part answers "where is X saved, in what form, by which code, for how long".
 | Postgres's own log | `brain/data/pg/log` | Managed by RDS | Text | Postgres | Postgres's rules |
 | pgserver bookkeeping | `brain/data/pg/.handle_pids.json` | – | JSON list of pids | pgserver (`_prune_dead_handles` cleans dead ones) | – |
 | Metrics | **Process memory** only | Scraped from `/metrics` by Prometheus/CloudWatch agent | Counters, gauges, histograms | `metrics.py` | Reset on restart (the scraper keeps history) |
-| Eval replay cache | `brain/evals/cache/<sha256>.json` | – | `{kind, model, request_preview (masked), response, meta}` | `ReplayLLM._store` (write to `.tmp`, then rename: never half-written) | Until you delete the folder |
-| Eval reports | `brain/evals/reports/smoke-…`, `regression-…`, `checks-…`, golden reports (`.md` + `.json`) | – | Markdown + JSON | `evals/smoke.py`, `golden_run.py` | Until deleted |
+| Eval replay cache | `tests/conversation/cache/<sha256>.json` | – | `{kind, model, request_preview (masked), response, meta}` | `ReplayLLM._store` (write to `.tmp`, then rename: never half-written) | Until you delete the folder |
+| Eval reports | `brain/evals/reports/smoke-…`, `regression-…`, `checks-…`, golden reports (`.md` + `.json`) | – | Markdown + JSON | `tests/conversation/packs_run.py`, `golden_run.py` | Until deleted |
 | Eval run rows | Postgres `eval_runs` | – | Row (config, metrics, results) | `EvalRunner` | Kept |
 | Model weights | `brain/models/<name>/` | Baked into the search server image | safetensors + tokenizer files | `scripts/download_models.py` (checksum-checked) | – |
 | Settings and secrets | `brain/.env` (git-ignored) + environment | Task definition env vars + Secrets Manager | `KEY=value` | You | – |
@@ -1660,16 +1660,16 @@ Laptop measurement (silent calls, Measured): 10 calls 40% of a core, 20 calls 89
 |---|---|---|---|
 | T0 offline | **395 tests pass** (tracker, 17 Nov): journeys, state, redaction, status mapping, variant gate, mock bank contracts, voice turn-taking, recordings, Sarvam adapters (faked with `httpx.MockTransport`), every template read as spoken | 0 | `python -m pytest` |
 | T1 replay | Every real LLM response saved under SHA-256 of the exact request; any change is a miss | Only what changed | (inside T2/T3) |
-| T2 smoke | 24 single questions, each failure class, en/hi/Hinglish | A few dozen | `python -m evals.smoke` |
-| T2b regression | 33 whole conversations from the PM's test plans (cards, fraud, loans, transactions, language, LLM down) | Only what changed | `python -m evals.smoke --pack regression --keep` |
-| T3 golden | 105 product questions (71 en, 17 hi, 17 Hinglish) with expected facts and behaviour | Hundreds, paced | `python -m evals.golden_run` (rarely; about an hour cold) |
+| T2 smoke | 24 single questions, each failure class, en/hi/Hinglish | A few dozen | `python -m tests run conversation --set mode=live` |
+| T2b regression | 33 whole conversations from the PM's test plans (cards, fraud, loans, transactions, language, LLM down) | Only what changed | `python -m tests run conversation --set pack=regression --set mode=live --set keep_calls=true` |
+| T3 golden | 105 product questions (71 en, 17 hi, 17 Hinglish) with expected facts and behaviour | Hundreds, paced | `python -m tests run golden --set mode=live` (rarely; about an hour cold) |
 
 ### P3.2 How they are scored
 - **Deterministic checks, not an LLM, for most things**: outcome, task, scope, transaction counts, status words, figures present in the source, language.
 - **Multi-turn scripts check state, not prose** ("after turn 3, `declined` contains complaint and exactly 5 transactions were read, newest first").
 - **Reported per class**: fraud recall and false-fraud rate, multi-intent recall, general vs personal accuracy, correction handling, **false action execution (must be 0)**, **missed verification (must be 0)**.
 - Golden set: pass rate, behaviour, fact accuracy, retrieval hit@1/3/5 and MRR (mean reciprocal rank: 1 if the right passage is first, 0.5 if second…), latency p50/p95 per step, cost.
-- **Pacing**: `evals/smoke.py` keeps each model under 7,600 tokens a minute (Groq's limit is 8k) and stops cleanly at the daily limit.
+- **Pacing**: `tests/conversation/packs_run.py` keeps each model under 7,600 tokens a minute (Groq's limit is 8k) and stops cleanly at the daily limit.
 - **Every failure found in a call becomes a regression test**: T0 where code decides, T2 where the LLM does.
 
 ### P3.3 The post-call review: an LLM judge (`services/review.py`)

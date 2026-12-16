@@ -12,9 +12,8 @@
 !brain/scripts/
 !brain/seed/
 !brain/content/
-!brain/evals/
-brain/evals/cache/
-brain/evals/reports/
+# the conversation packs /journeys lists (ADR 0039); nothing else from tests/
+!tests/conversation/packs/
 # dummy data for the embedded mock bank (read only, never modified)
 !Sample Questions/Inbound_Voice_Agent_Dummy_Data.xlsx
 !scripts/install_corporate_ca.sh

@@ -37,6 +37,10 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 COPY brain/requirements.txt ./
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r requirements.txt
+# TEST_TOOLS=1: also pytest, for the test-runner service in compose.yaml (ADR 0039). Never in the UAT image.
+ARG TEST_TOOLS=0
+RUN --mount=type=cache,target=/root/.cache/pip \
+    if [ "$TEST_TOOLS" = "1" ]; then pip install pytest==9.2.0 pytest-asyncio==1.4.1.post1; fi
 
 # The models (~4.5 GB) next, so a code change doesn't download them again. The script checks each weights file's SHA-256.
 # SEARCH_MODELS: 1 = both, embed = bge-m3 only, 0 = none (see the top of this file).
@@ -48,13 +52,14 @@ RUN case "$SEARCH_MODELS" in \
       *) mkdir -p models ;; \
     esac
 
-# Then the code, used in place (PYTHONPATH=/app; app/config.py finds models/, seed/ and evals/ next to app/).
+# Then the code, used in place (PYTHONPATH=/app; app/config.py finds models/, seed/ and testpacks/ next to app/).
 COPY brain/app ./app
 # The Pipecat voice engine, served by the brain (ADR 0038)
 COPY brain/pipecat_agent ./pipecat_agent
 COPY brain/content ./content
 COPY brain/seed ./seed
-COPY brain/evals ./evals
+# The conversation packs /journeys lists (tests/conversation/packs, ADR 0039); no other test files go in the image
+COPY tests/conversation/packs ./testpacks
 COPY ["Sample Questions/Inbound_Voice_Agent_Dummy_Data.xlsx", "./seed/Inbound_Voice_Agent_Dummy_Data.xlsx"]
 
 # ── 2. Run: no build caches; a non-root user ──
@@ -64,9 +69,9 @@ WORKDIR /app
 COPY --from=build /app /app
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 # Code and models stay read-only (owned by root). The app writes only here: local database (when no DATABASE_URL),
-# uploaded files, recordings, logs and eval reports.
-RUN mkdir -p /app/data /app/logs /app/evals/reports \
-    && chown -R app:app /app/data /app/logs /app/evals/reports
+# uploaded files, recordings, logs and test runs.
+RUN mkdir -p /app/data /app/logs \
+    && chown -R app:app /app/data /app/logs
 
 ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONPATH=/app \

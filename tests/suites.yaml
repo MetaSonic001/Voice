@@ -1,0 +1,105 @@
+# Every test suite: what it is, what it costs, and what the Testing page may set when it starts one (ADR 0039).
+# The runner (`python -m tests run <id>`) and the brain (`/api/v1/testing`) both read this file.
+#
+# cost: free   = no paid API call (fakes, local models, the replay cache)
+#       replay = replay cache by default (a miss is reported, never paid); `live` mode makes real calls, up to a cap
+#       live   = always real calls (Bedrock and Sarvam): the page asks before it starts and shows the cap
+# options: what the page may set. type: choice | text | int | bool. Anything else in a request is refused.
+
+- id: unit
+  title: Unit tests
+  group: Code
+  cost: free
+  what: Pure logic with no database and no network (numbers, parsers, text rules, PII, phone line, Pipecat parts). Run on every change.
+  path: tests/unit
+  options:
+    - {key: part, type: choice, label: Part, choices: ["", brain, pipecat, tools], default: ""}
+    - {key: match, type: text, label: "Only tests matching (pytest -k)", default: ""}
+
+- id: integration
+  title: Integration tests
+  group: Code
+  cost: free
+  what: The whole brain with fake LLM and voice on a throwaway Postgres (API, journeys, mock bank, voice sessions, Pipecat pipeline).
+  path: tests/integration
+  options:
+    - {key: part, type: choice, label: Part, choices: ["", brain, pipecat], default: ""}
+    - {key: match, type: text, label: "Only tests matching (pytest -k)", default: ""}
+
+- id: security
+  title: Security and privacy
+  group: Safety
+  cost: free
+  what: Keypad-only verification, no OTP or PII in logs, traces or LLM prompts, injection and secret-request guards, false alarms on clean text, clean slate.
+  path: tests/security
+  options:
+    - {key: match, type: text, label: "Only tests matching (pytest -k)", default: ""}
+
+- id: resilience
+  title: Faults and fallbacks
+  group: Safety
+  cost: free
+  what: What callers get when Bedrock, Sarvam, the bank or search are slow, rate-limited or down.
+  path: tests/resilience
+  options:
+    - {key: match, type: text, label: "Only tests matching (pytest -k)", default: ""}
+
+- id: conversation
+  title: Conversation packs
+  group: Answers
+  cost: replay
+  what: Whole conversations on the real brain, checked in code (outcome, facts, wording, request kinds). Smoke 24, regression 33, attacks 17 (red team), canary (one per failure class), drafts (added on this page).
+  options:
+    - {key: pack, type: choice, label: Pack, choices: [smoke, regression, attacks, canary, drafts], default: smoke}
+    - {key: mode, type: choice, label: Cost mode, choices: [replay, live], default: replay}
+    - {key: max_live_calls, type: int, label: "Most real LLM calls (live mode)", default: 60, min: 0, max: 2000}
+    - {key: only, type: text, label: "Only these item ids (comma-separated)", default: ""}
+    - {key: keep_calls, type: bool, label: "Keep the calls on /calls for review", default: false}
+
+- id: golden
+  title: Golden set
+  group: Answers
+  cost: replay
+  what: The 105 golden questions (English, Hindi, Hinglish), scored on facts, sources and refusals.
+  options:
+    - {key: mode, type: choice, label: Cost mode, choices: [replay, live], default: replay}
+    - {key: max_live_calls, type: int, label: "Most real LLM calls (live mode)", default: 250, min: 0, max: 2000}
+    - {key: only, type: text, label: "Only these question ids (comma-separated)", default: ""}
+
+- id: retrieval
+  title: Search only (no LLM)
+  group: Answers
+  cost: free
+  what: The golden questions through search alone, with the real search models and the knowledge base. hit@k and MRR against the known source.
+  options:
+    - {key: k, type: int, label: "Passages kept (k)", default: 6, min: 1, max: 20}
+
+- id: turntaking
+  title: Turn-taking bench
+  group: Voice
+  cost: free
+  what: 70 scripted turn-taking moments (pauses, "aur...", backchannels, barge-in, echo) through real Silero VAD and Smart Turn, with a perfect recogniser and a scripted brain.
+  options:
+    - {key: engine, type: choice, label: Engine, choices: [pipecat, builtin], default: pipecat}
+    - {key: groups, type: text, label: "Scenario groups (e.g. ABCDEFG)", default: ""}
+
+- id: voice-engine
+  title: Voice engine test
+  group: Voice
+  cost: live
+  what: The recorded test calls played into the voice set-ups over WebRTC with real Sarvam speech and the real brain. Latency per stage, turn-taking, interruptions, intent, keypad.
+  options:
+    - {key: variants, type: text, label: "Set-ups (comma-separated)", default: "builtin,pipecat_smart_ai"}
+    - {key: calls, type: text, label: "Calls (e.g. C01,C05; empty = all)", default: ""}
+    - {key: repeat, type: int, label: Repeats, default: 1, min: 1, max: 5}
+    - {key: note, type: text, label: Note, default: ""}
+
+- id: load
+  title: Load and capacity
+  group: Scale
+  cost: free
+  what: Many callers at once on the real brain code, search models and database, with the LLM replaced by a stand-in that waits as long as Bedrock does. Latency, errors, CPU, memory and event-loop lag per step.
+  options:
+    - {key: steps, type: text, label: "Callers at once, per step", default: "1,2,5,10"}
+    - {key: seconds, type: int, label: Seconds per step, default: 30, min: 5, max: 600}
+    - {key: llm_ms, type: int, label: "Stand-in LLM delay, ms", default: 1100, min: 0, max: 10000}

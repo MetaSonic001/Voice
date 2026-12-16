@@ -58,6 +58,17 @@ class Settings(BaseSettings):
     # ── Storage ──
     data_dir: Path = ROOT / "data"
     database_url: str = ""  # empty = private Postgres (pgserver) under data_dir/pg
+
+    # ── Tests (ADR 0039): the repository's tests/ folder, the answer packs, and running tests from the Testing page ──
+    # tests_dir: the suite list (suites.yaml) and the tests themselves; absent in the UAT image (the page then only
+    # shows past runs). test_packs_dir: the conversation packs /journeys lists (the image copies them to /app/testpacks).
+    tests_dir: Path = ROOT.parent / "tests"
+    test_packs_dir: Path = Field(default_factory=lambda: ROOT.parent / "tests" / "conversation" / "packs"
+                                 if (ROOT.parent / "tests" / "conversation" / "packs").is_dir() else ROOT / "testpacks")
+    # Who runs a test the page asks for: off (default; never on in UAT or production) | local (the brain starts
+    # `python -m tests run` itself: the laptop, brain run with python app.py) | queue (the test-runner service picks it
+    # up: Docker Compose, `docker compose --profile test up -d tester`)
+    test_runner: Literal["off", "local", "queue"] = "off"
     # Vector search: "pgvector" (default; HNSW index inside Postgres: Docker locally, RDS on AWS) | "numpy" (exact
     # search in memory, no extra library; the fallback for a Postgres without pgvector). Postgres keeps every vector.
     vector_store: str = "pgvector"

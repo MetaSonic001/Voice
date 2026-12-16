@@ -48,11 +48,11 @@ agent cut to 8 kHz. Browser calls skip the gateway and the room: the browser sen
 A browser call routed through CUBE arrives over SIP and takes the phone path.
 
 **Testing phone audio:**
-- Simulated, measured: `python voicetest/run.py --variants pipecat_smart_ai,pipecat_smart_ai_phone` puts the same
-  calls through a simulated G.711 line (`voicetest/phone_line.py`; `--phone-codec pcmu` for µ-law) and shows both on
-  `/voicetest`.
+- Simulated, measured: `python tests/voice/engine/run.py --variants pipecat_smart_ai,pipecat_smart_ai_phone` puts the same
+  calls through a simulated G.711 line (`tests/voice/engine/phone_line.py`; `--phone-codec pcmu` for µ-law) and shows both on
+  `/testing` (the voice-engine run).
 - Real, by ear: `test_call.py --say <16 kHz mono WAV> --save reply.wav` (below).
-- `brain/tests/pipecat/test_pipecat_phone.py` fails if the phone path is set to any rate but 16 kHz.
+- `tests/integration/pipecat/test_pipecat_phone.py` fails if the phone path is set to any rate but 16 kHz.
 
 ## Why a media gateway when AU already has CUBE
 
@@ -129,9 +129,9 @@ docker compose run --rm --no-deps -v "${PWD}/gateway:/gateway" -w /gateway brain
 - Phone audio, by ear: speak a test clip into the call over the real G.711 leg and keep the agent's reply as the
   caller heard it (mount `voicetest` too; `reply.wav` lands in `gateway\`):
   ```powershell
-  docker compose run --rm --no-deps -v "${PWD}/gateway:/gateway" -v "${PWD}/voicetest:/voicetest" -w /gateway brain python test_call.py --say /voicetest/audio/clips/en_min_balance.wav --save reply.wav --seconds 30
+  docker compose run --rm --no-deps -v "${PWD}/gateway:/gateway" -v "${PWD}/tests/voice/engine:/voicetest" -w /gateway brain python test_call.py --say /voicetest/audio/clips/en_min_balance.wav --save reply.wav --seconds 30
   ```
-  The clips come from `voicetest/` (`python voicetest\synthesize.py` makes them if `voicetest\audio\clips` is empty).
+  The clips come from `tests/voice/engine/` (`python tests/voice/engine/synthesize.py` makes them if `tests\voice\engine\audio\clips` is empty).
 
 **Use it**
 

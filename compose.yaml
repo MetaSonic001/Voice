@@ -8,8 +8,9 @@
 # Source edits hot-reload. Rebuild only when dependencies or Dockerfiles change.
 #   docker compose up -d --build         database + brain (with Pipecat) + UI: UI on http://localhost:3000, API on
 #                                        http://localhost:8000/api (Pipecat's calls: /api/v1/pipecat)
-#   docker compose --profile test run --rm voicetest      compare the three voice set-ups on the recorded calls
-#                                        (voicetest/README.md); results on the UI's /voicetest page
+#   docker compose --profile test up -d tester   the test runner: runs what the UI's Testing page asks for (set
+#                                        TEST_RUNNER=queue for the brain); tests/README.md. One suite from the shell:
+#   docker compose --profile test run --rm tester python -m tests run voice-engine --set repeat=3
 #   docker compose -f compose.yaml -f compose.gpu.yaml up -d --build    the same with the NVIDIA GPU (reranker on)
 #   docker compose down                  stop (the database is kept in the volume "pgdata"; add -v to delete it)
 # Before the first start: the search models in brain/models (brain/README "Setup with Docker Desktop").
@@ -74,6 +75,7 @@ services:
       - ./brain/pipecat_agent:/app/pipecat_agent:ro
       - ./brain/content:/app/content:ro
       - ./utils/pii_guard_v1:/utils/pii_guard_v1:ro   # PII_GUARD=true: the guard and its model (models/chitragupta)
+      - ./tests:/tests:ro   # the Testing page's suite list and catalogue (TEST_RUNNER=queue: the tester service runs them)
     depends_on:
       db:
         condition: service_healthy
@@ -104,29 +106,33 @@ services:
       brain:
         condition: service_healthy   # the page's first API calls fail while the brain is still loading
 
-  voicetest:  # the engine comparison (voicetest/): only with --profile test, runs once and exits
+  tester:  # the test runner (tests/, ADR 0039): only with --profile test. Runs the runs the Testing page queues
     profiles: ["test"]
     build:
       context: .
-      dockerfile: brain/Dockerfile  # the brain image has the audio and WebRTC packages (Pipecat is inside it)
+      dockerfile: brain/Dockerfile  # the brain image (audio, WebRTC, the search models' code) plus pytest
       secrets: [corporate_ca]
       args:
         SEARCH_MODELS: "0"
+        TEST_TOOLS: "1"
     env_file: brain/.env
     environment:
+      DATABASE_URL: postgresql://au:${PG_PASSWORD_URLENCODED:-${PG_PASSWORD}}@db:5432/au_voice
+      TEST_DATABASE_URL: postgresql://au:${PG_PASSWORD_URLENCODED:-${PG_PASSWORD}}@db:5432/au_voice_test
+      BANK_DATA_FILE: /app/seed/Inbound_Voice_Agent_Dummy_Data.xlsx
       VOICETEST_BRAIN: http://brain:8000
       VOICETEST_PIPECAT: http://brain:8000/api/v1/pipecat
-      VOICETEST_RESULTS: /results
+      PYTHONPATH: /repo:/repo/brain
+    # The whole repository, as on the laptop: the brain's code, brain/models, brain/data (results land in
+    # brain/data/testruns and brain/data/voicetest, where the brain serves them) and tests/ with its caches.
     volumes:
-      - ./voicetest:/voicetest        # the recordings you made, the call scripts, the runner
-      - ./brain/data/voicetest:/results   # what the brain shows on /voicetest
-    working_dir: /voicetest
+      - .:/repo
+    working_dir: /repo
     user: "0:0"   # writes into the mounted folders as their owner on Windows
-    entrypoint: ["python", "run.py"]
-    command: []   # e.g. docker compose --profile test run --rm voicetest --repeat 3 --note "first office run"
+    command: ["python", "-m", "tests", "worker"]
     depends_on:
       brain:
-        condition: service_healthy   # not while the brain is still loading (ClientConnectorError to brain:8000)
+        condition: service_healthy
 
 volumes:
   pgdata:

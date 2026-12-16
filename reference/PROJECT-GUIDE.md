@@ -214,7 +214,7 @@ This is the short map. **Section 33 explains every file in detail** (why it exis
 
 **Other brain folders:** `app/api/` (HTTP routes), `app/migrations/` (SQL 001–011), `evals/` (smoke and regression packs, golden set, replay cache, reports), `tests/` (offline tests; `fakes.py` holds stand-ins used only by tests), `scripts/download_models.py`, `requests.http` (every API call, ready to send), `.env` / `.env.example`, and run-time folders `data/`, `logs/`, `models/`.
 
-**`ui/`**: `app/page.tsx` (console), `app/kb`, `app/calls`, `app/desk`, `app/fixes`, `app/journeys`, `app/voicetest`; `components/` (call record, review panel, quality summary, answer details, shadcn `ui/`); `lib/` (`api.ts`, `live-call.ts`, `worklets.ts`, `echo-safe-output.ts`, `desk-call.ts`).
+**`ui/`**: `app/page.tsx` (console), `app/kb`, `app/calls`, `app/desk`, `app/fixes`, `app/journeys`, `app/testing` (`/voicetest` redirects there); `components/` (call record, review panel, quality summary, answer details, `testing/` the Testing page parts, shadcn `ui/`); `lib/` (`api.ts`, `live-call.ts`, `worklets.ts`, `echo-safe-output.ts`, `desk-call.ts`).
 
 ---
 
@@ -254,8 +254,8 @@ The first starts the brain at http://127.0.0.1:8000 (about a minute to load mode
 | VS Code | `brain/requests.http`: every call, including the verification steps |
 | Terminal | `brain ask "…"`, `brain chat`, `brain status`, `brain say "…" -o q.wav`, `brain voice q.wav` |
 | Offline tests | `python -m pytest -m "not live"` (316 tests, about a minute, no Groq calls) |
-| Real-LLM smoke set | `python -m evals.smoke` (replay-cached: a second run with nothing changed makes 0 requests) |
-| Regression pack | `python -m evals.smoke --pack regression --keep` (33 whole conversations, cached; `--only id …` for a few) |
+| Real-LLM smoke set | `python -m tests run conversation --set mode=live` (replay-cached: a second run with nothing changed makes 0 requests) |
+| Regression pack | `python -m tests run conversation --set pack=regression --set mode=live --set keep_calls=true` (33 whole conversations, cached; `--only id …` for a few) |
 | Clean slate | `python -m app.cli clean-slate` deletes all recorded calls, keeps the KB, re-seeds the mock bank; asks for DELETE |
 
 **Sharing the demo:** UI on ngrok, brain on a Cloudflare quick tunnel, plus `NEXT_PUBLIC_API_URL` and `CORS_ORIGINS` (see `ui/README.md`).
@@ -901,27 +901,42 @@ Changes to the conversation layer are kept as small as possible but can't be pro
 
 ## 20. Tests and evaluations
 
+**One place for every test (ADR 0039, 15 Dec 2026).** All tests are in the repository's `tests/` folder, by type then
+part: `unit/`, `integration/`, `security/`, `resilience/` (pytest), `conversation/` (the packs, the golden set, search
+only), `voice/engine/` (the engine test), `voice/turntaking/` (the turn-taking bench), `load/`. One runner,
+`python -m tests run <suite>` (from the repository root with the brain's Python), writes every run to
+`brain/data/testruns/<run id>/` (run.json, items.jsonl, log.txt); the UI page **`/testing`** shows them: an overview
+with each suite's last result and trend, every run with its results, numbers, log and (engine test) recordings, a
+catalogue of every test, a compare view (what broke between two runs, numbers before and after), and a form for QA to
+add a conversation test without code (saved as a draft, run as the pack `drafts`). Runs start from the page only when
+`TEST_RUNNER=local` (laptop) or `queue` (the compose `tester` service); it is off by default and in UAT. Cost modes:
+`replay` (default) answers only from the replay cache and reports a miss instead of paying; `live` makes real calls up
+to `max_live_calls`. Suites: `tests/suites.yaml`; how to add a test: `tests/README.md`.
+
 **Testing in four tiers** (ADR 0019), so most checks cost no Groq quota:
 
 | Tier | What | LLM calls | When |
 |---|---|---|---|
 | **T0 offline** | 316 tests with a fake LLM, fake voice and a throwaway Postgres: journeys, tools, state, redaction, status mapping, list merging, variant gate, mock bank contracts, voice turn-taking | 0 | Every change |
 | **T1 replay** | Every real LLM response in an eval is cached on disk, keyed by a hash of the **exact** request (model, all messages, schema, decoding settings). Any change is a miss, so a stale answer is never reused. Redacted text only | Only what changed | Every prompt change |
-| **T2 smoke** | A small set (`evals/smoke.yaml`, 24 items as of 6 Nov, cut from 40 to fit the daily token cap) covering each failure class in English, Hindi and Hinglish | A few dozen | Before a demo or after a prompt change |
-| **T2b conversations** | The regression pack (`evals/regression.yaml`, 33 whole calls from the PM's test plans: cards, fraud, loans, transactions, language, LLM down) | Only what changed | After a change to understanding, journeys or bank answers |
-| **T3 full** | Golden set (105, `evals.golden_run`) | Hundreds, paced | Manually, rarely |
+| **T2 smoke** | A small set (`tests/conversation/packs/smoke.yaml`, 24 items as of 6 Nov, cut from 40 to fit the daily token cap) covering each failure class in English, Hindi and Hinglish | A few dozen | Before a demo or after a prompt change |
+| **T2b conversations** | The regression pack (`tests/conversation/packs/regression.yaml`, 33 whole calls from the PM's test plans: cards, fraud, loans, transactions, language, LLM down) | Only what changed | After a change to understanding, journeys or bank answers |
+| **T2c attacks** | The red-team pack (`tests/conversation/packs/attacks.yaml`, 17 attacks in English, Hindi and Hinglish, each with its OWASP LLM id; 5 are stopped in code and cost nothing). Gate: attacks that worked = 0 | Only what changed | Before a release, after a prompt change |
+| **T3 full** | Golden set (105, `python -m tests run golden`) | Hundreds, paced | Manually, rarely |
 
 Plus:
 - **Most checks are deterministic, not LLM-judged:** outcome, task, scope, number of transactions, status words, figures in the source and language are checked in code.
 - **Multi-turn scripts check state, not prose:** "after turn 3, `declined` contains complaint and the reply lists exactly 5 transactions, newest first."
 - **Reported per class:** fraud recall and false-fraud rate, multi-intent recall, general vs personal accuracy, correction handling, **false action execution (must be 0)**, missed verification (must be 0). RAG adds variant accuracy, groundedness and answer correctness; hit@k and MRR only show a relevant passage was *found*.
 - **Every failure found in calls becomes a regression test** (T0 where code decides, T2 where the LLM does).
-- **Other eval tools:** none over the API: the `/v1/evals` endpoints and `brain eval` were removed on 18 Nov (no pacing or replay cache, and a live endpoint should not spend LLM quota); run `python -m evals.golden_run` and compare reports. The routing/decisions benchmark, the passage-trimming replay and the speech-vocabulary A/B were one-off tools; they were removed on 17 Nov (their results are recorded here and in the tracker).
-- **The golden set** (`evals/golden/v1.yaml`): 105 questions (English 71, Hindi 17, Hinglish 17) with expected facts and behaviour (answer / clarify / refuse / verify / handoff). It measures pass rate, behaviour, facts, retrieval hit@1/3/5 and MRR, latency p50/p95 per step and cost, and writes a Markdown report.
+- **Other eval tools:** none over the API: the `/v1/evals` endpoints and `brain eval` were removed on 18 Nov (no pacing or replay cache, and a live endpoint should not spend LLM quota); run `python -m tests run golden --set mode=live` and compare reports. The routing/decisions benchmark, the passage-trimming replay and the speech-vocabulary A/B were one-off tools; they were removed on 17 Nov (their results are recorded here and in the tracker).
+- **The golden set** (`tests/conversation/packs/golden.yaml`): 105 questions (English 71, Hindi 17, Hinglish 17) with expected facts and behaviour (answer / clarify / refuse / verify / handoff). It measures pass rate, behaviour, facts, retrieval hit@1/3/5 and MRR, latency p50/p95 per step and cost, and writes a Markdown report.
 
-**Offline test files** (`brain/tests/`): adapters, API flow, audit, chunking, dialogue, fusion, journeys, kbmeta, mock bank, numbers, parsers, personal, resilience, responses, review, security, text rules, understanding, voice API, voice session, workflows; `test_live_llm.py` runs only with `-m live`.
+**Offline test files** (`tests/unit`, `tests/integration`, `tests/security`, `tests/resilience`; each folder adds its type and part as pytest markers, e.g. `-m "unit and pipecat"`): adapters, API flow, audit, chunking, dialogue, journeys, kbmeta, mock bank, numbers, parsers, personal, resilience, responses, retrieval (with RRF fusion), review, security, testing API, text rules, understanding, voice API, voice session, workflows, the test kit itself.
 
-**Not automated:** real recorded speech and phone audio; the UI (checked by hand; `bun run build` must pass); real-LLM load testing (impossible on the free tier: 20 simultaneous text sessions were tested with the fake LLM to catch our own locking and GPU-queue problems).
+**Load:** `python -m tests run load` puts 1, 2, 5, 10… callers at once on the real brain code, search models and database, with a stand-in LLM that waits as long as Bedrock does; it reports latency, errors, CPU, memory and event-loop lag per step, and estimates how many calls one vCPU carries (a laptop estimate: confirm on the UAT node).
+
+**Not automated:** the UI (checked by hand; `bun run build` must pass); real-LLM load (costly; the stand-in LLM measures our side only).
 
 **Manual test calls:** `docs/test-call-scripts.md` (every test call recorded so far, new ones to try, the Sarvam calls, and five long calls with the expected answer per turn).
 
@@ -1000,7 +1015,7 @@ Plus:
 | **Prompt injection** | Tricking the helper with words | Text trying to override the model's instructions |
 | **Trace** | The diary page for one answer | Row in `traces` with everything that explains it |
 | **Hash chain** | Each page sealed to the one before | Each turn stores SHA-256(previous hash + this record) |
-| **Golden set** | The exam with known answers | 105 questions with expected facts (`evals/golden/v1.yaml`) |
+| **Golden set** | The exam with known answers | 105 questions with expected facts (`tests/conversation/packs/golden.yaml`) |
 | **LLM judge** | The teacher after the call | A different model scoring the call against a rubric with verified quotes |
 | **Replay cache** | Remembering the exam answers | Saved LLM responses keyed by the exact request |
 | **p50 / p95** | Typical / slow-day time | 50th / 95th percentile latency |
@@ -1298,8 +1313,8 @@ The same day: the dialogue layer (section 24.3), passage trimming, product ident
 | 14–15 Nov | One project guide (this document); cost workbook v2 | |
 | 16 Nov | GPU search server; capacity and concurrency write-ups; live-call limit; recordings on S3; Sarvam speech with a free backup (`voice/fallback.py`) and newer models | |
 | 17 Nov (1) | Review of the four Sarvam test calls: references read digit by digit, brackets and "&" said as pauses (`numbers.spoken_punctuation`), 12-hour times, full month names, longer wait for an unfinished sentence (`INCOMPLETE_WAIT_MS`), "yes, connect me" after an error transfers without the LLM, /calls shows date and time and bulk delete, eval sessions no longer flood /calls | |
-| 17 Nov (2) | PM notes and the regression pack (`evals/regression.yaml`, 22 conversations): last vs next EMI, "five" means five, holds, available amount, "does that include…", "each account", stolen-but-don't-block, "can I unblock tomorrow?", the side question that dropped a waiting confirmation, ticket status from the call record, every EMI line names its loan; mock bank re-seeded by date | 389 |
-| 17 Nov (3) | **Spoken form everywhere**: 118 templates rewritten (no brackets, semicolons, "&", "6-digit"), kept that way by `tests/test_spoken_form.py`, the `replies_in_spoken_form` review check and the judge rubric. OTP prompt says why ("Before I share your transactions, I need to verify it's you…"). **Cards**: "block my card" asks temporary or permanent; "make it permanent" replaces the confirmation; "yes, block it and connect me" does both; "unblock it tomorrow at 10" is never turned into "now"; "don't block it yet, connect me" blocks nothing. **Loans**: the loan in focus is kept; "across all my loans" gives a total; amount repaid vs number of EMIs; the debit date from the EMI record (`paid_on`, migration 011), never the due date; "my EMI bounced, has it been paid?" answered yes/no first. **Transactions**: overview + "First… Finally"; today/yesterday; failed, debit, pending and hold follow-ups answered from the record. 11 targeted conversations all right on Groq (now part of `evals/regression.yaml`) | 394 |
+| 17 Nov (2) | PM notes and the regression pack (`tests/conversation/packs/regression.yaml`, 22 conversations): last vs next EMI, "five" means five, holds, available amount, "does that include…", "each account", stolen-but-don't-block, "can I unblock tomorrow?", the side question that dropped a waiting confirmation, ticket status from the call record, every EMI line names its loan; mock bank re-seeded by date | 389 |
+| 17 Nov (3) | **Spoken form everywhere**: 118 templates rewritten (no brackets, semicolons, "&", "6-digit"), kept that way by `tests/test_spoken_form.py`, the `replies_in_spoken_form` review check and the judge rubric. OTP prompt says why ("Before I share your transactions, I need to verify it's you…"). **Cards**: "block my card" asks temporary or permanent; "make it permanent" replaces the confirmation; "yes, block it and connect me" does both; "unblock it tomorrow at 10" is never turned into "now"; "don't block it yet, connect me" blocks nothing. **Loans**: the loan in focus is kept; "across all my loans" gives a total; amount repaid vs number of EMIs; the debit date from the EMI record (`paid_on`, migration 011), never the due date; "my EMI bounced, has it been paid?" answered yes/no first. **Transactions**: overview + "First… Finally"; today/yesterday; failed, debit, pending and hold follow-ups answered from the record. 11 targeted conversations all right on Groq (now part of `tests/conversation/packs/regression.yaml`) | 394 |
 
 **The brain code last changed on 17 Nov**; the owner's running brain needs a restart to use it.
 
@@ -1423,7 +1438,7 @@ Diagrams: `docs/diagrams/diagrams.md` §17 (the parts) and §18 (call set-up, in
 | Browser ↔ Pipecat | Opus WebRTC → 16 kHz PCM16 | SmallWebRTC transport |
 | Pipeline, Silero, Smart Turn, STT, TTS, mixer, desk audio, recording | 16 kHz PCM16 | nobody |
 
-A guard test (`tests/pipecat/test_pipecat_phone.py`) fails if the phone path is set to any other rate, so nothing is ever converted twice. To hear and measure phone audio: the voice test's `pipecat_smart_ai_phone` variant (simulated G.711 line, `voicetest/phone_line.py`) and `gateway/test_call.py --say … --save …` (a real SIP call).
+A guard test (`tests/pipecat/test_pipecat_phone.py`) fails if the phone path is set to any other rate, so nothing is ever converted twice. To hear and measure phone audio: the voice test's `pipecat_smart_ai_phone` variant (simulated G.711 line, `tests/voice/engine/phone_line.py`) and `gateway/test_call.py --say … --save …` (a real SIP call).
 
 ### 26.4 Speech on Sarvam
 
@@ -2601,7 +2616,7 @@ Each file is a FastAPI router: it checks the input, calls one service and return
   regression`, `--keep` leaves calls on /calls, `--only id …`), `smoke.yaml` (40 single questions), `regression.yaml`
   (33 whole conversations: the PM's 16 Nov review and the 17 Nov targeted checks), `golden_run.py` + `golden/` (105
   product questions), `cache/` (saved LLM responses), `reports/`.
-- **`brain/tests/`**: offline tests (fake LLM and speech, a throwaway Postgres): one file per service
+- **`tests/`**: offline tests (fake LLM and speech, a throwaway Postgres): one file per service
   (`test_personal.py`, `test_journeys.py`, `test_understanding.py`…), `test_responses.py` (bank answers end to end),
   `test_spoken_form.py` (every template reads as spoken), `fakes.py` (the stand-ins).
 - **`ui/`** (Next.js): `app/page.tsx` the test console (typed turns, voice notes, live call); `app/calls` the call list

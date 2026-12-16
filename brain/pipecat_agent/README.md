@@ -42,8 +42,8 @@ transport in (+ noise filter: none | RNNoise | Hush | Krisp)
 | `pipecat_agent/hush.py` | Hush (Weya AI) noise and background-voice filter, via its native library (needs security review) |
 | `pipecat_agent/logs.py` | Loguru with redaction: numbers of 4+ digits and e-mails are masked in every line |
 | `pipecat_agent/testing.py` | Offline kit: bench transport, scripted STT, tone TTS, fake brain link |
-| `brain/tests/pipecat/` | Call-behaviour tests on the real pipeline, phone calls, unit tests, and the engine served by the brain (run with the brain's tests) |
-| `brain/pipecat_bench/` | The side-by-side bench, the live end-to-end driver, the filter tests |
+| `tests/integration/pipecat/` | Call-behaviour tests on the real pipeline, phone calls, unit tests, and the engine served by the brain (run with the brain's tests) |
+| `tests/voice/turntaking/` | The side-by-side bench, the live end-to-end driver, the filter tests |
 
 ## Run it
 
@@ -117,8 +117,8 @@ Both engines run side by side against one brain. Nothing in the brain's logic kn
 | **Pipecat by default, ours as the fallback** (the default) | `VOICE_ENGINE=pipecat` in `brain/.env`. The Test console's live call goes through this engine (same session, keypad, desk hand-off and audit); if the service isn't reachable the call uses the built-in engine and says so. The "Live" badge shows which engine carries the call |
 | **Back to our own engine** | `VOICE_ENGINE=builtin` in `brain/.env` and restart the brain. Nothing else changes; the console's **Voice** menu can still pick Pipecat for one call |
 | Use both (compare) | Run the brain and the UI. The console's **Voice** menu picks the engine per call; `voicetest/` plays the same calls into both |
-| **Only Pipecat** | Set `VOICE_ENABLED=false` in `brain/.env` (the built-in voice routes and audio libraries are not loaded; the link still works). To delete the code too: remove `brain/app/voice/`, `brain/app/api/voice.py`, the `/` page's live-call and voice-note parts and `ui/lib/live-call.ts`, `mic.ts`, `worklets.ts`, `echo-safe-output.ts`; remove `brain/tests/test_voice_session.py`, `test_voice_api.py`. The desk, the audit and the link do not import `app/voice/` (the live-call registry is in `app/services/live_calls.py`). `pipecat/tests/test_parts.py` skips its "same rules" check when the brain's copy is gone |
-| **Only the built-in engine** | `VOICE_ENGINE=builtin`; to remove it entirely, delete `brain/pipecat_agent/`, `_include_pipecat` in `brain/app/main.py`, `brain/tests/pipecat/`, `ui/lib/pipecat-call.ts` and the console's Pipecat branch in `ui/app/page.tsx`. Optionally remove `brain/app/api/voice_link.py`, its two lines in `brain/app/main.py` and `brain/tests/test_voice_link.py` (harmless to keep: nothing connects to it) |
+| **Only Pipecat** | Set `VOICE_ENABLED=false` in `brain/.env` (the built-in voice routes and audio libraries are not loaded; the link still works). To delete the code too: remove `brain/app/voice/`, `brain/app/api/voice.py`, the `/` page's live-call and voice-note parts and `ui/lib/live-call.ts`, `mic.ts`, `worklets.ts`, `echo-safe-output.ts`; remove `tests/test_voice_session.py`, `test_voice_api.py`. The desk, the audit and the link do not import `app/voice/` (the live-call registry is in `app/services/live_calls.py`). `pipecat/tests/test_parts.py` skips its "same rules" check when the brain's copy is gone |
+| **Only the built-in engine** | `VOICE_ENGINE=builtin`; to remove it entirely, delete `brain/pipecat_agent/`, `_include_pipecat` in `brain/app/main.py`, `tests/integration/pipecat/`, `ui/lib/pipecat-call.ts` and the console's Pipecat branch in `ui/app/page.tsx`. Optionally remove `brain/app/api/voice_link.py`, its two lines in `brain/app/main.py` and `tests/test_voice_link.py` (harmless to keep: nothing connects to it) |
 
 ## Tests and the bench
 

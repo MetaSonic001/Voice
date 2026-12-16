@@ -513,3 +513,49 @@ export const voicetest = {
     return res.blob();
   },
 };
+
+// ── Testing page (ADR 0039): suites, runs, results, history, drafts (brain /v1/testing) ──
+export type TsOption = { key: string; type: "choice" | "text" | "int" | "bool"; label: string; choices?: string[];
+  default?: string | number | boolean; min?: number; max?: number };
+export type TsSuite = { id: string; title: string; group: string; cost: "free" | "replay" | "live"; what: string; path?: string;
+  options?: TsOption[] };
+export type TsInfo = { runner: "off" | "local" | "queue"; suites: TsSuite[]; tests_found: boolean; catalogue_built: string | null };
+export type TsStatus = "queued" | "running" | "passed" | "failed" | "error" | "cancelled";
+export type TsGate = { name: string; value: unknown; target: string; ok: boolean; note?: string };
+export type TsRun = { id: string; suite: string; title: string; status: TsStatus; params?: Record<string, unknown>; trigger?: string;
+  created?: string; started?: string; finished?: string | null; host?: string; error?: string; paid?: boolean;
+  progress?: { done: number; total: number | null; current: string };
+  summary?: { passed?: number; failed?: number; skipped?: number; error?: number; total?: number; seconds?: number };
+  gates?: TsGate[]; metrics?: Record<string, unknown>; cost?: Record<string, unknown>;
+  links?: { voicetest_tag?: string }; git?: { commit?: string; dirty?: boolean }; legacy?: boolean };
+export type TsItem = { id: string; name: string; group: string; status: "passed" | "failed" | "skipped" | "error";
+  duration_ms: number | null; message: string; details?: Record<string, unknown> };
+export type TsRunFull = TsRun & { items: TsItem[] };
+export type TsTest = { id: string; name: string; group: string; doc?: string; file_doc?: string; tags?: string[];
+  caller?: string | null; turns?: Record<string, unknown>[] };
+export type TsCatalogue = { built: string | null; suites: Record<string, { count: number; tests: TsTest[] }> };
+export type TsHistory = { run: string; status: string; duration_ms: number | null; created?: string; commit?: string; message: string }[];
+export type TsDraftTurn = { say: string; outcome: string[]; has?: string[]; has_any?: string[]; lacks?: string[];
+  max_words?: number; first_kind?: string };
+export type TsDraft = { id: string; cls?: string; caller: string | null; tags?: string[]; turns: TsDraftTurn[]; note?: string; added?: string };
+
+export const testing = {
+  info: () => call<TsInfo>("/v1/testing", { headers: headers(false) }),
+  catalogue: () => call<TsCatalogue>("/v1/testing/catalogue", { headers: headers(false) }),
+  refreshCatalogue: () => post<{ refreshing: boolean }>("/v1/testing/catalogue/refresh", {}),
+  runs: (suite?: string) => call<TsRun[]>(`/v1/testing/runs${suite ? `?suite=${encodeURIComponent(suite)}` : ""}`, { headers: headers(false) }),
+  run: (id: string) => call<TsRunFull>(`/v1/testing/runs/${encodeURIComponent(id)}`, { headers: headers(false) }),
+  log: async (id: string) => {
+    const res = await fetch(`${API}/v1/testing/runs/${encodeURIComponent(id)}/log`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.text();
+  },
+  start: (suite: string, params: Record<string, unknown>, confirm_cost = false) =>
+    post<TsRun>("/v1/testing/runs", { suite, params, confirm_cost }),
+  cancel: (id: string) => post<TsRun>(`/v1/testing/runs/${encodeURIComponent(id)}/cancel`, {}),
+  history: (suite: string, item: string) =>
+    call<TsHistory>(`/v1/testing/history?suite=${encodeURIComponent(suite)}&item=${encodeURIComponent(item)}`, { headers: headers(false) }),
+  drafts: () => call<TsDraft[]>("/v1/testing/drafts", { headers: headers(false) }),
+  saveDraft: (d: TsDraft) => post<TsDraft>("/v1/testing/drafts", d),
+  deleteDraft: (id: string) => send<{ deleted: string }>("DELETE", `/v1/testing/drafts/${encodeURIComponent(id)}`),
+};

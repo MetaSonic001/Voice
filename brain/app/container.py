@@ -378,8 +378,8 @@ def build(settings: Settings, *, start_worker: bool = True, overrides: dict | No
         releases.load()
     except Exception:
         logger.exception("content releases not loaded: using brain/content as shipped")
-    evals = EvalRunner(db, conversation, traces, settings, golden_dir or ROOT / "evals" / "golden",
-                       reports_dir or ROOT / "evals" / "reports")
+    evals = EvalRunner(db, conversation, traces, settings, golden_dir or settings.test_packs_dir,
+                       reports_dir or settings.data_dir / "testruns" / "golden-reports")
     if settings.policy_pack and start_worker:
         _load_policy_pack(documents)
     if start_worker:

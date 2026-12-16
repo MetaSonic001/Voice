@@ -11,7 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import auth, calls, content, conversation, desk, documents, ops, voicetest
+from app.api import auth, calls, content, conversation, desk, documents, ops, testing, voicetest
 from app.config import get_settings
 from app.container import Container, build
 from app.logs import log, request_id, setup_logging
@@ -89,7 +89,7 @@ def create_app(container: Container | None = None) -> FastAPI:
 
     # Every API route is under /api (/api/v1/...), so one load balancer rule (/api/*) sends the API to the brain and
     # everything else to the UI. Health checks and metrics stay at the root: probes reach the pod directly.
-    for module in (documents, conversation, auth, calls, desk, content, voicetest):
+    for module in (documents, conversation, auth, calls, desk, content, voicetest, testing):
         app.include_router(module.router, prefix=API_PREFIX)
     app.include_router(ops.api_router, prefix=API_PREFIX)
     app.include_router(ops.router)

@@ -167,15 +167,15 @@ curl -X POST localhost:8000/api/v1/auth/verify -H "content-type: application/jso
 
 ### 5. Check accuracy (evaluations)
 ```bash
-python -m evals.golden_run        # runs evals/golden/v1.yaml (105 questions), paced and replay-cached; prints the summary
-python -m evals.golden_run mine   # another set: evals/golden/mine.yaml
+python -m tests run golden --set mode=live        # runs tests/conversation/packs/golden.yaml (105 questions), paced and replay-cached; prints the summary
+python -m tests run golden --set mode=live mine   # another set: evals/golden/mine.yaml
 ```
 - **Where results go:** a Markdown report in `evals/reports/` (the path is printed at the end).
 - **Not over the API:** the `/api/v1/evals` endpoints and `brain eval` were removed on 18 Nov 2026. They had no pacing or replay cache, so one run could use up the day's Groq requests, and a live endpoint that spends LLM quota does not belong in the deployed app.
 - **What it shows:** pass rate, correct outcome, correct facts, retrieval hit@1/3/5 and MRR, answers blocked by the figure check, latency per step (p50/p95), and cost per question. These are broken down **by language** and **by expected behaviour**.
 - **Failures:** every failure is listed with its trace link.
 - **Comparing configurations:** change a model or setting in `.env`, run again, and compare the two reports.
-- **Adding questions:** edit `evals/golden/v1.yaml`, or add a new file and pass its name to `evals.golden_run`. The format is documented at the top of `app/services/evals.py`.
+- **Adding questions:** edit `tests/conversation/packs/golden.yaml`, or add a new file and pass its name to `evals.golden_run`. The format is documented at the top of `app/services/evals.py`.
 
 ### 6. Logs, traces and metrics
 - **Logs:** the console shows one readable line per event (`LOG_CONSOLE=json` for JSON on stdout in production). `logs/app.jsonl` has the same events as JSON lines (request, turn, ingestion, job, eval), with `request_id`/`trace_id`, rotated at 10 MB × 5. Long digit runs and API keys are masked.
@@ -303,9 +303,9 @@ The same AI agent handles every call; what changes is what it may do and who it 
 ### 10. Tests
 ```bash
 python -m pytest                 # 432 tests: fake models/voice + their own Postgres, ~100 s, no network, no LLM calls (T0)
-python -m evals.smoke  # T2: 24 items on the real LLM, deterministic checks, per-class report, replay-cached
-python -m evals.smoke --pack regression --keep  # whole conversations from the PM's test plans (33), kept on /calls
-python -m evals.golden_run  # T3, rarely: the 105-question golden set (paced; about an hour the first time)
+python -m tests run conversation --set mode=live  # T2: 24 items on the real LLM, deterministic checks, per-class report, replay-cached
+python -m tests run conversation --set pack=regression --set mode=live --set keep_calls=true  # whole conversations from the PM's test plans (33), kept on /calls
+python -m tests run golden --set mode=live  # T3, rarely: the 105-question golden set (paced; about an hour the first time)
 python -m app.cli clean-slate [--yes]   # delete every recorded call, ticket and handoff; the KB is kept; the mock bank is re-seeded
 ```
 
@@ -317,9 +317,9 @@ python -m app.cli clean-slate [--yes]   # delete every recorded call, ticket and
   the company laptop set `TEST_DATABASE_URL`.
 
 **Eval tiers (`reference/PROJECT-GUIDE.md` §20).** T0 = the offline tests (every change). T1 = a replay cache: with `LLM_REPLAY_DIR` set (the
-smoke runner does this, into `evals/cache/`), each real LLM response is stored keyed by the exact request (model, prompts,
+smoke runner does this, into `tests/conversation/cache/`), each real LLM response is stored keyed by the exact request (model, prompts,
 schema, limits), so re-running an unchanged item makes no Groq request and a changed prompt is always a miss. T2 = the 24-item
-smoke set (`evals/smoke.yaml`) and the regression pack (`evals/regression.yaml`). T3 = the golden set. The post-call judge uses a different model (`JUDGE_MODEL`) so its
+smoke set (`tests/conversation/packs/smoke.yaml`) and the regression pack (`tests/conversation/packs/regression.yaml`). T3 = the golden set. The post-call judge uses a different model (`JUDGE_MODEL`) so its
 quota is separate from the agent's.
 
 **Phase 4 behaviour covered by tests:** several requests in one sentence and a "no" that doesn't cancel the next request

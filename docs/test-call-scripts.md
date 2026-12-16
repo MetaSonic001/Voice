@@ -365,7 +365,7 @@ and no made-up figures.
 
 Eight short calls. Each line is something that was wrong on 16-17 Nov; "Expect" is what it says now. Type or say them;
 type the code from the simulated SMS when asked. The same conversations run automatically with
-`python -m evals.smoke --pack regression --keep --only <id>` (ids in brackets).
+`python -m tests run conversation --set pack=regression --set mode=live --set keep_calls=true --only <id>` (ids in brackets).
 
 **In every call, also check:** the screen text has no brackets, semicolons or "6-digit"; the code prompt says why
 ("Before I share your …, I need to verify it's you. I've sent an OTP …"); Hindi sentences say "4512 वाले अकाउंट", not

@@ -188,7 +188,8 @@ class EvalRunner:
                          (run_id, path.name, json.dumps(self.config_snapshot())))
         return run_id
 
-    async def run(self, run_id: str, golden: str, only: list[str] | None = None) -> dict:
+    async def run(self, run_id: str, golden: str, only: list[str] | None = None, on_item=None) -> dict:
+        """on_item(item, row), if given, is called after each question (the test runner records it; tests/conversation)."""
         path = self.golden_dir / f"{golden}.yaml"
         items = load_golden(path)
         if only:
@@ -206,6 +207,8 @@ class EvalRunner:
                 row = score_item(item, reply, trace["data"] if trace else {})
                 row["_has_sources"] = bool(item.get("sources"))
                 results.append(row)
+                if on_item:
+                    on_item(item, row)
                 log(logger, "eval item", run_id=run_id, id=item["id"], passed=row["passed"], outcome=reply.outcome)
             metrics = summarize(results)
             metrics["duration_s"] = round(time.perf_counter() - started, 1)
