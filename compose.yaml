@@ -17,8 +17,11 @@
 #
 # The same database serves both ways of running: the brain in Docker reaches it as db:5432, the brain run normally
 # (python app.py) as 127.0.0.1:5433 (DATABASE_URL in brain/.env). Run one brain at a time: both use port 8000.
-# Both share brain/data (uploaded files, recordings and their key, call records) and brain/models (the search models,
-# not copied into the image), so either one sees the same knowledge base, calls and recordings.
+# Both share brain/data (uploaded files, recordings and their key, call records), so either one sees the same knowledge
+# base, calls and recordings. The models (brain/models, utils/pii_guard_v1) are copied once into Docker volumes by the
+# "models" service: read from the Windows folder they load at 80 MB/s (bge-m3: 30 s per start, office laptop, 18 Dec).
+# After changing a model there, `docker compose up -d` copies the newer files; to drop removed ones:
+#   docker compose down; docker volume rm au-voice_models au-voice_pii_guard
 
 name: au-voice
 
@@ -39,6 +42,15 @@ services:
       timeout: 3s
       retries: 20
     restart: unless-stopped
+
+  models:  # one-shot: copies the models from the Windows folders into Docker volumes, then exits (newer files only)
+    image: pgvector/pgvector:0.8.0-pg16  # any small Linux image with cp; this one is already here for the database
+    command: ["sh", "-c", "cp -au /src/models/. /models/ && cp -au /src/pii_guard/. /pii_guard/"]
+    volumes:
+      - ./brain/models:/src/models:ro
+      - ./utils/pii_guard_v1:/src/pii_guard:ro
+      - models:/models
+      - pii_guard:/pii_guard
 
   brain:
     build:
@@ -69,16 +81,18 @@ services:
     # Windows, so the connection relies on the browser reaching it back through Docker's NAT, which works with the
     # microphone allowed (brain/pipecat_agent/README.md "Docker").
     volumes:
-      - ./brain/models:/app/models:ro
+      - models:/app/models:ro   # brain/models, copied by the "models" service
       - ./brain/data:/app/data
       - ./brain/app:/app/app:ro
       - ./brain/pipecat_agent:/app/pipecat_agent:ro
       - ./brain/content:/app/content:ro
-      - ./utils/pii_guard_v1:/utils/pii_guard_v1:ro   # PII_GUARD=true: the guard and its model (models/chitragupta)
+      - pii_guard:/utils/pii_guard_v1:ro   # PII_GUARD=true: the guard and its model (utils/pii_guard_v1, copied)
       - ./tests:/tests:ro   # the Testing page's suite list and catalogue (TEST_RUNNER=queue: the tester service runs them)
     depends_on:
       db:
         condition: service_healthy
+      models:
+        condition: service_completed_successfully
     healthcheck:  # ready = database, models and content loaded (the voice test waits for this before calling)
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"]
       interval: 10s
@@ -136,6 +150,8 @@ services:
 
 volumes:
   pgdata:
+  models:      # brain/models, copied by the "models" service
+  pii_guard:   # utils/pii_guard_v1, copied by the "models" service
   ui_node_modules:
   ui_next:
 

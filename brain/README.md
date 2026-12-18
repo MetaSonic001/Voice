@@ -73,8 +73,9 @@ Three ways to run the same code. All of them use Postgres with pgvector; the fir
 ### Everything in Docker (way B)
 
 - `docker compose up -d --build` (the first build takes several minutes). UI http://localhost:3000, API http://localhost:8000/api.
-- It reads `brain/.env`, mounts `brain/models` and `brain/data` (so nothing is downloaded twice), and talks to the same
-  database as way A.
+- It reads `brain/.env`, mounts `brain/data`, and talks to the same database as way A. The models (`brain/models`,
+  `utils/pii_guard_v1`) are copied once into Docker volumes by the one-shot `models` service, because reading them from
+  the Windows folder is slow (80 MB/s: 30 s for bge-m3 on every start). Each `up` copies only newer files.
 - **GPU:** the default runs on the CPU, with the reranker off. On a laptop with an NVIDIA GPU, run
   `docker compose -f compose.yaml -f compose.gpu.yaml up -d --build` instead.
 - Run one brain at a time, since both use port 8000: `docker compose stop brain` before `python app.py`.

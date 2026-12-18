@@ -110,13 +110,25 @@ def create_app(container: Container | None = None) -> FastAPI:
     return app
 
 
+def _warm_once(c: Container) -> bool:
+    """One keep-warm round: the search model when it has been idle (Retriever.keep_warm) and, at the same moment, the
+    PII model, which runs before every LLM call (an idle office laptop: 2.0-2.3 s on the first turn after idle, vs
+    0.04-0.36 s warm, 18 Dec). A fixed text with no personal data. True if it ran."""
+    if not c.retriever.keep_warm():
+        return False
+    masker = getattr(c.conversation, "masker", None)
+    if masker is not None:
+        masker.mask("warm up")
+    return True
+
+
 async def _keep_search_warm(c: Container) -> None:
-    """EMBED_KEEP_WARM_S: wake the search model now and then while nobody is asking (see Retriever.keep_warm)."""
+    """EMBED_KEEP_WARM_S: wake the search and PII models now and then while nobody is asking (_warm_once)."""
     every = max(10, c.settings.embed_keep_warm_s // 2)
     while True:
         await asyncio.sleep(every)
         try:
-            await asyncio.to_thread(c.retriever.keep_warm)
+            await asyncio.to_thread(_warm_once, c)
         except Exception:  # noqa: BLE001 - a warm-up must never take the brain down
             logger.warning("search keep-warm failed", exc_info=True)
 
