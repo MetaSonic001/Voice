@@ -68,6 +68,7 @@ class Settings(BaseModel):
     # timings: the brain's names and defaults
     audio_rate: int = 16000
     vad_start_ms: int = 200
+    stt_preroll_ms: int = 600  # Sarvam realtime: audio kept from before Silero's "speech started" (stt.py); 0 = off
     end_silence_ms: int = 700
     incomplete_wait_ms: int = 2500
     # off | llm: the brain's understanding call also says whether the caller finished (no extra LLM call). llm since 13 Dec
@@ -111,7 +112,7 @@ _FIELDS = {
     "incomplete_rule": "PIPECAT_INCOMPLETE_RULE", "smart_turn_stop_ms": "PIPECAT_SMART_TURN_STOP_MS", "hush_lib_path": "PIPECAT_HUSH_LIB", "hush_model_path": "PIPECAT_HUSH_MODEL",
     "sarvam_stt_stream": ("PIPECAT_SARVAM_STREAM", "SARVAM_STT_STREAM"), "log_level": "PIPECAT_LOG_LEVEL",
     "sarvam_vad_silence_ms": "PIPECAT_SARVAM_SILENCE_MS", "sarvam_vad_threshold": "PIPECAT_SARVAM_THRESHOLD",
-    "phone_language": "PIPECAT_PHONE_LANGUAGE", "phone_room_prefix": "PIPECAT_PHONE_ROOM_PREFIX",
+    "phone_language": "PIPECAT_PHONE_LANGUAGE", "stt_preroll_ms": "PIPECAT_STT_PREROLL_MS", "phone_room_prefix": "PIPECAT_PHONE_ROOM_PREFIX",
 }
 
 

@@ -25,7 +25,7 @@ def hold_music(rate: int = 16000, amplitude: int = 2200) -> bytes:
     return (pcm / np.max(np.abs(pcm)) * amplitude).astype(np.int16).tobytes()
 
 
-BASE = ("AU Small Finance Bank. FD, RD, Zenith+, Ananta, Laksya, BSBDA, Royale, Vikaas, Kisan, Swadesh, "
+BASE = ("AU Small Finance Bank. FD, RD, Zenith+, Zenith Plus, Ananta, Laksya, BSBDA, Royale, Vikaas, Kisan, Swadesh, "
         "SMARTLoan, Xpress Loan, senior citizen, minimum balance, interest rate.")
 EXTENDED = (BASE + " UPI, NEFT, IMPS, RTGS, EMI, KYC, OTP, ATM, debit card, credit card, Digital, Value, Platinum, Kids, Women, "
             "foreclosure, premature withdrawal, fixed deposit, savings account, AU 0101 app, block my card, balance, transaction.")

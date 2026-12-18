@@ -57,8 +57,10 @@ def make_stt(s: Settings):
                                     keyterms=terms_for(s.stt_vocabulary)[:50], sample_rate=s.audio_rate)
     from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
 
-    return SarvamRealtimeSTTService(
-        api_key=s.sarvam_api_key.get_secret_value(), sample_rate=s.audio_rate,
+    from pipecat_agent.stt import PrerollSarvamSTT
+
+    return PrerollSarvamSTT(
+        preroll_ms=s.stt_preroll_ms, api_key=s.sarvam_api_key.get_secret_value(), sample_rate=s.audio_rate,
         endpointing="vad" if s.turn_mode == "sarvam_vad" else "manual",
         keyterms=terms_for(s.stt_vocabulary)[:50], should_interrupt=s.barge_in == "pipecat",
         settings=SarvamRealtimeSTTService.Settings(model=s.sarvam_stt_model, language=None, mode=s.sarvam_stt_mode,
@@ -172,7 +174,7 @@ def build(transport, s: Settings, link, ready: dict, mixer, *, stt=None, tts=Non
     language = ready.get("language", "hi")
     stt = stt or make_stt(s)
     tts = tts or make_tts(s, language)
-    streaming = type(stt).__name__ == "SarvamRealtimeSTTService"
+    streaming = type(stt).__name__ in ("SarvamRealtimeSTTService", "PrerollSarvamSTT")
     turn_taker = TurnTaker(link=link, mixer=mixer, settings=s, vad_stop_secs=VAD_STOP_SECS,
                            tts_switch=switch if switch is not None else tts_switch(s), barge_mode=s.barge_in,
                            streaming_stt=streaming, greeting=ready.get("greeting"), session_id=ready.get("session_id", ""))
