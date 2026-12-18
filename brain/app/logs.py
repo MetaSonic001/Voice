@@ -19,9 +19,24 @@ def mask(text: str) -> str:
     return redact(text)
 
 
+def _masked(value):
+    """Text is masked; numbers (timings, sizes, counts, token totals) are measurements and are kept as they are.
+    Until 18 Dec the whole dict was masked as one JSON string, so a 9+ digit value or a hex hash with a digit run
+    lost its digits ("dffe[number]e1"). Personal identifiers are never logged as numbers: they are text (masked)."""
+    if isinstance(value, dict):
+        return {str(k): _masked(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_masked(v) for v in value]
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return mask(str(value))
+
+
 def _data(record: logging.LogRecord) -> dict | None:
     extra = getattr(record, "data", None)
-    return json.loads(mask(json.dumps(extra, default=str))) if extra else None
+    if not extra:
+        return None
+    return _masked(extra) if isinstance(extra, dict) else {"value": _masked(extra)}
 
 
 class JsonFormatter(logging.Formatter):

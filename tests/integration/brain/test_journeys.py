@@ -80,6 +80,15 @@ def test_which_card_reads_names_negation_and_lets_a_new_request_through(client):
     picked = _ask(client, sid, "Laksya")
     assert picked["outcome"] == "confirm" and "2208" in picked["answer"]
 
+    # call b7f369eb (18 Dec): "पहली card" (the first card) was asked again; "card" is feminine in Hindi
+    for said, last4 in (("पहली card.", "6712"), ("dusri wali", "2208"), ("the last one", "2208")):
+        sid, _ = _verified(client, RAVI, "block my card")
+        _ask(client, sid, "temporarily")
+        listed = _ask(client, sid, "credit wala")
+        assert listed["answer"].index("6712") < listed["answer"].index("2208"), listed  # read out in this order
+        picked = _ask(client, sid, said)
+        assert picked["outcome"] == "confirm" and last4 in picked["answer"], (said, picked)
+
     sid, _ = _verified(client, RAVI, "block my card")
     _ask(client, sid, "temporarily")
     moved_on = _ask(client, sid, "actually leave that, tell me the interest rate on a credit card loan please")

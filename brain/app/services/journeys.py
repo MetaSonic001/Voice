@@ -19,6 +19,7 @@ from app.services.audit import mask_number
 from app.services.capabilities import RunContext
 from app.services.content import current
 from app.services.flows import Engine, FlowError, needs_verification
+from app.services.says import topics_named
 from app.services.state import CallState
 from app.services.confirm import block_preference, read_reply
 from app.services.content import Setting, Table
@@ -136,16 +137,40 @@ def expired(p: dict) -> bool:
 ISSUES = Setting("issues", lambda r: (r["department"], r["ticket"], r["category"], r["search"]))
 
 
-_ORDINALS = (("first", r"\b(first|1st|pehla|pehle|pahla)\b|पहला|पहले"), ("second", r"\b(second|2nd|dusra|doosra|dusre)\b|दूसरा|दूसरे"),
-             ("third", r"\b(third|3rd|teesra|tisra)\b|तीसरा|तीसरे"))
+# Feminine forms too: "card" and "payment" are feminine in Hindi ("पहली card", call b7f369eb, 18 Dec).
+# A bare "pehle" / "पहले" is also "before" / "first, tell me...": it counts only as "pehle wala".
+_ORDINALS = ((0, r"\b(first|1st|pehla|pehli|pahla|pahli|pehle wal[aei])\b|पहला|पहली|पहले वाल[ाीे]"),
+             (1, r"\b(second|2nd|dusra|dusri|doosra|doosri|dusre)\b|दूसरा|दूसरी|दूसरे"),
+             (2, r"\b(third|3rd|teesra|teesri|tisra|tisri)\b|तीसरा|तीसरी|तीसरे"),
+             # "last" only with "one" / "wala" after it: "maybe last week" is not a pick
+             (-1, r"\blast (one|wala|wali|card|payment)\b|\b(aakhri|akhri|aakhiri)\b|आखिरी|आख़िरी"))
+
+
+# Topics that belong to a fraud follow-up ("will the money come back to my card?", "is there a charge for the new card?")
+_FRAUD_TOPICS = {"credit_card", "debit_card", "transactions", "charges"}
+
+
+def _other_topic(raw: str) -> bool:
+    """The reply to "shall I connect you to the fraud team?" names another bank topic (a loan, the balance, an FD): it
+    is a new request, not a side question about the fraud."""
+    return bool(topics_named(raw) - _FRAUD_TOPICS)
+
+
+def ordinal(raw: str, n: int) -> int | None:
+    """The position in a list of `n` items that "the second one" / "पहली वाली" / "the last one" names, or None."""
+    low = (raw or "").lower()
+    found = {i for i, pattern in _ORDINALS if re.search(pattern, low)}
+    if len(found) != 1:  # none, or "not the first, the second": left to the other readings
+        return None
+    i = found.pop()
+    return (i if i >= 0 else n + i) if -n <= i < n else None
 
 
 def _pick_candidate(raw: str, cands: list[Candidate]) -> Candidate | None:
     """Which of the listed payments the caller means: "the second one", or the amount said. None if it can't tell."""
     low = raw.lower()
-    for i, (_, pattern) in enumerate(_ORDINALS):
-        if re.search(pattern, low) and i < len(cands):
-            return cands[i]
+    if (i := ordinal(low, len(cands))) is not None:
+        return cands[i]
     amounts = {float(n.replace(",", "")) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", low) if n.replace(",", "").replace(".", "").isdigit()}
     hits = [c for c in cands if any(abs(c.amount - a) <= max(a * 0.02, 1) for a in amounts)]
     return hits[0] if len(hits) == 1 else None
@@ -200,6 +225,8 @@ class Journeys:
             digits = re.search(r"(?<!\d)(\d{4})(?!\d)", raw)
             customer = self.auth.verified_customer(session_id)
             named = None if digits else named_card(raw, customer)
+            if not digits and not named and (i := ordinal(raw, len(p.get("cards") or []))) is not None:
+                named = (p["cards"][i]["card"], p["cards"][i]["last4"])  # "पहली card": the first one we read out
             card = named[0] if named else card_kind(raw)
             if not digits and not named and len(raw.split()) >= _NEW_REQUEST_WORDS:
                 return None  # "...mujhe credit card pe loan chahiye": a new request; the question is dropped, it is understood
@@ -216,6 +243,8 @@ class Journeys:
                 return None
             return Step([j("cancelled", lang)], "cancelled", data={"declined": kind})
         if reply == "question":
+            if kind == "fraud_followup" and _other_topic(raw):  # "मुझे loan चाहिए": a new request, answered (call b7f369eb)
+                return None
             if kind == "fraud_followup" and len(raw.split()) <= 15:  # "will I get the money back?": the offer stays
                 again = "fraud_restate_ticket" if p.get("ticket") else "fraud_restate"
                 said = "fraud_context" if _REPEAT_ASKED.search(raw) else "fraud_side_q"  # "do I need to explain it all again?"
@@ -232,7 +261,8 @@ class Journeys:
                     said = [j("replacement_yes" if p["plan"]["action"] == "block" else "replacement_temp", lang)]
                 return Step(said + [p["question"]], "confirm", pending=p)  # restate: it names the exact card
             return None
-        if kind == "fraud_followup" and reply == "unclear" and not p.get("noted") and len(raw.split()) <= 25:
+        if kind == "fraud_followup" and reply == "unclear" and not p.get("noted") and len(raw.split()) <= 25 \
+                and not _other_topic(raw):
             # a detail ("someone called saying they were from the bank"): noted for the team, the offer asked again once
             again = "fraud_restate_ticket" if p.get("ticket") else "fraud_restate"
             return Step([j("fraud_noted", lang), j(again, lang)], "confirm", pending={**p, "noted": True})
@@ -376,7 +406,8 @@ class Journeys:
                 then = {"kind": "controls_after_unblock", "req": req}  # the settings change the caller asked for comes next
             return Step([text], "confirm", pending=pending("action", lang, plan=plan.to_dict(), question=text, then=then or {}))
         if needs_card and text:
-            return Step([text], "clarify", pending=pending("action_target", lang, req=req, then=then or {}))
+            return Step([text], "clarify", pending=pending("action_target", lang, req=req, then=then or {},
+                                                           cards=card_actions.listed(customer, req)))
         if not text:  # never an empty reply: nothing to change was understood, so ask what to change
             return Step([j("which_setting", lang)], "clarify")
         return Step([text], "answered")

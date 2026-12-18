@@ -79,6 +79,9 @@ class Container:
     summariser: Summariser | None = None
     call_records: CallRecords | None = None
     releases: Releases | None = None  # the journey catalogue's releases (what /journeys edits)
+    # The LLM for work no caller waits on (call judge, hand-over summary, copilot, translations): never hedged.
+    # The same object as `llm` when hedging is off or the LLM was given (tests).
+    background_llm: LLM | None = None
 
     async def close(self) -> None:
         self.worker.stop()
@@ -88,6 +91,8 @@ class Container:
             self.call_records.stop()
         if hasattr(self.llm, "close"):
             await self.llm.close()
+        if self.background_llm is not None and self.background_llm is not self.llm and hasattr(self.background_llm, "close"):
+            await self.background_llm.close()
         if self.voice:
             await self.voice.close()
         if self.bank_server is not None:
@@ -99,8 +104,9 @@ class Container:
         self.db.close()
 
 
-def build_llm(s: Settings) -> LLM:
-    llm = _build_provider(s)
+def build_llm(s: Settings, hedge: bool = True) -> LLM:
+    """`hedge=False`: no second copy when the first word is slow (adapters/bedrock.py), for calls no caller waits on."""
+    llm = _build_provider(s, hedge)
     if s.llm_fallback:
         from app.adapters.resilient import ResilientLLM
 
@@ -112,13 +118,13 @@ def build_llm(s: Settings) -> LLM:
     return llm
 
 
-def _build_provider(s: Settings) -> LLM:
+def _build_provider(s: Settings, hedge: bool = True) -> LLM:
     if s.llm_provider == "bedrock":
         from app.adapters.bedrock import BedrockLLM
 
         # "low" for the calls that pass no effort (hand-over summary, judge); understanding and answers pass their own
         return BedrockLLM(s.aws_region, s.llm_timeout_s, api_key=s.aws_bearer_token_bedrock.get_secret_value(),
-                          idle_reset_s=s.llm_idle_reset_s, hedge_after_s=s.llm_hedge_after_ms / 1000)
+                          idle_reset_s=s.llm_idle_reset_s, hedge_after_s=s.llm_hedge_after_ms / 1000 if hedge else 0.0)
     if s.llm_provider == "openai":
         from app.adapters.llm import OpenAICompatibleLLM
 
@@ -329,6 +335,10 @@ def build(settings: Settings, *, start_worker: bool = True, overrides: dict | No
     else:
         embedder, reranker = build_search(settings)
     llm = o.get("llm") or build_llm(settings)
+    # Hedging (a second copy of a slow request) is for the caller's wait only. The call judge runs after hang-up on the
+    # whole transcript: hedged, its second copy was the costliest one sent, for nobody (first office test, 18 Dec).
+    hedged = "llm" not in o and settings.llm_provider == "bedrock" and settings.llm_hedge_after_ms > 0
+    background_llm = build_llm(settings, hedge=False) if hedged else llm
     store = o.get("store") or build_store(settings)
     voice = o.get("voice") or (build_voice(settings) if settings.voice_enabled else None)
     bank, bank_server = (o["bank"], None) if "bank" in o else build_bank(settings, db)
@@ -365,14 +375,14 @@ def build(settings: Settings, *, start_worker: bool = True, overrides: dict | No
         ticket_desk = HttpServiceDesk(bank)
     journeys = Journeys(bank, auth, ticket_desk, handoffs, audit, settings) if auth else None
     conversation = Conversation(llm, retriever, traces, settings, auth, audit, journeys)
-    reviews = ReviewService(db, audit, llm, settings)
-    summariser = Summariser(llm, settings.understand_model, audit, handoffs)
+    reviews = ReviewService(db, audit, background_llm, settings)
+    summariser = Summariser(background_llm, settings.understand_model, audit, handoffs)
     conversation.summariser = summariser
     if settings.pii_guard:  # loads the model once (seconds) and warms it up; a missing model stops the start
         from app.adapters.pii_model import PIIModelMasker
 
         conversation.masker = PIIModelMasker(settings)
-    releases = Releases(db, llm, settings, bank)  # the bank: draft tests read the synthetic customers
+    releases = Releases(db, background_llm, settings, bank)  # the bank: draft tests read the synthetic customers
     conversation.releases = releases
     try:  # what the product manager made live; without the database the catalogue as shipped in git is used
         releases.load()
@@ -390,4 +400,4 @@ def build(settings: Settings, *, start_worker: bool = True, overrides: dict | No
         startup_ms=round((time.perf_counter() - t) * 1000))
     return Container(settings, db, embedder, reranker, llm, documents, worker, traces, retriever, conversation, evals, voice,
                      bank, auth, audit, recordings, service_desk, handoffs, bank_server, reviews, summariser, call_records,
-                     releases)
+                     releases, background_llm)

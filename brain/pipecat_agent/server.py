@@ -39,7 +39,7 @@ from pipecat_agent import logs, phone
 from pipecat_agent.brain_link import BrainLink, BrainUnavailable
 from pipecat_agent.config import get_settings, load
 from pipecat_agent.mixer import CallMixer
-from pipecat_agent.pipeline import build, make_filter
+from pipecat_agent.pipeline import build, call_models, make_filter
 
 settings = get_settings()
 logs.setup(settings.log_level)  # Pipecat logs through loguru; the brain's own logs are unchanged
@@ -98,11 +98,12 @@ async def offer(request: Request):
 
     async def start_call(connection):
         t_build = time.perf_counter()
+        models = await call_models(s)  # off the event loop: live calls keep their audio while this one starts
         mixer = CallMixer(on_played=link.agent_audio, music_rate=s.audio_rate)
         transport = SmallWebRTCTransport(connection, TransportParams(
             audio_in_enabled=True, audio_out_enabled=True, audio_in_sample_rate=s.audio_rate,
             audio_out_sample_rate=s.audio_rate, audio_in_filter=audio_filter, audio_out_mixer=mixer))
-        worker, turn_taker = build(transport, s, link, ready, mixer)
+        worker, turn_taker = build(transport, s, link, ready, mixer, **models)
         setup["pipeline_ms"] = round((time.perf_counter() - t_build) * 1000)  # incl. loading Smart Turn for this call
         link.on_agent_joined = turn_taker.agent_joined
         link.on_desk_audio = mixer.feed_desk

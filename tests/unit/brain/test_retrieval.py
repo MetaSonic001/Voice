@@ -143,6 +143,14 @@ def test_a_slow_embedding_is_logged_with_why(monkeypatch, caplog):
         r.embed("savings account minimum balance")
     record = next(x for x in caplog.records if x.getMessage() == "slow query embedding")
     assert record.data["wall_ms"] >= 40 and record.data["cpu_ms"] < record.data["wall_ms"]  # it slept: waiting, not CPU
+    assert "process_cpu_ms" in record.data
+
+
+def test_host_starvation_is_measured_from_linux_counters():
+    # steal in clock ticks (100 a second here), pressure stalls in microseconds
+    delta = retrieval._host_delta({"steal": 10, "cpu": 1_000, "memory": 0}, {"steal": 30, "cpu": 251_000, "memory": 900_000})
+    assert delta["cpu_stall_ms"] == 250 and delta["memory_stall_ms"] == 900 and delta["steal_ms"] > 0
+    assert retrieval._host_delta({}, {}) == {}  # not Linux: nothing added
 
 
 # ───────── RRF fusion (was test_fusion.py) ─────────

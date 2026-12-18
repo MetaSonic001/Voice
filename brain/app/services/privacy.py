@@ -27,7 +27,10 @@ import re
 
 _DIGIT_WORDS = (r"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|shunya|ek|do|teen|char|chaar|paanch|panch|"
                 r"chhe|chhah|saat|aath|nau|शून्य|एक|दो|तीन|चार|पांच|पाँच|छह|छः|सात|आठ|नौ|\d)")
-_LONG_DIGITS = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?\d(?:[\s-]?\d){8,18}(?!\d)")
+# Not inside a longer token of ASCII letters / digits / "_" / "." (a hex hash "dffe0263281658e1", a decimal
+# the decimals of "0.9712345678"): those are not numbers someone said. "Mobile no.9876543210" is still masked, and
+# Hindi letters next to it do not protect it.
+_LONG_DIGITS = re.compile(r"(?<![0-9A-Za-z_])(?<!\d\.)(?:\+?91[\s-]?)?\d(?:[\s-]?\d){8,18}(?![0-9A-Za-z_])")
 
 # Verhoeff tables (Aadhaar check digit)
 _D = ((0, 1, 2, 3, 4, 5, 6, 7, 8, 9), (1, 2, 3, 4, 0, 6, 7, 8, 9, 5), (2, 3, 4, 0, 1, 7, 8, 9, 5, 6),
@@ -92,8 +95,10 @@ _RULES = [
 ]
 
 
-_UUID = re.compile(r"(\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\bAU\d{12}\b|\bAU-[A-Z]{2,5}-\d{8}-\d{3,6}\b)", re.I)
-# (also left alone: the bank's own reference numbers, "AU" + 12 digits - a reference for a request, not personal data)
+_UUID = re.compile(r"(\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\bAU\d{12}\b|\bAU-[A-Z]{2,5}-\d{8}-\d{3,6}\b"
+                   r"|\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)", re.I)
+# (also left alone: the bank's own reference numbers, "AU" + 12 digits - a reference for a request, not personal data;
+# and a date with a time, "2026-12-18 12:27:03", which the long-digit rule read as one 10-digit number)
 
 
 def redact(text: str) -> str:

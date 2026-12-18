@@ -33,6 +33,12 @@ def test_logs_mask_numbers_and_emails():
     line = redact("Transcription: [my code is 482913 and card 4111 1111 1111 1111, mail ravi@example.com]")
     assert "482913" not in line and "4111" not in line and "ravi@" not in line
     assert redact("FD for 2 years at 7.5%") == "FD for 2 years at 7.5%"  # short numbers stay readable
+    # measurements, session ids and timestamps stay (call b7f369eb, 18 Dec: the call set-up timings were masked)
+    setup = "call set up: {'brain_ms': 732, 'pipeline_ms': 6123, 'webrtc_ms': 381, 'total_ms': 7237}"
+    assert redact(setup) == setup
+    for kept in ("session b7f369eb-1412-4e7b-a202-a2f20aa5b80d", "at 2026-12-18 12:27:03", "16000 Hz"):
+        assert redact(kept) == kept
+    assert "1234" not in redact("my pin is 1234 Ms Sharma") and "1234" not in redact("took 1234 ms")
 
 
 def test_mixer_ducks_plays_music_under_silence_and_reports_what_was_played():

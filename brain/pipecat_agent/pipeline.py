@@ -9,8 +9,11 @@
     -> transport.output()  (+ CallMixer: ducking, hold music, desk audio, recording tap)
 """
 
+import asyncio
+import threading
 import time
 
+from loguru import logger
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import TTSUpdateSettingsFrame
@@ -167,6 +170,33 @@ def make_smart_turn(s: Settings):
     from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
 
     return LocalSmartTurnAnalyzerV3(params=SmartTurnParams(stop_secs=(s.smart_turn_stop_ms or s.incomplete_wait_ms) / 1000))
+
+
+async def call_models(s: Settings) -> dict:
+    """Silero and Smart Turn for one call, built off the event loop. Each opens an ONNX model (0.1-0.3 s each on the
+    owner's laptop, more on a busy or cold machine). Built on the loop, they froze every live call's audio and the
+    brain's requests meanwhile (first office test after hedging, 18 Dec: a 7.2 s call set-up, /alerts 735 ms)."""
+    def make() -> dict:
+        return {"vad": make_vad(s), "smart_turn": make_smart_turn(s) if s.turn_mode == "smart_turn" else None}
+
+    return await asyncio.to_thread(make)
+
+
+def warm(s: Settings) -> None:
+    """At start-up, in a background thread: the first call no longer pays for loading the speech services' code and
+    opening the ONNX models from a cold disk. Nothing is kept and nothing connects; any failure is only logged."""
+    began = time.perf_counter()
+    for name, make in (("stt", lambda: make_stt(s)), ("tts", lambda: make_tts(s)), ("vad", lambda: make_vad(s)),
+                       ("smart_turn", lambda: make_smart_turn(s))):
+        try:
+            make()
+        except Exception as e:  # noqa: BLE001 - warming is a nicety; the call builds its own objects anyway
+            logger.debug(f"warm-up of {name} skipped: {type(e).__name__}")
+    logger.info(f"voice engine warmed: warm_ms={round((time.perf_counter() - began) * 1000)}")
+
+
+def start_warm(s: Settings) -> None:
+    threading.Thread(target=warm, args=(s,), name="pipecat-warm", daemon=True).start()
 
 
 def build(transport, s: Settings, link, ready: dict, mixer, *, stt=None, tts=None, vad=None, smart_turn=None,

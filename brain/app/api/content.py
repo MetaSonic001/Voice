@@ -229,7 +229,7 @@ async def copilot_review(body: Journey, c: Container = Depends(container)):
 
     catalog = await asyncio.to_thread(_releases(c).draft_catalog)
     try:
-        return await copilot.review(c.llm, c.settings.answer_model, catalog, body.journey)
+        return await copilot.review(c.background_llm or c.llm, c.settings.answer_model, catalog, body.journey)
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
 
@@ -245,7 +245,7 @@ async def copilot_draft(body: Brief, c: Container = Depends(container)):
     from app.services import copilot
 
     catalog = await asyncio.to_thread(_releases(c).draft_catalog)
-    return await copilot.draft(c.llm, c.settings.answer_model, catalog, body.brief, body.domain)
+    return await copilot.draft(c.background_llm or c.llm, c.settings.answer_model, catalog, body.brief, body.domain)
 
 
 @router.get("/requests")

@@ -63,20 +63,41 @@ def _cards(customer: Customer) -> list[tuple[str, object]]:
     return [("debit", d) for d in customer.debit_cards] + [("credit", k) for k in customer.credit_cards]
 
 
+def _last4(req: dict) -> str:
+    return "".join(ch for ch in str(req.get("card_last4") or "") if ch.isdigit())[-4:]
+
+
+def _usable(customer: Customer, req: dict) -> tuple[list[tuple[str, object]], bool]:
+    """(cards, matched): the cards that fit the request. `matched` False when the last digits said fit no card
+    (every card is returned then). Empty when no card is of the kind asked."""
+    kind, last4 = req.get("card") or "", _last4(req)
+    cards = _cards(customer)
+    picked = [(k, c) for k, c in cards if (not kind or k == kind) and (not last4 or c.last4 == last4)]
+    if not picked and last4:
+        return cards, False
+    usable = [(k, c) for k, c in picked if c.status != "blocked"] or picked
+    if req.get("type") == "unblock":
+        usable = [(k, c) for k, c in usable if c.status == "temp_blocked"] or usable
+    return usable, True
+
+
+def listed(customer: Customer, req: dict) -> list[dict]:
+    """The cards "which card?" reads out for this request, in the order it reads them, so "the first one" / "पहली
+    वाली" can be matched to a card (call b7f369eb, 18 Dec: "पहली card" was asked again)."""
+    return [{"card": k, "last4": c.last4} for k, c in (_usable(customer, req)[0] or _cards(customer))]
+
+
 def plan(customer: Customer, req: dict, lang: str) -> tuple[CardAction | None, str, bool]:
     """(action, text, needs_card). With an action, `text` is the confirmation question. Without one, `text` says why
     (already in that state, not allowed, ...) or asks which card (`needs_card` True)."""
-    kind, last4 = req.get("card") or "", "".join(ch for ch in str(req.get("card_last4") or "") if ch.isdigit())[-4:]
+    last4 = _last4(req)
     cards = _cards(customer)
     if not cards:
         return None, w("no_cards", lang), False
-    listing = ", ".join(card_label(k, getattr(c, "variant", ""), c.last4, lang) for k, c in cards)
-    picked = [(k, c) for k, c in cards if (not kind or k == kind) and (not last4 or c.last4 == last4)]
-    if not picked and last4:
+    usable, matched = _usable(customer, req)
+    if not matched:
+        listing = ", ".join(card_label(k, getattr(c, "variant", ""), c.last4, lang) for k, c in cards)
         return None, w("none_match", lang, l4=last4, list=listing), True
-    usable = [(k, c) for k, c in picked if c.status != "blocked"] or picked
-    if req["type"] == "unblock":
-        usable = [(k, c) for k, c in usable if c.status == "temp_blocked"] or usable
     if len(usable) != 1:
         return None, w("which", lang, list=", ".join(card_label(k, getattr(c, "variant", ""), c.last4, lang) for k, c in (usable or cards))), True
     kind, card = usable[0]

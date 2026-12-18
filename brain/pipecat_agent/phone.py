@@ -27,7 +27,7 @@ from pipecat.workers.runner import WorkerRunner
 from pipecat_agent.brain_link import BrainLink, BrainUnavailable
 from pipecat_agent.config import Settings
 from pipecat_agent.mixer import CallMixer
-from pipecat_agent.pipeline import build, make_filter
+from pipecat_agent.pipeline import build, call_models, make_filter
 
 AGENT_IDENTITY = "au-voice-agent"
 
@@ -131,12 +131,13 @@ async def _phone_call(s: Settings, room: str, caller: str | None, calls: dict, m
             logger.error(f"phone call not answered: the brain is not reachable or busy ({e})")
             reason = "brain unavailable"
             return
+        models = await call_models(s)  # off the event loop: the other live calls keep their audio
         mixer = CallMixer(on_played=link.agent_audio, music_rate=s.audio_rate)
         transport = LiveKitTransport(s.livekit_url, agent_token(s, room), room, LiveKitParams(
             audio_in_enabled=True, audio_out_enabled=True, audio_in_sample_rate=s.audio_rate,
             audio_out_sample_rate=s.audio_rate, audio_in_filter=make_filter(s), audio_out_mixer=mixer,
             audio_in_user_tracks=False))  # one caller per room: one mixed stream, as a browser call gives
-        worker, turn_taker = build(transport, s, link, ready, mixer)
+        worker, turn_taker = build(transport, s, link, ready, mixer, **models)
         link.on_agent_joined = turn_taker.agent_joined
         link.on_desk_audio = mixer.feed_desk
         link.on_close = turn_taker.end_call

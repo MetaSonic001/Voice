@@ -25,6 +25,9 @@ def create_app() -> FastAPI:
 
         truststore.inject_into_ssl()
     from pipecat_agent.server import router, shutdown  # after truststore
+    from pipecat_agent.pipeline import start_warm
+
+    start_warm(settings)  # the first call no longer loads the speech code and models itself
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):

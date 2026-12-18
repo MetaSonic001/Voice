@@ -44,6 +44,13 @@ def test_hindi_danda_splits():
     ("नंबर सात एक शून्य सात चार दो", "नंबर [number]"),
     ("pay anjali@okaxis", "pay [upi]"),
     ("ek do teen baar", "ek do teen baar"),  # ordinary speech stays
+    # not personal data, kept (call b7f369eb, 18 Dec: a turn hash was logged as "dffe[number]e1")
+    ("hash dffe0263281658e1", "hash dffe0263281658e1"),
+    ("at 2026-12-18 12:27:03.123+05:30", "at 2026-12-18 12:27:03.123+05:30"),
+    ("score 0.9712345678901234", "score 0.9712345678901234"),
+    # still masked next to punctuation or Hindi letters
+    ("Mobile No.9876543210", "Mobile No.[phone]"),
+    ("मेरा नंबर 9876543210है", "मेरा नंबर [phone]है"),
 ])
 def test_redaction(text, expected):
     assert redact(text) == expected
@@ -174,3 +181,18 @@ def test_zenith_plus_is_a_speech_key_term():
 
     terms = terms_for("base")
     assert "Zenith Plus" in terms and len(terms_for("extended")) <= 50
+
+
+def test_log_lines_keep_measurements_and_mask_text():
+    import json
+    import logging
+
+    from app.logs import JsonFormatter
+
+    record = logging.LogRecord("t", logging.INFO, __file__, 1, "turn", None, None)
+    record.data = {"total_ms": 123456789, "bytes": 2290000000, "score": 0.9712345678901234, "hash": "dffe0263281658e1",
+                   "said": "call me on 9876543210", "nested": {"to": ["9876543210", 7]}}
+    data = json.loads(JsonFormatter().format(record))["data"]
+    assert data["total_ms"] == 123456789 and data["bytes"] == 2290000000 and data["score"] == 0.9712345678901234
+    assert data["hash"] == "dffe0263281658e1"
+    assert data["said"] == "call me on [phone]" and data["nested"] == {"to": ["[phone]", 7]}

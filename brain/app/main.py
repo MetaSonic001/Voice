@@ -145,6 +145,13 @@ def _include_pipecat(app: FastAPI):
                        extra={"data": {"error": f"{type(e).__name__}: {e}"}})
         return None
     app.include_router(router, prefix=API_PREFIX)
+    try:  # the first call no longer loads the speech code and models itself (a background thread; nothing kept)
+        from pipecat_agent.config import load as _load
+        from pipecat_agent.pipeline import start_warm
+
+        start_warm(_load())
+    except Exception:  # noqa: BLE001 - warming must never stop the brain
+        pass
     try:  # what Pipecat calls will really use (its own defaults differ from the brain's for TURN_COMPLETION)
         from pipecat_agent.config import load
 

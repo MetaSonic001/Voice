@@ -178,7 +178,7 @@ This is the short map. **Section 33 explains every file in detail** (why it exis
 | `parsers.py` | DOCX (own reader), PDF (pdfplumber), XLSX/CSV (openpyxl), MD/TXT |
 | `models.py` | bge-m3 embedder + bge-reranker (transformers + torch, GPU fp16) |
 | `llm.py` | OpenAI-compatible LLM client (Groq): strict JSON, streaming, bounded retries |
-| `bedrock.py` | AWS Bedrock LLM client (ConverseStream; a request with no first word after `LLM_HEDGE_AFTER_MS` is sent once more and the first copy to write is kept) |
+| `bedrock.py` | AWS Bedrock LLM client (ConverseStream; a request with no first word after `LLM_HEDGE_AFTER_MS` is sent once more and the first copy to write is kept; only for live turns: the judge, summary, copilot and translations use an unhedged client, `Container.background_llm`) |
 | `resilient.py` | Fallback model on 429 / outage, with a breaker |
 | `replay.py` | The eval replay cache (real LLM responses saved on disk) |
 | `http_bank.py` | The `Bank` and `ServiceDesk` ports over the mock bank's HTTP APIs |

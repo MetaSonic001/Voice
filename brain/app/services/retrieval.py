@@ -7,6 +7,7 @@ the cross-encoder reranker then orders the best candidates precisely.
 
 import asyncio
 import logging
+import os
 import threading
 import time
 from collections import OrderedDict
@@ -67,6 +68,38 @@ def _major_faults() -> int | None:
         return None
 
 
+def _host_counters() -> dict:
+    """Linux only (the container), {} elsewhere: CPU time the hypervisor took away from this machine ("steal", in
+    clock ticks) and the time tasks stalled waiting for CPU or memory (pressure stall information, microseconds).
+    Read around a slow embedding, they tell a busy or memory-starved host (a laptop's Docker VM that Windows trimmed)
+    from a slow model: inside the VM both look the same, CPU time equal to wall time (office calls, Dec 2026)."""
+    out: dict = {}
+    try:
+        with open("/proc/stat") as f:
+            fields = f.readline().split()
+        out["steal"] = int(fields[8]) if len(fields) > 8 else 0
+    except (OSError, ValueError, IndexError):
+        return {}
+    for kind in ("cpu", "memory"):
+        try:
+            with open(f"/proc/pressure/{kind}") as f:
+                out[kind] = int(f.readline().rsplit("total=", 1)[1])  # "some ... total=<us>"
+        except (OSError, ValueError, IndexError):
+            pass
+    return out
+
+
+def _host_delta(before: dict, after: dict) -> dict:
+    tick_ms = 1000 / (os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100)
+    delta = {}
+    if "steal" in before and "steal" in after:
+        delta["steal_ms"] = round((after["steal"] - before["steal"]) * tick_ms)  # all CPUs together
+    for kind in ("cpu", "memory"):
+        if kind in before and kind in after:
+            delta[f"{kind}_stall_ms"] = round((after[kind] - before[kind]) / 1000)
+    return delta
+
+
 EMBED_CACHE = 512  # recent query vectors kept (about 4 KB each): banking questions repeat, the same words give the same vector
 
 
@@ -87,17 +120,23 @@ class Retriever:
                 self._vectors_seen.move_to_end(text)
                 return vector
         self._last_used = time.monotonic()
-        wall, cpu, faults = time.perf_counter(), time.thread_time(), _major_faults()
+        wall, cpu, proc, faults, host = (time.perf_counter(), time.thread_time(), time.process_time(), _major_faults(),
+                                         _host_counters())
         vector = self.embedder.embed_query(text)
         wall_ms = _ms(wall)
         if wall_ms >= SLOW_EMBED_MS:
-            # Why it was slow: cpu_ms near wall_ms = the model itself is slow (threads, CPU); cpu_ms far below wall_ms =
-            # it waited (other work on the CPU, the embedder's lock); disk_reads = model weights read from disk again
-            # (Linux major page faults, e.g. a model file on a slow Docker folder mount being paged back in).
+            # Why it was slow: cpu_ms near wall_ms = this thread was on a CPU the whole time - computing, or spinning
+            # while it waited for the model's other threads (PyTorch / ONNX Runtime threads spin); cpu_ms far below
+            # wall_ms = it waited (the embedder's lock, other work). process_cpu_ms = every thread of the process.
+            # disk_reads = model weights read from disk again (Linux major page faults). steal_ms / cpu_stall_ms /
+            # memory_stall_ms (Linux): the host took the CPU away, or tasks waited for CPU or memory - a starved
+            # machine, not a slow model (18 Dec: 1,450 ms with cpu_ms 1,435 and 7 disk reads on the office laptop).
             after = _major_faults()
             logger.warning("slow query embedding", extra={"data": {
-                "wall_ms": wall_ms, "cpu_ms": round((time.thread_time() - cpu) * 1000), "words": len(text.split()),
-                "disk_reads": after - faults if after is not None and faults is not None else None}})
+                "wall_ms": wall_ms, "cpu_ms": round((time.thread_time() - cpu) * 1000),
+                "process_cpu_ms": round((time.process_time() - proc) * 1000), "words": len(text.split()),
+                "disk_reads": after - faults if after is not None and faults is not None else None,
+                **_host_delta(host, _host_counters())}})
         with self._seen_lock:
             self._vectors_seen[text] = vector
             if len(self._vectors_seen) > EMBED_CACHE:
