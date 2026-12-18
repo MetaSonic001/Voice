@@ -353,6 +353,30 @@ def opener_for(u: Understanding, lang: str, guided: bool) -> str:
     return text if text[-1] in ".!।" else f"{text}."
 
 
+_PERCENT = re.compile(r"\d+(?:\.\d+)?\s*%")
+_SENTENCE_END = re.compile(r"(?<=[.?!।])\s+")
+
+
+def _no_built_range(ask_back: str, source_text: list[str]) -> str:
+    """A "which one?" question must not carry a rate range the model put together from a few passages (call 780c1892:
+    "4.00% to 7.50%" for senior citizens, while 7.60% exists, and NRO rows mixed in). Two or more rates in it, not
+    stated together in one passage: only its question is kept ("For how long would you like to keep it?")."""
+    rates = _PERCENT.findall(ask_back)
+    if len(rates) < 2:
+        return ask_back
+    norm = [r.replace(" ", "") for r in rates]
+    if any(all(x in src.replace(" ", "") for x in norm) and _near(src.replace(" ", ""), norm) for src in source_text):
+        return ask_back
+    questions = [x for x in _SENTENCE_END.split(ask_back) if x.rstrip().endswith("?") and not re.search(r"\d", x)]
+    return " ".join(questions) or ask_back
+
+
+def _near(text: str, figures: list[str], window: int = 80) -> bool:
+    """All the figures within one short stretch of the passage: the passage states the range, not two far-apart rows."""
+    spots = sorted(text.find(f) for f in figures)
+    return spots[-1] - spots[0] <= window
+
+
 def _trim(text: str, limit: int = 300) -> str:
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "…"
 
@@ -1477,11 +1501,12 @@ class Conversation:
 
     async def _answer(self, tid, session_id, question, u: Understanding, lang, timings, data,
                       strategy: str = "direct") -> AsyncIterator[TurnEvent]:
-        lead = ""  # the opener, said first while search and the answer model run (opener_for)
+        # The opener (opener_for) is said once search has found passages worth answering from, while the answer model
+        # runs: never before a refusal that code already knows of (call 780c1892: "Sure, let me check the FD rates."
+        # then "I don't have the details"). Search takes ~0.2 s when its model is warm, so it still comes early.
+        lead, waiting_lead = "", ""
         if data.get("opener") and data.get("opener_for") == u.standalone_question:
-            lead = data.pop("opener")
-            data["opener_said"] = lead
-            yield TurnEvent("sentence", lang, u.intent, lead, speech_text(lead, lang))
+            waiting_lead = data.pop("opener")
 
         def finish(outcome: str, text: str, reason: str | None = None, citations=None) -> TurnEvent:
             text = f"{lead} {text}".strip()  # the record holds everything the caller heard
@@ -1508,6 +1533,12 @@ class Conversation:
                               if (h.rerank_score or 0) >= self.s.min_rerank_score * 0.5]
         if self.s.rerank:
             weak = not context or (reranked[0].rerank_score or 0) < self.s.min_rerank_score
+        elif timings.get("dense_timeout"):
+            # The search vector came too late: no similarity score to judge by. The keyword hits go to the answer model,
+            # which says NO_ANSWER if they don't answer it (and the figure check still applies). It used to refuse at once,
+            # even when keyword search had found the right passage (call 1ffce1c0, first question of the call).
+            data["retrieval"].update(reranker="off", keyword_only=True)
+            weak = not context
         else:  # RERANK=false: no relevance score; the closest passage by meaning (embedding similarity) decides
             closest = max((h.dense_score or 0 for h in context), default=0.0)
             data["retrieval"].update(reranker="off", closest_dense=round(closest, 4))
@@ -1553,6 +1584,10 @@ class Conversation:
             yield finish("clarify", text, "variant_not_named")
             return
         data["context_chunk_ids"] = [h.chunk_id for h in context]
+        if waiting_lead:
+            lead = waiting_lead
+            data["opener_said"] = lead
+            yield TurnEvent("sentence", lang, u.intent, lead, speech_text(lead, lang))
 
         sources = "\n\n".join(f"[{i}] {h.section_path} ({provenance(h)}){mention_note(h, names)}\n{h.text}"
                                 for i, h in enumerate(context, start=1))
@@ -1629,7 +1664,7 @@ class Conversation:
                 yield e
             return
         if mode == "clarify":
-            ask_back = raw.strip().split(":", 1)[1].strip()
+            ask_back = _no_built_range(raw.strip().split(":", 1)[1].strip(), source_text)
             markers = sorted({int(n) for n in _MARKER.findall(ask_back) if 1 <= int(n) <= len(context)})
             unsafe = unsafe_output(ask_back, " ".join(source_text))
             if unsafe or unsupported_numbers(ask_back, allowed_numbers(*base_allowed, *source_text)):

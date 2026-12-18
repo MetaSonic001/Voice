@@ -29,6 +29,9 @@ def create_app(container: Container | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.container = container or build(settings)
+        log(logger, "brain settings in use", llm=settings.llm_provider, stt=settings.stt_provider, rerank=settings.rerank,
+            pii_guard=settings.pii_guard, search_threads=settings.search_threads, search_timeout_s=settings.search_timeout_s,
+            turn_completion=settings.turn_completion, voice_engine=settings.voice_engine)
         warm = None
         c = app.state.container
         if c.voice:  # synthesise the greeting and fixed lines in the background so they play instantly
@@ -39,7 +42,10 @@ def create_app(container: Container | None = None) -> FastAPI:
                                                        for cat in catalogs]
                 if catalogue.live()["canary"]:
                     asyncio.create_task(c.voice.phrases.warm(catalogue.live()["canary"]))
+        keep_warm = asyncio.create_task(_keep_search_warm(c)) if settings.embed_keep_warm_s > 0 else None
         yield
+        if keep_warm:
+            keep_warm.cancel()
         if app.state.pipecat_shutdown:  # end the Pipecat engine's live calls before the brain they talk to goes
             await app.state.pipecat_shutdown()
         if warm and not warm.done():
@@ -104,6 +110,17 @@ def create_app(container: Container | None = None) -> FastAPI:
     return app
 
 
+async def _keep_search_warm(c: Container) -> None:
+    """EMBED_KEEP_WARM_S: wake the search model now and then while nobody is asking (see Retriever.keep_warm)."""
+    every = max(10, c.settings.embed_keep_warm_s // 2)
+    while True:
+        await asyncio.sleep(every)
+        try:
+            await asyncio.to_thread(c.retriever.keep_warm)
+        except Exception:  # noqa: BLE001 - a warm-up must never take the brain down
+            logger.warning("search keep-warm failed", exc_info=True)
+
+
 def _include_pipecat(app: FastAPI):
     """The Pipecat voice engine (pipecat_agent/, ADR 0038): browser and phone calls, in this same process. It reaches
     the conversation only through the brain link above, like any other engine. If it cannot load (its packages are
@@ -116,6 +133,15 @@ def _include_pipecat(app: FastAPI):
                        extra={"data": {"error": f"{type(e).__name__}: {e}"}})
         return None
     app.include_router(router, prefix=API_PREFIX)
+    try:  # what Pipecat calls will really use (its own defaults differ from the brain's for TURN_COMPLETION)
+        from pipecat_agent.config import load
+
+        p = load()
+        log(logger, "pipecat settings in use", turn_mode=p.turn_mode, smart_turn_stop_ms=p.smart_turn_stop_ms,
+            incomplete_wait_ms=p.incomplete_wait_ms, turn_completion=p.turn_completion, barge_in=p.barge_in,
+            noise_filter=p.noise_filter, stt=p.stt_provider, sarvam_stream=p.sarvam_stt_stream)
+    except Exception:  # noqa: BLE001 - a log line must never stop the brain
+        pass
     return shutdown
 
 

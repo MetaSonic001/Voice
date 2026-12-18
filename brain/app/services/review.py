@@ -32,6 +32,12 @@ CATEGORIES = ("wrong_fact", "missing_information", "unnecessary_information", "u
 SOURCES = ("agent", "system_failure", "bank_system", "knowledge_gap", "unclear_caller", "insufficient_evidence")
 FIX_AREAS = ("router", "retrieval", "answer_prompt", "bank_templates", "workflow", "code", "knowledge_base", "voice", "none")
 MAX_FINDINGS = 5
+# A reply built from the caller's own bank data is withheld from the judge (privacy.model_answer). The judge cannot see
+# its wording or figures, so findings about them on such a turn are dropped (Dec 2026: every verified turn was marked
+# poor_voice_response because the judge read the placeholder as the reply). Flow findings (lost context, handoff...) stay.
+WITHHELD = "[withheld: built from the caller's own bank data by checked templates; the caller heard a normal spoken reply]"
+_ABOUT_THE_WORDING = {"poor_voice_response", "wrong_fact", "too_long", "wrong_language", "unnecessary_information",
+                      "missing_information"}
 SAMPLE_RATE = 0.10  # selective mode: this share of clean calls is judged anyway, to catch drift
 SLOW_MS = 2000
 
@@ -245,8 +251,11 @@ class ReviewService:
     async def _judge(self, packet: dict, checks: list[Check]) -> tuple[dict, str]:
         # Code checks retain the protected evidence; only the model receives this reduced view.
         from app.services.privacy import model_answer
-        packet = dict(packet) | {"turns": [dict(t) | {"agent": model_answer({"answer": t["agent"], **t})}
-                                          for t in packet["turns"]]}
+        def view(t: dict) -> dict:
+            shown = model_answer({"answer": t["agent"], **t})
+            return dict(t) | ({"agent": WITHHELD, "withheld": True} if shown != redact(t["agent"] or "") else {"agent": shown})
+
+        packet = dict(packet) | {"turns": [view(t) for t in packet["turns"]]}
         transcript = "\n".join((f"[{t['n']}] SYSTEM (re-asked the caller's question after verification; the caller did not "
                                  f"repeat it): {t['caller']}" if t["input"] == REASK else f"[{t['n']}] CALLER ({t['input']}): {t['caller']}")
                                + f"\n    AGENT ({t['outcome']}, {t['intent']}): {t['agent']}"
@@ -258,7 +267,10 @@ class ReviewService:
                 f"{', '.join(sorted({e['kind'] for e in packet['events']})) or 'none'}.\n"
                 + (f"Automatic checks flagged: {'; '.join(notes)}\n" if notes else "") + f"\nTranscript:\n{transcript}")[:9000]
         if any(t.get("contains_customer_data") for t in packet["turns"]):
-            user = "Customer-derived replies are withheld. Do not infer missing facts or score their correctness. Assess only visible evidence.\n" + user
+            user = ("Replies marked [withheld: ...] were built from the caller's own bank data and are not shown to you. The caller "
+                    "heard a normal spoken reply. Never judge their wording, length, language or figures, and never quote them; "
+                    "judge only the flow around them (was the request handled, verification, handoff). Assess only visible evidence.\n"
+                    + user)
         data, _ = await self.llm.json(self.s.judge_model, current().prompts["judge"], user, JUDGE_SCHEMA)
         if any(t.get("contains_customer_data") for t in packet["turns"]):
             data["restricted_evidence"] = True
@@ -267,6 +279,9 @@ class ReviewService:
         kept, dropped = verify_evidence(data, packet)
         data["evidence"], data["dropped_evidence"] = kept, dropped
         data["findings"], data["unverified_findings"] = verify_findings(data, packet)
+        withheld = {t["n"] for t in packet["turns"] if t.get("withheld")}
+        data["findings"] = [f for f in data["findings"] if not (f.get("turn") in withheld and f.get("source") == "agent"
+                                                                and (f["category"] in _ABOUT_THE_WORDING or "withheld" in f.get("quote", "")))]
         data["failure_categories"] = categories_of(data["findings"])
         if data.get("critical_failure") and not kept:  # a serious claim with nothing checkable behind it: a person must look
             data["needs_human_review"] = True

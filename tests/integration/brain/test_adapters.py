@@ -105,6 +105,23 @@ async def test_bedrock_adapter_json_and_stream():
     assert text == "Hello world [1]." and meta["completion_tokens"] == 4 and meta["ttft_ms"] is not None
 
 
+async def test_bedrock_cached_tokens_count_as_input_so_cost_is_never_negative():
+    # Dec 2026 calls: Bedrock's inputTokens leaves out cache reads, and "prompt - cached" priced input below zero
+    from app.services.call_metrics import _cost
+
+    class Cached(StubBedrock):
+        def converse(self, **kw):
+            out = super().converse(**kw)
+            out["usage"] = {"inputTokens": 40, "outputTokens": 3, "cacheReadInputTokens": 1000}
+            return out
+
+    _, meta = await BedrockLLM("ap-south-1", client=Cached()).json("m", "sys", "user", {"type": "object"})
+    assert meta["prompt_tokens"] == 1040 and meta["cache_read_tokens"] == 1000
+    tokens = {"prompt_tokens": meta["prompt_tokens"], "cache_read_tokens": 1000, "completion_tokens": 3}
+    parts = _cost(tokens, 0, 0, {"llm_input_per_m": 100, "llm_cached_input_per_m": 10})["parts"]
+    assert parts["llm_input"] == round(40 / 1e6 * 100 + 1000 / 1e6 * 10, 4) > 0
+
+
 class _Pool:
     def __init__(self):
         self.closed = 0

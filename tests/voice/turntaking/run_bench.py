@@ -49,24 +49,13 @@ def agent_segments(times: list[float], gap: float = 0.45) -> list[tuple[float, f
     return [(a, b) for a, b in segs]
 
 
-def stopped_at(s, times: list[float], asked: list[float], marks: dict) -> float | None:
-    """When the first answer's audio stopped, if it stopped well before its natural end (an interruption)."""
-    if not asked:
-        return None
-    words = sum(len(x.split()) for x in s.answer)
-    natural = words * 0.1  # both fake TTSs: 100 ms a word, sentences back to back
-    segs = [x for x in agent_segments(times) if x[1] > asked[0]]
-    if not segs:
-        return None
-    start = segs[0][0]
-    played_until = start
-    for a, b in segs:
-        if a - played_until > 0.8:  # a new answer started later
-            break
-        played_until = b
-    if played_until < start + natural - 0.8 and played_until > marks["say_starts"][-1]:
-        return played_until
-    return None
+def stopped_at(events: list[dict], at) -> float | None:
+    """When the engine itself stopped the agent (its "interrupted" event), on the scenario clock.
+
+    It used to be guessed from the agent's audio (100 ms a word): the next answer's audio ran on from the first one,
+    so every C/E/D row looked "stopped" at the answer's natural end (bench C/E 0/11, Dec 2026). The engine says it."""
+    times = [at(e) for e in events if e.get("type") == "interrupted"]
+    return min(times) if times else None
 
 
 # ───────── built-in engine (brain venv) ─────────
@@ -141,7 +130,7 @@ async def run_builtin(scenarios, out: list, flt: str = "none"):
             await asyncio.sleep(max(0.0, t0[0] + (n + 1) * 0.02 - time.monotonic()))
         await session.close()
         ducked = any(e.get("type") == "speech_started" and e.get("barge_in") for e in events)
-        r = score(s, questions, stopped_at(s, played, asked, marks), ducked, asked, marks)
+        r = score(s, questions, stopped_at(events, lambda e: e["at"]), ducked, asked, marks)
         r["events"] = [e for e in events if e["type"] in ("barge_in_check", "speech_ignored", "interrupted")]
         r["raw"] = {"asked": [round(x, 3) for x in asked], "agent_audio": [[round(a, 3), round(b, 3)] for a, b in agent_segments(played)]}
         out.append(r)
@@ -150,7 +139,7 @@ async def run_builtin(scenarios, out: list, flt: str = "none"):
 
 # ───────── Pipecat engine (pipecat venv) ─────────
 
-async def run_pipecat(scenarios, out: list, turn: str, barge: str, flt: str, st_stop: int = 0):
+async def run_pipecat(scenarios, out: list, turn: str, barge: str, flt: str, st_stop: int | None = None):
     sys.path.insert(0, str(ROOT / "brain"))
     sys.path.insert(0, str(ROOT))  # tests.kit
     from pipecat_agent import logs
@@ -163,8 +152,9 @@ async def run_pipecat(scenarios, out: list, turn: str, barge: str, flt: str, st_
         pcm, lines, marks = render(s)
         pcm = filtered(s, pcm, flt)
         live_filter = "none" if flt.startswith("offline:") else flt
+        extra = {} if st_stop is None else {"smart_turn_stop_ms": st_stop}
         settings = load(turn_mode=turn, barge_in=barge, noise_filter=live_filter, no_input_s=60.0, stt_provider="groq",
-                        smart_turn_stop_ms=st_stop)
+                        **extra)
         link = FakeLink(think_s=THINK, default=s.answer)
         asked = []
         original = link.turn
@@ -183,7 +173,7 @@ async def run_pipecat(scenarios, out: list, turn: str, barge: str, flt: str, st_
         events = list(h.messages)
         await h.stop()
         ducked = any(e.get("type") == "speech_started" and e.get("barge_in") for e in events)
-        r = score(s, link.questions, stopped_at(s, played, asked, marks), ducked, asked, marks)
+        r = score(s, link.questions, stopped_at(events, lambda e, t0=h.t0: e["t"] - t0), ducked, asked, marks)
         r["events"] = [e for e in events if e["type"] in ("barge_in_check", "speech_ignored", "interrupted")]
         r["raw"] = {"asked": [round(x, 3) for x in asked], "agent_audio": [[round(a, 3), round(b, 3)] for a, b in agent_segments(played)]}
         out.append(r)
@@ -198,7 +188,7 @@ def main():
     p.add_argument("--filter", default="none")
     p.add_argument("--groups", default="ABCDEFG")
     p.add_argument("--only", default="")
-    p.add_argument("--st-stop", type=int, default=0, help="Smart Turn fallback in ms (0 = INCOMPLETE_WAIT_MS)")
+    p.add_argument("--st-stop", type=int, default=None, help="Smart Turn fallback in ms (default: the setting, 1500)")
     a = p.parse_args()
     scenarios = [s for s in build() if s.group in a.groups and a.only in s.id]
     out: list = []
@@ -208,7 +198,7 @@ def main():
         name = f"builtin_{a.filter.replace(':', '-')}"
     else:
         asyncio.run(run_pipecat(scenarios, out, a.turn, a.barge, a.filter, a.st_stop))
-        name = f"pipecat_{a.turn}{a.st_stop or ''}_{a.barge}_{a.filter.replace(':', '-')}"
+        name = f"pipecat_{a.turn}{'' if a.st_stop is None else a.st_stop}_{a.barge}_{a.filter.replace(':', '-')}"
     (HERE / "results").mkdir(exist_ok=True)
     path = HERE / "results" / f"bench_{name}_{a.groups}.json"
     path.write_text(json.dumps({"engine": name, "minutes": round((time.time() - started) / 60, 1), "results": out},

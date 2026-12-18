@@ -215,6 +215,7 @@ async def stream(ws: WebSocket):
 
             on_event("call_started", caller=mask_number(caller), language=first.get("language"), recorded=bool(recorder))
             warm_task = asyncio.create_task(c.voice.warm())  # noqa: F841 opens STT/TTS connections; referenced so it isn't collected
+            loop.run_in_executor(None, c.retriever.warm_for_call)  # the search model wakes while the greeting plays
             use(for_session(session_id))  # greeting and every fixed phrase of this call from its release (canary or main)
             session = VoiceSession(brain=c.conversation, stt=c.voice.stt, tts=c.voice.tts, vad=c.voice.vad_factory(),
                                    phrases=c.voice.phrases, settings=c.settings, send_json=send_json, send_audio=send_audio,

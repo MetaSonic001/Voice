@@ -13,9 +13,12 @@ engine (rules.py), and asks the brain (brain_link.py) for every answer:
 - **While the agent talks** (barge-in, PIPECAT_BARGE_IN=classify): the agent's volume drops (never a silent gap). With
   a streaming STT, a stop word or 3+ real words stops it at once; otherwise, at the end of the caller's words:
   noise / its own echo / "haan", "hmm", "ok" -> full volume again; anything else -> stop, drop queued audio, answer.
-  Speech in the first 0.3 s of agent audio (echo) or much quieter than the caller's own voice (TV, people nearby) is
-  ignored. PIPECAT_BARGE_IN=pipecat uses Pipecat's own behaviour instead: any speech stops the agent at once.
-- **While the agent is still thinking** -> a correction: the old answer is dropped, the two parts become one question.
+  Speech much quieter than the caller's own voice (TV, people nearby) is ignored. Speech in the first 0.3 s of agent
+  audio may be echo: no early stop, its words decide. Every dropped piece is kept in the call record (speech_dropped).
+  PIPECAT_BARGE_IN=pipecat uses Pipecat's own behaviour instead: any speech stops the agent at once.
+- **While the agent is still thinking, or the caller goes on within CONTINUE_MERGE_S of stopping** -> the rest of the
+  same question: the old answer is dropped, the two parts become one question. Once the answer is playing and the
+  caller had stopped for longer, what they say is a new turn on its own.
 - **Keypad code** (page message or phone DTMF) -> straight to the brain's check; never STT, the LLM or the logs.
 - **Silence** -> a reprompt after NO_INPUT_S (CODE_WAIT_S while a code is awaited), then goodbye and hang up.
 - **Transfer** -> hold music with "thank you for waiting" every 30 s; the desk's person is bridged in; nobody within
@@ -55,11 +58,12 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat_agent.rules import _BACKCHANNEL, classify_barge, incomplete, is_noise, unclear_speech, words
 
 CODE_PENDING = {"otp_sent", "invalid"}
-STOP_WORDS = {"stop", "wait", "ruko", "rukiye", "bas", "sorry", "no", "nahi"}  # same as the built-in engine
+STOP_WORDS = {"stop", "wait", "ruko", "rukiye", "bas", "sorry", "no", "nahi",  # same as the built-in engine
+              "रुको", "रुकिए", "बस", "नहीं", "स्टॉप", "वेट", "सॉरी"}  # Sarvam writes Hindi in Devanagari
 DUCK_GAIN = 0.3
-BARGE_GRACE_S = 0.3
+BARGE_GRACE_S = 0.3  # speech this soon after the agent starts may be its own echo: judged by its words, never dropped
 BARGE_QUIET_RATIO = 0.25
-CONTINUE_MERGE_S = 1.5
+CONTINUE_MERGE_S = 2.0  # the caller resumed this soon after they stopped: the rest of the same sentence, not a new one
 EARLY_INTERRUPT_WORDS = 3  # streaming STT: this many real words while the agent talks = a real interruption
 HOLD_MESSAGE_S = 30
 STABLE_TEXT_S = 0.3  # TURN_COMPLETION=llm: words this fresh may still be followed by more of the same sentence
@@ -70,9 +74,10 @@ NOISE_WAIT_S = 1.2  # no words this long after a sound stopped = it was noise
 class Turn:
     started: float = field(default_factory=time.monotonic)
     barge: bool = False  # the caller spoke while the agent was talking or thinking
-    ignored: str = ""  # echo_grace | background: not treated as speech at all
+    ignored: str = ""  # background: not treated as speech at all
+    grace: bool = False  # began just as the agent started talking: could be its echo, so no early stop (words decide)
     interrupted: bool = False  # the agent was already stopped for this turn
-    thinking_only: bool = False  # the agent had not started (or had only just started) its reply
+    thinking_only: bool = False  # no answer heard yet, or the caller is going on with the same sentence: join the two
     parts: list[str] = field(default_factory=list)
     interim: str = ""
     no_speech: float = 0.0
@@ -274,13 +279,15 @@ class TurnTaker(FrameProcessor):
         self._turn = turn
         if self.agent_active and self.barge_mode == "classify":
             now = time.monotonic()
-            if self._bot_speaking and now - self._bot_started_at < BARGE_GRACE_S:
-                turn.ignored = "echo_grace"  # the agent only just started talking: most likely its own echo
-            elif self._bot_speaking and self._quieter_than_caller():
+            grace = self._bot_speaking and now - self._bot_started_at < BARGE_GRACE_S
+            if self._bot_speaking and not grace and self._quieter_than_caller():
                 turn.ignored = "background"  # a TV or people nearby: much quieter than this caller
             else:
-                turn.barge = True
-                turn.thinking_only = not self._reply_audio or (self._reply_audio_at and now - self._reply_audio_at < CONTINUE_MERGE_S)
+                # Speech in the first 0.3 s of agent audio used to be dropped as echo: it was often the rest of the
+                # caller's own sentence (bench group B). Now its words decide (classify_barge -> echo).
+                turn.barge, turn.grace = True, grace
+                resumed = self._speech_end and now - self._speech_end < CONTINUE_MERGE_S
+                turn.thinking_only = not self._reply_audio or bool(resumed)
                 if self._bot_speaking:
                     self.mixer.duck(DUCK_GAIN)  # keep talking, quieter, while we check what this is
             await self.tell({"type": "speech_started", "barge_in": turn.barge, "ignored": turn.ignored or None})
@@ -300,7 +307,7 @@ class TurnTaker(FrameProcessor):
             return
         turn.interim = text
         await self.tell({"type": "interim", "text": text})
-        if turn.barge and not turn.interrupted and self.agent_active:
+        if turn.barge and not turn.interrupted and not turn.grace and self.agent_active:
             said = words(text)
             real = [w for w in said if w not in _BACKCHANNEL]
             if any(w in STOP_WORDS for w in said) or len(real) >= EARLY_INTERRUPT_WORDS:
@@ -316,6 +323,7 @@ class TurnTaker(FrameProcessor):
             self._turn = None
             self.mixer.duck(1.0)
             await self.tell({"type": "speech_ignored", "reason": "noise"})
+            self._dropped("noise", "", turn)
             if not self.agent_active:
                 self._arm_no_input()
 
@@ -324,6 +332,8 @@ class TurnTaker(FrameProcessor):
         if self._turn is None:
             self._turn = turn
         text = (frame.text or "").strip()
+        if text and turn.parts and text == turn.parts[-1]:
+            text = ""  # the same final twice (seen after an interruption, bench D): "Nahi nahi ... Nahi nahi ..."
         if text:
             turn.parts.append(text)
             turn.first_text_at = turn.first_text_at or time.monotonic()
@@ -339,6 +349,15 @@ class TurnTaker(FrameProcessor):
             # the words are in but the turn is still held open (Smart Turn "not finished", or the silence timeout):
             # the brain reads them now, as _decide would send them
             self._prepare(" ".join(p for p in (self._pending_prefix, turn.text) if p).strip())
+
+    def _dropped(self, reason: str, text: str, turn: Turn) -> None:
+        """Speech that did not become a question, kept in the call record (call_events) so a missing sentence can be
+        explained: noise | echo | backchannel | background | stop_word. The brain masks the words before saving."""
+        detail = {"reason": reason, "heard": text[:200], "while_agent": turn.barge}
+        if turn.levels:
+            ordered = sorted(turn.levels)
+            detail["speech_dbfs"] = dbfs(ordered[len(ordered) // 2])
+        self.brain.event("speech_dropped", **detail)
 
     def _prepare(self, text: str) -> None:
         if text != self._prepared:
@@ -358,11 +377,13 @@ class TurnTaker(FrameProcessor):
         if turn.ignored:
             self.mixer.duck(1.0)
             await self.tell({"type": "speech_ignored", "reason": turn.ignored, "text": text})
+            self._dropped(turn.ignored, text, turn)
             return
         if turn.barge and not turn.interrupted:
             verdict = classify_barge(text, turn.no_speech, self._agent_text)
             await self.tell({"type": "barge_in_check", "verdict": verdict, "text": text})
             if verdict in ("noise", "echo", "backchannel"):
+                self._dropped(verdict, text, turn)
                 self.mixer.duck(1.0)  # false alarm: back to normal volume (the agent never stopped)
                 if not self.agent_active:
                     self._arm_no_input()
@@ -370,6 +391,7 @@ class TurnTaker(FrameProcessor):
             await self._interrupt()
         if is_noise(text, turn.no_speech):
             await self.tell({"type": "speech_ignored", "reason": "noise"})
+            self._dropped("noise", text, turn)
             if not self.agent_active:
                 self._arm_no_input()
             return
@@ -382,6 +404,7 @@ class TurnTaker(FrameProcessor):
         self._unclear = 0
         said = words(text)
         if turn.barge and not [w for w in said if w not in STOP_WORDS]:
+            self._dropped("stop_word", text, turn)  # not lost: the agent stopped, as asked
             self._arm_no_input()  # just "stop" / "ruko": stay quiet and listen
             return
         merge = self._last_question if turn.barge and turn.thinking_only and not (said and said[0] in STOP_WORDS) else ""

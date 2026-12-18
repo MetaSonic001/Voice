@@ -81,12 +81,30 @@ def is_noise(text: str, no_speech: float, threshold: float = 0.6) -> bool:
     return not t or no_speech >= threshold or t in _HALLUCINATIONS or not words(t)
 
 
+def _longest_run(heard: list[str], said: list[str]) -> int:
+    """The most heard words that appear one after another, in the same order, in what the agent said."""
+    best, prev = 0, [0] * (len(said) + 1)
+    for h in heard:
+        cur = [0] * (len(said) + 1)
+        for j, s in enumerate(said, 1):
+            if h == s:
+                cur[j] = prev[j - 1] + 1
+                best = max(best, cur[j])
+        prev = cur
+    return best
+
+
 def is_echo(text: str, agent_text: str) -> bool:
-    """True if what we heard is mostly the agent's own words (speaker leaking into the microphone)."""
-    heard, said = words(text), set(words(agent_text))
+    """True if what we heard is the agent's own words coming back (speaker leaking into the microphone): most of it is
+    one stretch of the agent's sentence, in order, and that stretch is a real part of the sentence: half of it (or 5+
+    words, unless the agent is asking a question). A reply naming one of the options just offered ("the debit card
+    ending six seven one two", "Zenith Plus") repeats words of the question but is an answer, not echo."""
+    heard, said = words(text), words(agent_text)
     if not heard or not said:
         return False
-    return sum(w in said for w in heard) / len(heard) >= 0.7
+    run = _longest_run(heard, said)
+    asking = agent_text.rstrip().endswith(("?", "?\""))
+    return run >= 0.7 * len(heard) and (run >= 0.5 * len(said) or (run >= 5 and not asking))
 
 
 def classify_barge(text: str, no_speech: float, agent_text: str) -> str:

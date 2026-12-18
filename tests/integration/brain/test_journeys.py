@@ -65,6 +65,27 @@ def test_which_card_is_asked_then_confirmed(client):
     assert picked["outcome"] == "confirm" and "2208" in picked["answer"]
 
 
+def test_which_card_reads_names_negation_and_lets_a_new_request_through(client):
+    # call d5bce0dd: "Zenith Plus" by name was not understood, "debit" inside a "no" was taken as the answer, and a new
+    # request with "credit" in it was read as the card again.
+    sid, _ = _verified(client, RAVI, "block my card")
+    _ask(client, sid, "temporarily")
+    named = _ask(client, sid, "the jenith plus one")  # Ravi's credit card is a Zenith+ ending 6712
+    assert named["outcome"] == "confirm" and "6712" in named["answer"]
+
+    sid, _ = _verified(client, RAVI, "block my card")
+    _ask(client, sid, "temporarily")
+    refused = _ask(client, sid, "nahi, debit nahi, credit wala")  # Ravi has two credit cards: only those are offered
+    assert refused["outcome"] == "clarify" and "6712" in refused["answer"] and "7781" not in refused["answer"], refused
+    picked = _ask(client, sid, "Laksya")
+    assert picked["outcome"] == "confirm" and "2208" in picked["answer"]
+
+    sid, _ = _verified(client, RAVI, "block my card")
+    _ask(client, sid, "temporarily")
+    moved_on = _ask(client, sid, "actually leave that, tell me the interest rate on a credit card loan please")
+    assert moved_on["outcome"] not in ("confirm", "clarify") and "2208" not in moved_on["answer"], moved_on
+
+
 def test_fraud_blocks_first_then_disputes_and_transfers(client, container):
     sid, asked = _verified(client, IMRAN, "I don't recognise a transaction of 8499 on my credit card")
     assert asked["outcome"] == "confirm" and "GLOBALTECH" in asked["answer"] and "permanently block" in asked["answer"]

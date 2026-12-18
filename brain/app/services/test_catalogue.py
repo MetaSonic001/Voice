@@ -41,6 +41,15 @@ def _mark_name(dec: ast.expr) -> str:
     return ""
 
 
+def _is_fixture(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """@pytest.fixture or @fixture(...): pytest never runs these as tests, whatever their name."""
+    for dec in fn.decorator_list:
+        node = dec.func if isinstance(dec, ast.Call) else dec
+        if (isinstance(node, ast.Attribute) and node.attr == "fixture") or (isinstance(node, ast.Name) and node.id == "fixture"):
+            return True
+    return False
+
+
 def _assigned(tree: ast.Module) -> dict[str, ast.expr]:
     """Module-level `NAME = <expression>` (and `NAME: type = ...`), as parsed: nothing is evaluated."""
     out: dict[str, ast.expr] = {}
@@ -78,11 +87,11 @@ def _pytest_file(path: Path, rel: str, folder_tags: list[str]) -> tuple[dict, li
     group = rel.removeprefix("tests/").removesuffix(".py")
     found: list[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef, list[ast.expr]]] = []
     for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test") and not _is_fixture(node):
             found.append((node.name, node, []))
         elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
             for sub in node.body:
-                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)) and sub.name.startswith("test"):
+                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)) and sub.name.startswith("test") and not _is_fixture(sub):
                     found.append((f"{node.name}::{sub.name}", sub, node.decorator_list))
     rows = []
     for name, fn, outer in found:
@@ -180,6 +189,42 @@ def _calls(path: Path) -> list[dict] | None:
     return rows
 
 
+_TT_GROUPS = {"A": "A · complete question", "B": "B · question with a pause", "C": "C · backchannel while the agent talks",
+              "D": "D · interruption", "E": "E · noise while the agent talks", "F": "F · noise while it listens",
+              "G": "G · question under noise"}
+_TT_NOISY = ("q_en_minbal", "q_en_fd", "q_hi_fd", "q_hx_balance")  # as in scenarios.build(): 4 questions x 2 noises x 2 levels
+
+
+def _turntaking(manifest: Path) -> list[dict] | None:
+    """The bench's scenarios, from the clip list its audio was made from (same rules as scenarios.build())."""
+    try:
+        m = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    file = "tests/voice/turntaking/scenarios.py"
+
+    def row(sid: str, g: str, name: str, doc: str = "") -> dict:
+        return {"id": sid, "name": name or sid, "group": _TT_GROUPS[g], "file": file, "doc": doc, "tags": [g]}
+
+    rows = [row(f"A_{c['id']}", "A", c["text"]) for c in m.get("complete", [])]
+    rows += [row(f"B_{p['id']}", "B", p["text"], f"{p.get('kind', '')}, pause {p.get('pause_ms')} ms") for p in m.get("paused", [])]
+    for g, key, doc in (("C", "backchannel", "the agent should keep talking"), ("D", "interrupt", "the agent should stop"),
+                        ("E", "noise", "the agent should keep talking")):
+        rows += [row(f"{g}_{c['id']}", g, c.get("text") or c["id"], doc) for c in m.get(key, [])]
+    rows += [row(f"F_{c['id']}", "F", c.get("text") or c["id"], "no turn at all") for c in m.get("noise", [])]
+    noisy = [c for c in m.get("complete", []) if c["id"] in _TT_NOISY]
+    rows += [row(f"G_{c['id']}_{n}_{snr}", "G", c["text"], f"{n[2:]} at {snr} dB")
+             for n in ("n_babble", "n_pink") for snr in (10, 5) for c in noisy]
+    return rows
+
+
+def _load_test() -> list[dict]:
+    return [{"id": "load", "name": "Many callers at once on the brain's real turn path", "group": "capacity",
+             "file": "tests/load/run.py", "tags": ["capacity"],
+             "doc": "One measurement, repeated for each number of callers in `steps` (for example 1,2,5,10): turn latency, "
+                    "errors, CPU, memory and event-loop lag, and an estimate of calls per vCPU."}]
+
+
 def _from_last_run(runs: Path, suite: str) -> tuple[list[dict], str]:
     """The items of the suite's newest finished run: the only way to list tests that are built by running code."""
     folders = sorted((p for p in runs.glob(f"*-{suite}") if (p / "items.jsonl").is_file()), reverse=True) if runs.is_dir() else []
@@ -199,7 +244,8 @@ def _from_last_run(runs: Path, suite: str) -> tuple[list[dict], str]:
 def _key(tests_dir: Path, runs: Path, suites: list[dict]) -> tuple:
     """Every file the catalogue reads, with its size and time: when any changes (or a file comes or goes), build again."""
     repo = tests_dir.parent
-    paths = [tests_dir / "suites.yaml", tests_dir / "voice" / "engine" / "calls.py", *sorted((tests_dir / "conversation" / "packs").glob("*.yaml"))]
+    paths = [tests_dir / "suites.yaml", tests_dir / "voice" / "engine" / "calls.py",
+             tests_dir / "voice" / "turntaking" / "audio" / "manifest.json", *sorted((tests_dir / "conversation" / "packs").glob("*.yaml"))]
     for s in suites:
         if s.get("path") and (repo / s["path"]).is_dir():
             paths += sorted(p for p in (repo / s["path"]).rglob("test_*.py") if "__pycache__" not in p.parts)
@@ -229,8 +275,12 @@ def build(tests_dir: Path, runs: Path, suites: list[dict]) -> dict:
             tests = _redteam(packs)
         elif sid in ("golden", "retrieval"):
             tests = _golden(packs) if sid == "golden" else [r for r in _golden(packs) if "source" in r["doc"]]
+        elif sid == "load":
+            tests = _load_test()
         else:
-            tests = _calls(tests_dir / "voice" / "engine" / "calls.py") if sid == "voice-engine" else None
+            tests = (_calls(tests_dir / "voice" / "engine" / "calls.py") if sid == "voice-engine"
+                     else _turntaking(tests_dir / "voice" / "turntaking" / "audio" / "manifest.json") if sid == "turntaking"
+                     else None)
             if tests is None:
                 tests, run_id = _from_last_run(runs, sid)
                 source = f"last run {run_id}" if run_id else "none"

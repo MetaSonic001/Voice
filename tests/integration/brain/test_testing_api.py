@@ -98,10 +98,17 @@ def test_nothing_outside_the_runs_folder(client, testruns, path):
 
 
 def test_starting_is_off_by_default(client, container):
-    assert container.settings.test_runner == "off"
-    r = client.post("/api/v1/testing/runs", json={"suite": "unit"})
-    assert r.status_code == 403 and "TEST_RUNNER" in r.json()["detail"]
-    assert client.get("/api/v1/testing").json()["runner"] == "off"
+    from app.config import Settings
+
+    assert Settings.model_fields["test_runner"].default == "off"  # the code's default, whatever brain/.env says
+    before = container.settings.test_runner
+    container.settings.test_runner = "off"  # the shared test container reads brain/.env, which may say queue
+    try:
+        r = client.post("/api/v1/testing/runs", json={"suite": "unit"})
+        assert r.status_code == 403 and "TEST_RUNNER" in r.json()["detail"]
+        assert client.get("/api/v1/testing").json()["runner"] == "off"
+    finally:
+        container.settings.test_runner = before
 
 
 def test_start_checks_options_and_cost_then_queues(client, container, runner):

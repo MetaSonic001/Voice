@@ -224,3 +224,23 @@ def test_the_systems_re_ask_after_verification_is_not_the_caller_repeating():
     assert next(c for c in rv.code_checks(old, packet) if c.name == "caller_not_repeating_themselves").ok
     new = {**old, "turns": [old["turns"][0], old["turns"][1] | {"input": "after_verification_chat"}]}
     assert rv.build_packet(new)["turns"][1]["input"] == rv.REASK
+
+
+async def test_withheld_bank_replies_are_marked_and_their_wording_is_not_judged(client, container, monkeypatch):
+    # Dec 2026: the judge read "(customer information handled by ...)" as the reply and marked every verified turn
+    # poor_voice_response. It still never sees the reply; it is told so, and findings about its wording are dropped.
+    seen = {}
+
+    class Reader(Judge):
+        async def json(self, model, system, user, schema, max_tokens=400, effort=None):
+            seen["user"] = user
+            return await super().json(model, system, user, schema, max_tokens, effort)
+
+    judge = Reader(findings=[
+        {"category": "poor_voice_response", "source": "agent", "turn": 1, "quote": "", "what_happened": "placeholder", "fix": "x"},
+        {"category": "lost_context", "source": "agent", "turn": 1, "quote": "", "what_happened": "lost the thread", "fix": "y"}])
+    monkeypatch.setattr(container.reviews, "llm", judge)
+    sid = _call(client, container, ["What is my account balance?"], caller=RAVI)  # a personal turn: withheld
+    row = await container.reviews.review(sid, force_judge=True)
+    assert rv.WITHHELD in seen["user"] and "deterministic banking workflow" not in seen["user"]
+    assert [f["category"] for f in row["judge"]["findings"]] == ["lost_context"]

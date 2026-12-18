@@ -3626,6 +3626,10 @@
     [
      "\\bBSBDA\\b",
      "B S B D A"
+    ],
+    [
+     "\\bLaksya\\b",
+     "Lakshya"
     ]
    ],
    "hinglish": [
@@ -3652,6 +3656,10 @@
     [
      "\\bBSBDA\\b",
      "B S B D A"
+    ],
+    [
+     "\\bLaksya\\b",
+     "Lakshya"
     ]
    ]
   }

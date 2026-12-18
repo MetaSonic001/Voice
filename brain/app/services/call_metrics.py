@@ -147,7 +147,7 @@ def _shares(totals: dict[str, float]) -> dict[str, int]:
 def _cost(tokens: dict, spoken_chars: int, caller_speech_ms: float, prices: dict) -> dict:
     """Rupees, from the prices in settings. A price of 0 means "not set": that part is left out and listed."""
     parts = {
-        "llm_input": (tokens["prompt_tokens"] - tokens["cache_read_tokens"]) / 1e6 * prices.get("llm_input_per_m", 0)
+        "llm_input": max(0, tokens["prompt_tokens"] - tokens["cache_read_tokens"]) / 1e6 * prices.get("llm_input_per_m", 0)
         + tokens["cache_read_tokens"] / 1e6 * prices.get("llm_cached_input_per_m", 0),
         "llm_output": tokens["completion_tokens"] / 1e6 * prices.get("llm_output_per_m", 0),
         "tts": spoken_chars / 1000 * prices.get("tts_per_1k_chars", 0),

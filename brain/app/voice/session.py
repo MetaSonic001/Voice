@@ -56,7 +56,8 @@ BARGE_VAD_START = 0.65  # while the agent talks, a frame must score this high to
 BARGE_QUIET_RATIO = 0.25  # ... and be at least this loud relative to the caller's own speech (-12 dB)
 BARGE_GRACE_S = 0.3  # ... and not in the first 0.3 s of agent audio
 DUCK_GAIN = 0.3  # agent volume while a possible interruption is checked
-_STOP_WORDS = {"stop", "wait", "ruko", "rukiye", "bas", "sorry", "no", "nahi"}  # said to interrupt the agent
+_STOP_WORDS = {"stop", "wait", "ruko", "rukiye", "bas", "sorry", "no", "nahi",  # said to interrupt the agent
+               "रुको", "रुकिए", "बस", "नहीं", "स्टॉप", "वेट", "सॉरी"}  # Sarvam writes Hindi in Devanagari
 CONTINUE_MERGE_S = 1.5  # caller speech starting this soon after the reply's first audio continues their last question
 
 
@@ -389,6 +390,7 @@ class VoiceSession:
         if is_noise(result.text, result.no_speech):
             self._capture = None
             self._emit({"type": "speech_ignored", "reason": "noise"})
+            self._audit("speech_dropped", reason="noise", heard=result.text[:200], while_agent=False)
             if not self.agent_active:
                 self._arm_no_input()
             return
@@ -421,6 +423,7 @@ class VoiceSession:
         self._emit({"type": "barge_in_check", "verdict": verdict, "text": result.text})
         if verdict in ("noise", "echo", "backchannel"):
             self._capture = None
+            self._audit("speech_dropped", reason=verdict, heard=result.text[:200], while_agent=True)
             self.player.duck(1.0)  # false alarm: back to normal volume (the agent never stopped)
             return
         # the agent hadn't started speaking this reply, or had only just started: the caller is still on their question

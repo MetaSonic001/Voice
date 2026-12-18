@@ -119,6 +119,29 @@ class Retriever:
         if self.s.rerank:
             self.reranker.score("warm up", ["warm up"])
 
+    def warm_for_call(self) -> None:
+        """A call is starting (its greeting is playing): run the search model once, so the first question does not pay
+        for waking it. Office laptop, Dec 2026: after a few idle minutes the first embedding took 3.0-4.5 s (timed out
+        at SEARCH_TIMEOUT_S and the question was refused); the next ones 0.1-0.4 s. cpu_ms was close to wall_ms with no
+        disk reads, so the model's memory had gone cold (likely the Docker VM giving memory back to Windows)."""
+        if time.monotonic() - self._last_used < 20:
+            return
+        self._last_used = time.monotonic()
+        t = time.perf_counter()
+        self.embedder.embed_query("warm up")
+        if _ms(t) >= SLOW_EMBED_MS:
+            logger.info("search model was cold at call start", extra={"data": {"warm_ms": _ms(t)}})
+
+    def keep_warm(self) -> bool:
+        """EMBED_KEEP_WARM_S: run one tiny embedding when the model has been idle that long, so the first question of the
+        next call finds it warm. About 0.1 s of CPU each time, only while idle. Returns True if it ran."""
+        idle = getattr(self.s, "embed_keep_warm_s", 0)
+        if not idle or time.monotonic() - self._last_used < idle:
+            return False
+        self._last_used = time.monotonic()
+        self.embedder.embed_query("warm up")
+        return True
+
     def dense(self, vector: list[float], k: int) -> list[Hit]:
         if self.vectors is not None:
             return self._dense_store(vector, k)

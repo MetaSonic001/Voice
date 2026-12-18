@@ -57,7 +57,10 @@ class Settings(BaseModel):
     turn_mode: str = "smart_turn"  # smart_turn | silence | sarvam_vad
     barge_in: str = "classify"  # classify (duck, then decide: noise / echo / "haan" / real) | pipecat (stop at once)
     noise_filter: str = "none"  # none | rnnoise | hush | krisp
-    smart_turn_stop_ms: int = 0  # Smart Turn's fallback when it hears "not finished": end anyway after this much silence (0 = INCOMPLETE_WAIT_MS)
+    # Smart Turn's fallback when it hears "not finished": end anyway after this much silence (0 = INCOMPLETE_WAIT_MS).
+    # 1500 (Dec 2026 bench, office laptop): pauses inside a question 17/24 kept whole vs 15/24 at 2500, and complete
+    # questions end 0.5 s sooner on average (0.87 s vs 1.40 s)
+    smart_turn_stop_ms: int = 1500
     incomplete_rule: bool = True  # "...and", "aur", "matlab": wait longer (our rule; on top of Smart Turn)
     hush_lib_path: str = ""  # NOISE_FILTER=hush: the Weya NC library (weya_nc.dll / libweya_nc.so), after security review
     hush_model_path: str = ""  # ... and its model bundle (advanced_dfnet16k_model_best_onnx.tar.gz)

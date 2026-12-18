@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     search_url: str = ""  # http mode: e.g. http://au-search.internal:8200
     search_token: SecretStr = SecretStr("")  # shared by brain and search server; never printed
     sagemaker_endpoint: str = ""  # sagemaker mode: the endpoint's name (in AWS_REGION); the caller needs sagemaker:InvokeEndpoint
+    # Keep the search model warm while idle: one tiny embedding when it has not run for this many seconds (0 = off).
+    # Without it, the first question after a few idle minutes took 3-4.5 s to embed on the office laptop (Docker, CPU).
+    embed_keep_warm_s: int = 60
     search_timeout_s: float = 3.0  # per question-time request (embed one query / rerank one list)
     search_ingest_timeout_s: float = 60.0  # per batch of chunks while a document is indexed
 
@@ -108,10 +111,12 @@ class Settings(BaseSettings):
     # Pipecat calls: understand the words while the engine waits to be sure the caller has finished; used only when the
     # turn's understanding input turns out identical (conversation.prepare). Costs one unused LLM call when they go on.
     early_understanding: bool = True
-    # Pipecat calls: off | llm. llm = the understanding call also says whether the caller finished their sentence
+    # off | llm. llm = the understanding call also says whether the caller finished their sentence
     # (prompts/turn_completion.md), in place of the "...and / aur" word rule: unfinished -> the engine keeps listening
-    # (up to INCOMPLETE_WAIT_MS); finished while Smart Turn still waits -> the reply starts at once. Changes the
-    # understanding prompt: run the smoke set on Bedrock before turning it on.
+    # (up to INCOMPLETE_WAIT_MS); finished while Smart Turn still waits -> the reply starts at once.
+    # One env name, two readers: this brain-wide value (off: text turns and the built-in engine) and Pipecat's own
+    # (pipecat_agent/config.py, default llm), which asks for it per call. Unset = Pipecat calls use it, nothing else
+    # does; TURN_COMPLETION=off turns it off for Pipecat calls too. Both are logged at startup.
     turn_completion: str = "off"
     history_turns: int = 6  # recent turns the understanding step sees; caller facts (senior citizen...) last the whole call
 

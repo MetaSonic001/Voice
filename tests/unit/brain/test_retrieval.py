@@ -60,6 +60,25 @@ def test_a_remote_gpu_is_still_woken():
     assert embedder.calls == ["warm up"]
 
 
+def test_a_call_start_wakes_the_search_model_on_a_cpu_too():
+    # office laptop: the first question after idle took 3-4.5 s to embed; the greeting now runs it once
+    r, embedder = _retriever(device="cpu")
+    r._last_used = 0
+    r.warm_for_call()
+    r.warm_for_call()  # just used: not again
+    assert embedder.calls == ["warm up"]
+
+
+def test_keep_warm_runs_only_when_idle_and_switched_on():
+    r, embedder = _retriever(embed_keep_warm_s=60)
+    assert r.keep_warm() is False  # just made: not idle yet
+    r._last_used = 0
+    assert r.keep_warm() is True and embedder.calls == ["warm up"]
+    off, e2 = _retriever(embed_keep_warm_s=0)
+    off._last_used = 0
+    assert off.keep_warm() is False and e2.calls == []
+
+
 async def test_a_stuck_search_vector_does_not_hold_the_turn():
     """Live call 59253c54: keyword search finished, the query vector never came, and the caller heard 52 s of silence.
     Past SEARCH_TIMEOUT_S the turn goes on with the keyword results alone."""

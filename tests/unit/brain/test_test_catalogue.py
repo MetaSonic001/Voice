@@ -2,6 +2,9 @@
 
 import os
 import time
+from pathlib import Path
+
+import pytest
 
 from app.services import test_catalogue
 
@@ -20,6 +23,11 @@ import pytest
 raise SystemExit("this file must never be run by the catalogue")
 
 CASES = [1, 2, 3]
+
+
+@pytest.fixture
+def testruns():  # a fixture whose name starts with "test": pytest does not run it, so it is not counted
+    return []
 
 
 def test_round_rupees():
@@ -81,3 +89,16 @@ CALLS = [{"id": "C01", "lang": "en", "caller": RAVI, "what": "greeting", "steps"
     assert c["suites"]["voice-engine"]["tests"][0]["doc"] == "Hello there"
     assert c["suites"]["turntaking"]["source"] == "last run 20261216-120000-turntaking"
     assert c["suites"]["turntaking"]["tests"][0]["name"] == "pause mid-question"
+
+
+def test_turn_taking_scenarios_match_the_bench_and_load_is_one_test(tmp_path):
+    from tests.voice.turntaking.scenarios import build
+
+    real = Path(__file__).resolve().parents[2]  # the repo's tests/
+    manifest = real / "voice" / "turntaking" / "audio" / "manifest.json"
+    if not manifest.is_file():  # gitignored: only there after tests/voice/turntaking/make_audio.py
+        pytest.skip("the bench audio is not made yet (make_audio.py)")
+    rows = test_catalogue._turntaking(manifest)
+    assert [r["id"] for r in rows] == [s.id for s in build()]  # same 70 scenarios, same order
+    c = test_catalogue.build(_repo(tmp_path), tmp_path / "runs", [{"id": "load"}])
+    assert c["suites"]["load"]["count"] == 1

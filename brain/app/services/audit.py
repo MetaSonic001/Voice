@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from app.db import Database
 from app.logs import log
 from app.services.call_metrics import call_metrics
+from app.services.privacy import redact
 
 logger = logging.getLogger(__name__)
 transcript_log = logging.getLogger("app.transcript")
@@ -103,6 +104,8 @@ class AuditStore:
         self._last_health_alert = 0.0
 
     def event(self, session_id: str, event_type: str, /, **detail) -> None:
+        if isinstance(detail.get("heard"), str):  # the caller's own words (speech_dropped): masked like every transcript
+            detail["heard"] = redact(detail["heard"])[:200]
         with self.db.connection() as conn:
             conn.execute("INSERT INTO call_events (session_id, kind, detail) VALUES (%s, %s, %s)",
                          (session_id, event_type, json.dumps(detail, default=str)))

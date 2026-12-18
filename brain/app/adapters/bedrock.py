@@ -169,7 +169,7 @@ class BedrockLLM:
                 adapter_retries = response.get("_adapter_retries", 0)
                 return block["toolUse"]["input"], {
                     "model": model, "latency_ms": round((time.perf_counter() - start) * 1000),
-                    "prompt_tokens": usage.get("inputTokens", 0), "completion_tokens": usage.get("outputTokens", 0),
+                    "prompt_tokens": _all_input(usage), "completion_tokens": usage.get("outputTokens", 0),
                     "cache_read_tokens": usage.get("cacheReadInputTokens", 0), "effort": self._effort_sent(model, effort),
                     "cache_write_tokens": usage.get("cacheWriteInputTokens", 0),
                     "server_latency_ms": response.get("metrics", {}).get("latencyMs"),
@@ -216,7 +216,7 @@ class BedrockLLM:
                         meta["ttft_ms"] = round((time.perf_counter() - start) * 1000)
                     yield value
                 elif kind == "usage":
-                    meta["prompt_tokens"] = value.get("inputTokens", 0)
+                    meta["prompt_tokens"] = _all_input(value)
                     meta["completion_tokens"] = value.get("outputTokens", 0)
                     meta["cache_read_tokens"] = value.get("cacheReadInputTokens", 0)
                 elif kind == "error":
@@ -229,3 +229,9 @@ class BedrockLLM:
 
     async def close(self) -> None:
         pass
+
+
+def _all_input(usage: dict) -> int:
+    """Every input token, cached or not, as OpenAI's prompt_tokens counts them. Bedrock's inputTokens leaves out the
+    cache reads and writes (reported on their own), so the cost step's "prompt minus cached" went negative."""
+    return usage.get("inputTokens", 0) + usage.get("cacheReadInputTokens", 0) + usage.get("cacheWriteInputTokens", 0)

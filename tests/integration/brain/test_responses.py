@@ -225,7 +225,7 @@ def test_stale_mock_bank_is_reseeded_for_today(container):
 @pytest.mark.parametrize("text,lang,spoken", [
     ("Your reference number is AU261116001210, and", "en", "A.U., 2 6 1 1, 1 6 0 0, 1 2 1 0, and"),  # not one huge number
     ("Your complaint number is AU-CMP-20261117-0003.", "en", "A.U. C M P, 2 0 2 6, 1 1 1 7, 0 0 0 3."),
-    ("Your card ending 6712 and mobile 9000000101.", "en", "ending 6712 and mobile 9000000101."),  # endings left alone
+    ("Your card ending 6712 and mobile 9000000101.", "en", "ending 6 7 1 2 and mobile 9000000101."),  # endings digit by digit (Dec 2026)
 ])
 def test_reference_numbers_are_read_digit_by_digit(text, lang, spoken):
     from app.services.numbers import speech_text

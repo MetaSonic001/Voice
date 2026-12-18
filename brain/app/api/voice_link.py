@@ -180,6 +180,7 @@ async def link(ws: WebSocket):
 
         if hasattr(c.llm, "warm"):  # the LLM connection opens while the greeting plays, not on the first question
             asyncio.get_running_loop().run_in_executor(None, c.llm.warm)
+        asyncio.get_running_loop().run_in_executor(None, c.retriever.warm_for_call)  # and the search model wakes
         audit("call_started", caller=mask_number(caller), language=first.get("language"), recorded=bool(recorder),
               engine=str(first.get("engine") or "external")[:20])
         LIVE_SESSIONS[session_id] = call

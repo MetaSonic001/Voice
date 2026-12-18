@@ -294,6 +294,11 @@ function Integrity({ call }: { call: CallRecord }) {
   );
 }
 
+const DROP_TEXT: Record<string, string> = {
+  noise: "noise, no words", echo: "taken as the agent's own echo", backchannel: "a short \"haan\"/\"ok\" while the agent spoke",
+  background: "much quieter than the caller: taken as background", stop_word: "\"stop\": the agent stopped",
+};
+
 function timeline(call: CallRecord): Item[] {
   // A turn is placed at the moment the caller asked (it is saved when the reply is complete).
   const items: Item[] = call.turns.map((t) => ({ at: new Date(new Date(t.created_at).getTime() - t.total_ms).toISOString(), kind: "turn", turn: t }));
@@ -303,6 +308,8 @@ function timeline(call: CallRecord): Item[] {
     else if (e.kind === "call_started") items.push({ at: e.created_at, kind: "event", label: "Live call started" });
     else if (e.kind === "call_ended") items.push({ at: e.created_at, kind: "event", label: `Call ended: ${d.reason ?? ""}` });
     else if (e.kind === "interrupted") items.push({ at: e.created_at, kind: "event", label: "Caller interrupted the agent", text: d.while_saying ? `while it was saying "${d.while_saying}"` : undefined });
+    else if (e.kind === "speech_dropped") items.push({ at: e.created_at, kind: "event", tone: d.reason === "stop_word" ? undefined : "warn",
+      label: `Caller speech not used (${DROP_TEXT[d.reason] ?? d.reason})`, text: d.heard ? `heard "${d.heard}"` : undefined });
     else if (e.kind === "error") items.push({ at: e.created_at, kind: "event", label: `System error (${d.source})`, text: d.error, tone: "bad" });
     else if (e.kind === "card_action") items.push({ at: e.created_at, kind: "event", tone: d.done ? undefined : "bad",
       label: `Card action: ${String(d.action).replace("_", " ")} ${d.card}`, text: d.done ? `done, reference ${d.reference}` : "did not complete" });

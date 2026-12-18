@@ -31,6 +31,65 @@ logger = logging.getLogger(__name__)
 PENDING_TTL = timedelta(minutes=5)
 _CREDIT = re.compile(r"credit|क्रेडिट|zenith|ananta|laksya", re.I)
 _DEBIT = re.compile(r"debit|डेबिट|atm card|rupay|visa", re.I)
+_KIND_WORD = re.compile(r"credit|क्रेडिट|debit|डेबिट", re.I)
+_NOT_AFTER = {"nahi", "nahin", "mat", "नहीं", "मत"}  # Hindi: "debit nahi" - the card word comes first
+_NOT_BEFORE = {"not", "don't", "dont"}  # English: "not the debit card"
+_LEADING_NO = re.compile(r"^(?:\s*(?:no|nahi|nahin|nope|नहीं|na)\b[\s,.!]*)+", re.I)
+_CLAUSE = re.compile(r"[,.;।!?]|\b(?:but|lekin|balki|instead|par)\b|लेकिन|बल्कि", re.I)
+_NAME_WORD = re.compile(r"[a-zऀ-ॿ]+|\d+", re.I)
+_NEW_REQUEST_WORDS = 9  # a reply this long that names no card is a new request, not "which card" (call d5bce0dd)
+
+
+def card_kind(raw: str) -> str:
+    """'credit' | 'debit' | '' from a reply to "which card?". A kind said with "not" / "nahi" next to it is the one the
+    caller does NOT mean: "debit nahi, credit wala" -> credit; "not the debit card" -> credit (call d5bce0dd took the
+    "debit" in "nahi, debit nahi" as the answer). A leading "no" / "nahi" answers the question, it negates nothing."""
+    text = _LEADING_NO.sub("", raw)
+    wanted, refused = set(), set()
+    for clause in _CLAUSE.split(text):
+        if not clause:
+            continue
+        toks = [t.lower() for t in re.findall(r"[\w'ऀ-ॿ]+", clause)]
+        kinds = [(i, "credit" if re.match(r"credit|क्रेडिट", t, re.I) else "debit") for i, t in enumerate(toks) if _KIND_WORD.match(t)]
+        hit = set()
+        for n, t in enumerate(toks):  # "nahi" refuses the card word just before it, "not" the one just after it
+            if t in _NOT_AFTER:
+                near = [k for k in kinds if 0 < n - k[0] <= 3]
+                hit.update(near[-1:])
+            elif t in _NOT_BEFORE:
+                near = [k for k in kinds if 0 < k[0] - n <= 3]
+                hit.update(near[:1])
+        for k in kinds:
+            (refused if k in hit else wanted).add(k[1])
+    if len(wanted) == 1:
+        return wanted.pop()
+    if not wanted and len(refused) == 1:  # "not the debit one": the other kind
+        return "credit" if refused.pop() == "debit" else "debit"
+    if not wanted and not refused:  # a product name: "Zenith", "RuPay"
+        return "credit" if _CREDIT.search(raw) else "debit" if _DEBIT.search(raw) else ""
+    return ""
+
+
+def _name_words(text: str) -> list[str]:
+    return _NAME_WORD.findall(text.lower().replace("+", " plus "))
+
+
+def named_card(raw: str, customer: Customer | None) -> tuple[str, str] | None:
+    """(kind, last4) of the one card whose product name the caller said ("the Zenith Plus one", "jenith plus"), with a
+    little room for how speech-to-text spells it. None if no card, or more than one, matches."""
+    if customer is None:
+        return None
+    from difflib import SequenceMatcher
+
+    heard = _name_words(raw)
+
+    def said(word: str) -> bool:
+        return any(w == word or (len(word) >= 4 and SequenceMatcher(None, w, word).ratio() >= 0.8) for w in heard)
+
+    found = {(k, c.last4) for k, c in card_actions._cards(customer)
+             if (name := [w for w in _name_words(getattr(c, "variant", "") or "") if w not in ("card", "debit", "credit")])
+             and all(said(w) for w in name)}
+    return found.pop() if len(found) == 1 else None
 
 
 @dataclass
@@ -126,7 +185,7 @@ class Journeys:
         if kind == "block_type":  # the answer to "temporarily, or permanently?", read in code
             block = "permanent" if _PERMANENT.search(raw) else "temporary" if _TEMPORARY.search(raw) else ""
             digits = re.search(r"(?<!\d)(\d{4})(?!\d)", raw)
-            card = "credit" if _CREDIT.search(raw) else "debit" if _DEBIT.search(raw) else ""
+            card = card_kind(raw)
             req = p["req"] | ({"card_last4": digits.group(1)} if digits else {}) | ({"card": card} if card else {})
             customer = self.auth.verified_customer(session_id) if block else None
             if customer:
@@ -137,16 +196,19 @@ class Journeys:
                 # "the credit card ending 6712": the card is kept, the choice is asked once more
                 return Step([j("block_type_again", lang)], "clarify", pending={**p, "req": req, "asked_again": True})
             return None
-        if kind == "action_target":  # the answer to "which card?": last digits or debit / credit, read in code
+        if kind == "action_target":  # the answer to "which card?": last digits, the card's name, or debit / credit
             digits = re.search(r"(?<!\d)(\d{4})(?!\d)", raw)
-            card = "credit" if _CREDIT.search(raw) else "debit" if _DEBIT.search(raw) else ""
-            if not digits and reply in ("yes", "no") and len(raw.split()) <= 3:  # "yes" names no card: ask again, never pick one
-                customer = self.auth.verified_customer(session_id)
+            customer = self.auth.verified_customer(session_id)
+            named = None if digits else named_card(raw, customer)
+            card = named[0] if named else card_kind(raw)
+            if not digits and not named and len(raw.split()) >= _NEW_REQUEST_WORDS:
+                return None  # "...mujhe credit card pe loan chahiye": a new request; the question is dropped, it is understood
+            if not digits and not named and reply in ("yes", "no") and len(raw.split()) <= 3:  # names no card: ask again
                 return self.action(session_id, customer, p["req"], lang, then=p.get("then") or None) if customer else None
-            customer = self.auth.verified_customer(session_id) if (digits or card) else None
-            if customer:
-                req = p["req"] | {"card_last4": digits.group(1) if digits else p["req"].get("card_last4", ""),
-                                  "card": card or p["req"].get("card", "")}
+            if customer and (digits or named or card):
+                last4 = digits.group(1) if digits else named[1] if named else p["req"].get("card_last4", "")
+                # the card type asked about first is kept unless the caller names another ("credit card kho gaya", "6712")
+                req = p["req"] | {"card_last4": last4, "card": card or p["req"].get("card", "")}
                 return self.action(session_id, customer, req, lang, then=p.get("then") or None)
             return None
         if reply == "no":

@@ -125,3 +125,52 @@ def test_opener_is_said_only_for_a_checked_kb_question():
         assert opener_for(u, "en", guided=False) == "", why
     assert opener_for(_u("Let me check that."), "en", guided=True) == ""  # a guided flow is waiting
     assert opener_for(_u("Let me check that."), "hi", guided=False) == ""  # reply language changed by code
+
+
+@pytest.mark.parametrize("heard,verdict", [
+    ("debit card", "interrupt"), ("the debit card ending two two zero eight", "interrupt"), ("Zenith Plus", "interrupt"),
+    ("which card would you like to block the credit card ending two two zero eight", "echo"),  # half the question back
+])
+def test_naming_an_offered_option_is_an_answer_not_echo(heard, verdict):
+    # call d5bce0dd: "debit card" said over the card list was dropped as echo (every word was in the agent's sentence)
+    agent = "Which card would you like to block: the credit card ending two two zero eight or the debit card ending six seven one two?"
+    assert classify_barge(heard, 0.0, agent) == verdict
+
+
+def test_echo_of_a_short_sentence():
+    assert classify_barge("ten thousand rupees", 0.0, "Ten thousand rupees.") == "echo"
+
+
+def test_a_clarify_question_drops_a_rate_range_built_from_rows():
+    from app.services.conversation import _no_built_range
+
+    # call 780c1892: the range was put together from a few rows (7.60% existed elsewhere)
+    rows = ["12 months: 7.25% | senior 7.75%", "5 years: 4.00% general", "2 years: 7.50% senior"]
+    built = "Senior citizen rates range from 4.00% to 7.50% depending on the tenure [1][2]. For how long would you like to keep it?"
+    assert _no_built_range(built, rows) == "For how long would you like to keep it?"
+    stated = ["Savings interest: 3.00% to 7.00% per annum depending on the balance slab."]
+    asked = "It is 3.00% to 7.00% depending on the balance [1]. What balance do you usually keep?"
+    assert _no_built_range(asked, stated) == asked  # one passage states that range itself
+    assert _no_built_range("It depends on the tenure [1]. How long?", rows) == "It depends on the tenure [1]. How long?"
+
+
+@pytest.mark.parametrize("text,lang,said", [
+    ("Your credit card ending 6712 is blocked.", "en", "ending 6 7 1 2"),
+    ("आपके 6712 वाले कार्ड", "hi", "6 7 1 2 वाले"),
+    ("Maine aapke 0105 par khatam hone wale number par OTP bheja", "hinglish", "0 1 0 5 par khatam"),
+    ("The limit is Rs 5 Cr.", "en", "₹5 crore."),
+    ("सीमा 5 Cr है", "hi", "5 करोड़"),
+    ("The Laksya card", "en", "Lakshya"), ("Laksya card", "hinglish", "Lakshya"), ("Zenith+ card", "en", "Zenith Plus"),
+    ("Download the AU 0101 app. The fee is ₹2500.", "en", "zero one zero one app. The fee is ₹2500."),  # amounts stay numbers
+])
+def test_spoken_endings_crore_and_names(text, lang, said):
+    from app.services.numbers import speech_text
+
+    assert said in speech_text(text, lang)
+
+
+def test_zenith_plus_is_a_speech_key_term():
+    from app.voice.vocab import terms_for
+
+    terms = terms_for("base")
+    assert "Zenith Plus" in terms and len(terms_for("extended")) <= 50

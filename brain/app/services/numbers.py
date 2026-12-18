@@ -126,6 +126,18 @@ def _spell_reference(m: re.Match) -> str:
     return f"{letters}, {', '.join(groups)}"
 
 
+# A card, account or mobile ending ("ending 6712", "6712 वाला", "6712 par khatam"): said digit by digit, the way a caller
+# checks it against the card, not "six thousand seven hundred twelve" (heard in live calls, Dec 2026).
+_ENDING_BEFORE = re.compile(r"(\b(?:ending(?:\s+(?:with|in))?|account|card|अकाउंट|कार्ड)\s+)(\d{4})\b", re.I)
+_ENDING_AFTER = re.compile(r"(?<![\d₹,.])\b(\d{4})(?=\s+(?:वाले|वाला|वाली|wala|wale|wali|पर\s+ख़?त्म|पर\s+खत्म|par\s+khatam))", re.I)
+# "₹2 Cr", "5cr": the voice reads "Cr" as letters (or "car"). Crore / करोड़ in full.
+_CRORE = re.compile(r"(\d)\s*Crs?\b", re.I)
+
+
+def _digit_by_digit(digits: str) -> str:
+    return " ".join(digits)
+
+
 def speech_text(answer: str, language: str) -> str:
     """Text ready for TTS: no citation markers or markup, reference numbers spelled out, "Rs" / "INR" as "₹".
 
@@ -136,6 +148,9 @@ def speech_text(answer: str, language: str) -> str:
     text = re.sub(r"\s*;\s+", ". ", text)  # a semicolon joins two ideas: spoken, a full stop gives the caller a pause
     text = spoken_punctuation(text, language)
     text = re.sub(r"\b(Rs\.?|INR)\s*", "₹", text)
+    text = _CRORE.sub(lambda m: f"{m.group(1)} {'करोड़' if language == 'hi' else 'crore'}", text)
+    text = _ENDING_BEFORE.sub(lambda m: m.group(1) + _digit_by_digit(m.group(2)), text)
+    text = _ENDING_AFTER.sub(lambda m: _digit_by_digit(m.group(1)), text)
     if language == "en":
         text = re.sub(r"\bp\.a\.", "per annum", text)  # an abbreviation, not a number
     return re.sub(r"\s+", " ", text).strip()
