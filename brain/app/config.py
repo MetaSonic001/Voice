@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     answer_model: str = "openai/gpt-oss-120b"
     llm_timeout_s: float = 20.0
     llm_idle_reset_s: float = 50.0  # Bedrock: after this long idle, open a fresh connection (a dropped one hangs 20 s); 0 = never
+    # Bedrock: no first word after this long = the same request is sent once more and the first to start writing is kept
+    # (adapters/bedrock.py, "Hedged requests"). The slow part is Bedrock's queue, not our network (office, 18 Dec). 0 = off
+    llm_hedge_after_ms: int = 1800
     llm_retry_budget_s: float = 4.0  # max total wait for retries (429/5xx) per call; then fail fast with a clear reply
     judge_model: str = "openai/gpt-oss-20b"  # post-call judge and eval judge: a different model from the agent's (120b), so its quota is separate. llama-3.3-70b is no longer offered (404, 6 Nov 2026)
     llm_replay_dir: Path | None = None  # evals only: cache every real LLM response on disk, keyed by the exact request

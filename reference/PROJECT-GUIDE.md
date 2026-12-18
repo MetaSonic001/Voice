@@ -178,7 +178,7 @@ This is the short map. **Section 33 explains every file in detail** (why it exis
 | `parsers.py` | DOCX (own reader), PDF (pdfplumber), XLSX/CSV (openpyxl), MD/TXT |
 | `models.py` | bge-m3 embedder + bge-reranker (transformers + torch, GPU fp16) |
 | `llm.py` | OpenAI-compatible LLM client (Groq): strict JSON, streaming, bounded retries |
-| `bedrock.py` | AWS Bedrock LLM client (Converse API) |
+| `bedrock.py` | AWS Bedrock LLM client (ConverseStream; a request with no first word after `LLM_HEDGE_AFTER_MS` is sent once more and the first copy to write is kept) |
 | `resilient.py` | Fallback model on 429 / outage, with a breaker |
 | `replay.py` | The eval replay cache (real LLM responses saved on disk) |
 | `http_bank.py` | The `Bank` and `ServiceDesk` ports over the mock bank's HTTP APIs |
@@ -1811,7 +1811,7 @@ Anything slow done directly on this thread delays **every** call in the process.
 |---|---|---|---|
 | Default thread pool (`asyncio.to_thread`, `run_in_executor(None, …)`) | Every database call (psycopg is synchronous), audit events, saving recordings, local search, Bedrock's non-streaming call | min(32, CPUs + 4): **20 on the laptop**. In an ECS container Python 3.12 sees the **server's** 8 vCPUs, not the container's 2, so **12** | `db.py`, `services/conversation.py`, `api/voice.py`, `adapters/bedrock.py` |
 | Database connection pool | Connections to Postgres, shared by those threads | 2 to 10 per process | `db.py` (`ConnectionPool(min_size=2, max_size=10)`) |
-| Bedrock streaming threads | One thread per answer being streamed (boto3 is synchronous) | As many as answers in progress (with 9 calls, usually 0–3) | `adapters/bedrock.py` |
+| Bedrock streaming threads | One thread per LLM request being streamed (boto3 is synchronous): answers and, since 18 Dec, understanding; two while a request is hedged | As many as requests in progress (with 9 calls, usually 0–3; up to twice that while Bedrock is slow) | `adapters/bedrock.py` |
 | Bank adapter pool | Parallel reads from AU's bank APIs | 8 | `adapters/http_bank.py` (production adapter) |
 | Ingest worker | Picks document jobs from the `jobs` table every second | 1 | `services/worker.py` |
 | torch | Math threads for the models | **1**: the `silero_vad` package sets `torch.set_num_threads(1)` for the whole process when it is imported (checked in its source, 16 Nov) | `voice/providers.py` |
@@ -2480,7 +2480,7 @@ Each file is a FastAPI router: it checks the input, calls one service and return
 | File | Lines | Why | What is inside |
 |---|---|---|---|
 | `llm.py` | 127 | Talk to Groq (or any OpenAI-style API) | Strict-JSON calls (`json`) for understanding, streamed text (`stream`) for answers, one warm HTTP/2 client, one bounded retry |
-| `bedrock.py` | 166 | The production LLM in AWS Mumbai | The same two methods over Bedrock's Converse API; India-only model profile (`in.openai.gpt-5.6-luna`); reasoning effort per call in `additionalModelRequestFields`; cached prompt tokens in meta |
+| `bedrock.py` | 166 | The production LLM in AWS Mumbai | The same two methods over Bedrock's ConverseStream (the JSON call streams the forced tool's input; a model whose streamed JSON doesn't parse is read whole); hedged requests (`LLM_HEDGE_AFTER_MS`, one extra copy at most, the loser closed, its input counted in `hedge_prompt_tokens`); India-only model profile (`in.openai.gpt-5.6-luna`); reasoning effort per call in `additionalModelRequestFields`; cached prompt tokens in meta |
 | `resilient.py` | 86 | A 429 or outage should not end the call | Wraps any LLM: on failure, the same request goes to a tested fallback model; a simple breaker |
 | `replay.py` | 72 | Evals must not burn the free tier | Saves every real LLM response keyed by a hash of the exact request; an unchanged re-run costs nothing |
 | `models.py` | 85 | Find the right document passages | bge-m3 embedder and bge reranker on the GPU (fp16) |

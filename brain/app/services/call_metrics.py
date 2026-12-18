@@ -37,8 +37,12 @@ def _num(v) -> float | None:
 
 
 def _usage(meta: dict | None) -> dict:
+    """Tokens billed for one LLM step. A hedged request (adapters/bedrock.py) also paid for the second copy's input,
+    counted here as uncached prompt tokens (the most it can cost; its output was stopped when the other copy won)."""
     meta = meta or {}
-    return {k: int(meta.get(k) or 0) for k in ("prompt_tokens", "completion_tokens", "cache_read_tokens")}
+    usage = {k: int(meta.get(k) or 0) for k in ("prompt_tokens", "completion_tokens", "cache_read_tokens")}
+    usage["prompt_tokens"] += int(meta.get("hedge_prompt_tokens") or 0)
+    return usage
 
 
 def turn_metrics(data: dict) -> dict:
@@ -78,6 +82,7 @@ def turn_metrics(data: dict) -> dict:
         "stages": stages, "slowest": slowest, "overlapping": overlapping,
         "tokens": llm, "fallbacks": fallbacks,
         "early_understanding": bool((data.get("understand_llm") or {}).get("early")),  # read while the caller paused
+        "hedged": sum(1 for name in ("understand", "answer") if (data.get(f"{name}_llm") or {}).get("hedged")),
         "tool_calls": len(bank), "tool_ms": [c.get("ms") for c in bank if _num(c.get("ms")) is not None],
         "spoken_chars": len(data.get("answer_text") or ""),
     }
@@ -131,6 +136,7 @@ def call_metrics(turns: list[dict], events: list[dict], prices: dict | None = No
             "tool_latency": _stats([float(v) for m in per_turn for v in m["tool_ms"]]),
             "fallbacks": sum(len(m["fallbacks"]) for m in per_turn),
             "early_understanding": sum(m["early_understanding"] for m in per_turn),
+            "hedged": sum(m["hedged"] for m in per_turn),  # LLM requests sent twice because Bedrock was slow to start
             "errors": errors,
             "tokens": tokens,
             "cost": cost,

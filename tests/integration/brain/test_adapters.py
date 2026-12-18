@@ -83,13 +83,27 @@ async def test_personal_numbers_never_reach_the_model_or_trace(convo, container)
 # ───────── Bedrock (stubbed boto3 client) ─────────
 
 class StubBedrock:
+    """boto3's bedrock-runtime client. The JSON call is streamed (the tool input arrives in pieces); `converse`, the
+    whole reply, is what a model whose streamed JSON did not parse is read with."""
+    json_usage = {"inputTokens": 10, "outputTokens": 3}
+    json_metrics: dict = {}
+    retry_attempts = 0
+
     def converse(self, **kw):
         assert kw["toolConfig"]["toolChoice"] == {"tool": {"name": "output"}}
         return {"output": {"message": {"content": [{"toolUse": {"input": {"intent": "general"}}}]}},
-                "usage": {"inputTokens": 10, "outputTokens": 3}}
+                "usage": dict(self.json_usage)}
 
     def converse_stream(self, **kw):
         assert kw["system"][0]["text"] == "sys"
+        if "toolConfig" in kw:
+            assert kw["toolConfig"]["toolChoice"] == {"tool": {"name": "output"}}
+            return {"ResponseMetadata": {"RetryAttempts": self.retry_attempts},
+                    "stream": iter([{"messageStart": {"role": "assistant"}},
+                                    {"contentBlockStart": {"start": {"toolUse": {"name": "output"}}}},
+                                    {"contentBlockDelta": {"delta": {"toolUse": {"input": '{"intent": '}}}},
+                                    {"contentBlockDelta": {"delta": {"toolUse": {"input": '"general"}'}}}},
+                                    {"metadata": {"usage": dict(self.json_usage), "metrics": dict(self.json_metrics)}}])}
         return {"stream": iter([{"contentBlockDelta": {"delta": {"text": "Hello "}}},
                                 {"contentBlockDelta": {"delta": {"text": "world [1]."}}},
                                 {"metadata": {"usage": {"inputTokens": 20, "outputTokens": 4}}}])}
@@ -110,10 +124,7 @@ async def test_bedrock_cached_tokens_count_as_input_so_cost_is_never_negative():
     from app.services.call_metrics import _cost
 
     class Cached(StubBedrock):
-        def converse(self, **kw):
-            out = super().converse(**kw)
-            out["usage"] = {"inputTokens": 40, "outputTokens": 3, "cacheReadInputTokens": 1000}
-            return out
+        json_usage = {"inputTokens": 40, "outputTokens": 3, "cacheReadInputTokens": 1000}
 
     _, meta = await BedrockLLM("ap-south-1", client=Cached()).json("m", "sys", "user", {"type": "object"})
     assert meta["prompt_tokens"] == 1040 and meta["cache_read_tokens"] == 1000
@@ -170,12 +181,13 @@ async def test_luna_first_call_does_not_probe_unsupported_temperature(effort):
     seen = []
 
     class Client(StubBedrock):
-        def converse(self, **kw):
+        json_usage = {"inputTokens": 10, "outputTokens": 3, "cacheWriteInputTokens": 512}
+        json_metrics = {"latencyMs": 900}
+        retry_attempts = 1
+
+        def converse_stream(self, **kw):
             seen.append(kw)
-            response = super().converse(**kw)
-            response.update(metrics={"latencyMs": 900}, ResponseMetadata={"RetryAttempts": 1})
-            response["usage"]["cacheWriteInputTokens"] = 512
-            return response
+            return super().converse_stream(**kw)
 
     llm = BedrockLLM("ap-south-1", client=Client())
     _, meta = await llm.json("in.openai.gpt-5.6-luna", "sys", "user", {"type": "object"}, effort=effort)
@@ -191,11 +203,11 @@ async def test_bedrock_sends_reasoning_effort_and_drops_it_if_refused():
     seen = []
 
     class Client(StubBedrock):
-        def converse(self, **kw):
+        def converse_stream(self, **kw):
             seen.append(kw.get("additionalModelRequestFields"))
             if kw.get("additionalModelRequestFields") and kw["modelId"].endswith("refuses"):
                 raise RuntimeError("ValidationException: Unknown parameter: 'reasoning'")
-            return super().converse(**kw)
+            return super().converse_stream(**kw)
 
     llm = BedrockLLM("ap-south-1", client=Client(), reasoning_effort="low")
     await llm.json("global.openai.gpt-6-luna", "sys", "user", {"type": "object"})
