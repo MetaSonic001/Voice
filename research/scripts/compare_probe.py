@@ -5,9 +5,13 @@ compare the two summaries. Each question is its own call (a new session), so one
 25-35 Bedrock calls per run. Checks are plain text checks taken from the knowledge base and the mock bank (no judge).
 
     Get-Content research\\scripts\\compare_probe.py | docker compose exec -T brain python -
+
+v1 doesn't change while Vaani is built, so its run is a baseline kept for later. To rerun only some questions (after a
+fix, a few calls instead of ~30), name them: docker compose exec -T -e B2_ONLY=fd-senior-2y,balance brain python -
 """
 
 import json
+import os
 import re
 import statistics
 import urllib.request
@@ -63,8 +67,11 @@ def ask(caller: str | None, question: str) -> tuple[dict, dict]:
 
 
 def main() -> None:
+    only = {x.strip() for x in os.environ.get("B2_ONLY", "").split(",") if x.strip()}
     rows, firsts, totals = [], [], []
     for item_id, caller, question, outcomes, has_any, lacks in ITEMS:
+        if only and item_id not in only:
+            continue
         try:
             reply, data = ask(caller, question)
         except Exception as e:  # noqa: BLE001 - one failed request is reported, the run goes on

@@ -210,3 +210,66 @@ def test_own_data_questions_skip_the_search_wait(question, own):
     from app.agent.search import about_own_data
 
     assert about_own_data(question) is own
+
+
+# ── one embedding per turn (office A2, 21 Dec: a second embedding queued behind the first; keyword search only) ──
+
+class _Early:
+    text = "fd rate for senior citizens for 2 years"
+
+    def covers(self, query):
+        return query == self.text
+
+    async def result(self):
+        return []
+
+
+class _Retriever:
+    def __init__(self):
+        self.searches, self.keywords = [], []
+
+    async def search(self, dense_query, keyword_query, timings):
+        self.searches.append((dense_query, keyword_query))
+        return [], []
+
+    def keyword(self, query, k):
+        self.keywords.append(query)
+        return []
+
+
+def _ctx(timings):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(early_search=_Early(), retriever=_Retriever(), timings=timings,
+                           settings=SimpleNamespace(keyword_k=30, rerank_candidates=16))
+
+
+def test_kb_search_reuses_the_callers_vector_and_uses_the_models_words_for_keywords():
+    import asyncio
+
+    from app.capabilities.products import _search
+
+    ctx = _ctx({})
+    _, timings = asyncio.run(_search(ctx, "senior citizen fixed deposit interest rate 2 years"))
+    assert ctx.retriever.searches == [(_Early.text, "senior citizen fixed deposit interest rate 2 years")]
+    assert timings is not ctx.timings  # its own timings: an early timeout can't mark this search
+
+
+def test_kb_search_after_a_vector_timeout_uses_keywords_only():
+    import asyncio
+
+    from app.capabilities.products import _search
+
+    ctx = _ctx({"dense_timeout": True})
+    _, timings = asyncio.run(_search(ctx, "senior citizen fd rate"))
+    assert ctx.retriever.searches == [] and ctx.retriever.keywords == ["senior citizen fd rate"]
+    assert timings["dense_timeout"] is True
+
+
+@pytest.mark.parametrize("words,why", [("Thank you so much", "small talk"), ("ok bye", "small talk"),
+                                       ("so, you know,", "small talk"), ("can you repeat that", "small talk"),
+                                       ("What is the FD rate for 2 years?", "")])
+def test_small_talk_goes_to_v1s_code_replies(words, why):
+    from app.agent.policy import stays_with_v1
+
+    assert stays_with_v1(words) == why

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from app.agent.protocol import Header
 from app.capabilities.registry import REGISTRY
 from app.services.guard import injection, risk_flags
+from app.services.smalltalk import is_courtesy, is_fragment, is_repeat
 
 DEPARTMENTS = ("products", "accounts", "general")
 
@@ -28,6 +29,8 @@ def stays_with_v1(question: str) -> str:
         return "risk"
     if injection(question):
         return "injection"
+    if is_courtesy(question) or is_fragment(question) or is_repeat(question):
+        return "small talk"  # v1 answers these in code with no LLM call: thanks, bye, "hmm", "say that again"
     return ""
 
 
