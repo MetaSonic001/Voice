@@ -33,7 +33,7 @@ services:
       POSTGRES_PASSWORD: ${PG_PASSWORD:?set PG_PASSWORD in the .env file next to compose.yaml}
       POSTGRES_DB: au_voice
     ports:
-      - "127.0.0.1:5433:5432"  # this machine only
+      - "127.0.0.1:${DB_PORT:-5433}:5432"  # this machine only
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -53,6 +53,7 @@ services:
       - pii_guard:/pii_guard
 
   brain:
+    image: ${BRAIN_IMAGE:-au-voice-brain}  # VAANI: reuse an image already built (README "Running beside v1")
     build:
       context: .
       dockerfile: brain/Dockerfile
@@ -64,7 +65,7 @@ services:
     environment:
       WATCHFILES_FORCE_POLLING: "true"
       DATABASE_URL: postgresql://au:${PG_PASSWORD_URLENCODED:-${PG_PASSWORD}}@db:5432/au_voice
-      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      CORS_ORIGINS: http://localhost:${UI_PORT:-3000},http://127.0.0.1:${UI_PORT:-3000}
       BANK_DATA_FILE: /app/seed/Inbound_Voice_Agent_Dummy_Data.xlsx
       # Speech: Sarvam over WebSockets (realtime STT, WebSocket TTS), the same sockets the Pipecat engine uses.
       # Override here or in the .env next to this file (e.g. STT_PROVIDER=groq TTS_PROVIDER=edge for a free test).
@@ -76,7 +77,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"  # the gateway on this machine (Docker Desktop has it already)
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${BRAIN_PORT:-8000}:8000"
     # Browser calls through Pipecat use WebRTC (audio over UDP). The container's own address isn't reachable from
     # Windows, so the connection relies on the browser reaching it back through Docker's NAT, which works with the
     # microphone allowed (brain/pipecat_agent/README.md "Docker").
@@ -103,19 +104,20 @@ services:
     # compose.gpu.yaml (see the top of this file).
 
   ui:
+    image: ${UI_IMAGE:-au-voice-ui}
     build:
       context: .
       dockerfile: ui/Dockerfile
       target: dev
       secrets: [corporate_ca]
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8000
+      NEXT_PUBLIC_API_URL: http://localhost:${BRAIN_PORT:-8000}
     volumes:
       - ./ui:/ui
       - ui_node_modules:/ui/node_modules
       - ui_next:/ui/.next
     ports:
-      - "127.0.0.1:3000:8080"
+      - "127.0.0.1:${UI_PORT:-3000}:8080"
     depends_on:
       brain:
         condition: service_healthy   # the page's first API calls fail while the brain is still loading
@@ -150,8 +152,12 @@ services:
 
 volumes:
   pgdata:
+  # The models are shared by every stack on this machine (fixed names): a second stack (Vaani) reuses them, nothing
+  # is copied or downloaded again.
   models:      # brain/models, copied by the "models" service
+    name: au-voice_models
   pii_guard:   # utils/pii_guard_v1, copied by the "models" service
+    name: au-voice_pii_guard
   ui_node_modules:
   ui_next:
 

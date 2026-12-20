@@ -852,6 +852,7 @@
        "messages": [
         "core.out_of_scope",
         "core.unavailable",
+        "core.one_moment",
         "core.bare_yes"
        ]
       },
@@ -2470,6 +2471,9 @@
   },
   "core.unavailable": {
    "text": "Sorry, I'm having trouble getting that right now. Please try again in a moment, or I can connect you to our team."
+  },
+  "core.one_moment": {
+   "text": "One moment, let me check that."
   },
   "core.already_verified": {
    "text": "You're already verified. Go ahead with your question."

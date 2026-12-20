@@ -165,7 +165,7 @@ def test_two_loans_each_emi_says_which_loan(container):
 @pytest.mark.parametrize("said,keeps", [("Yes.", True), ("Okay sure", True), ("हाँ जी", True),
                                         ("Yes, what is my balance?", False), ("Tell me in English", False)])
 def test_a_one_word_reply_does_not_change_the_call_language(said, keeps):
-    from app.services.conversation import _carries_no_language
+    from app.services.language import _carries_no_language
     assert _carries_no_language(said) is keeps
 
 

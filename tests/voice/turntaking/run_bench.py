@@ -65,7 +65,7 @@ async def run_builtin(scenarios, out: list, flt: str = "none"):
     sys.path.insert(0, str(ROOT))  # tests.kit
     from app.config import Settings
     from app.domain import Transcript
-    from app.services.conversation import Reply, TurnEvent
+    from app.services.turns import Reply, TurnEvent
     from app.voice.phrases import PhraseCache
     from app.voice.providers import SileroVAD
     from app.voice.session import VoiceSession

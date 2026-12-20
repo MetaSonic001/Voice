@@ -1,0 +1,109 @@
+"""The one call's output format, read while it streams.
+
+The model writes a few header lines, each starting with "@", then the words to say:
+
+    @dept accounts
+    @lang en
+    @do transactions {"account": "acct.1", "count": 5}
+    Let me pull up your last five transactions.
+
+- `@dept`: products | accounts | general, or `other <name>` for a department this engine doesn't handle yet.
+- `@lang`: en | hi | hinglish (how the reply is written).
+- `@do`: at most one capability request, with JSON arguments. The words after it are the bridge line, said while it
+  runs. Without `@do`, the words are the answer.
+- Customer facts are never written as values: the model writes a slot (`{acct.1.balance}`) and code fills it.
+
+A plain text format, not the provider's tool calling: the same on Groq and Bedrock, cheap in tokens, and it streams
+(the header is known after a few tokens, so the bridge line can be spoken while the rest is still arriving).
+"""
+
+import json
+import re
+from dataclasses import dataclass, field
+
+_LANGS = {"en", "hi", "hinglish"}
+
+
+@dataclass
+class Header:
+    department: str = ""
+    other: str = ""  # with department "other": which department the model named
+    language: str = ""
+    capability: str = ""
+    args: dict = field(default_factory=dict)
+    bad_args: bool = False  # @do with arguments that are not a JSON object
+
+
+class OutputReader:
+    """Feed it the stream's text pieces; it returns ("header", Header) once, then ("text", piece) items."""
+
+    def __init__(self) -> None:
+        self._buf = ""
+        self._h = Header()  # filled line by line
+        self.header: Header | None = None  # set once the header is complete
+
+    def feed(self, delta: str) -> list[tuple[str, object]]:
+        if self.header is not None:
+            return [("text", delta)] if delta else []
+        self._buf += delta
+        out: list[tuple[str, object]] = []
+        while self.header is None:
+            stripped = self._buf.lstrip()
+            if not stripped:
+                return out
+            if not stripped.startswith("@"):
+                return self._finish_header(stripped)
+            if "\n" not in stripped:
+                return out  # a header line still arriving
+            line, rest = stripped.split("\n", 1)
+            after = self._read_line(line.strip())
+            self._buf = f"{after}\n{rest}" if after else rest
+        return out
+
+    def flush(self) -> list[tuple[str, object]]:
+        """The stream ended. A last header line without a newline is read; nothing else is lost."""
+        if self.header is None:
+            stripped = self._buf.strip()
+            if stripped.startswith("@"):
+                stripped = self._read_line(stripped)
+            return self._finish_header(stripped)
+        return []
+
+    # ── internals ──
+
+    def _finish_header(self, text: str) -> list[tuple[str, object]]:
+        self.header = self._h
+        self._buf = ""
+        out: list[tuple[str, object]] = [("header", self.header)]
+        if text:
+            out.append(("text", text))
+        return out
+
+    def _read_line(self, line: str) -> str:
+        """Reads one header line into the header; returns any words written after it on the same line (Groq, 20 Dec:
+        `@do transactions {...} Let me check.`), which are the start of what to say."""
+        h = self._h
+        key, _, value = line[1:].partition(" ")
+        value = value.strip()
+        if key == "dept":
+            name, _, rest = value.partition(" ")
+            h.department = name.lower()
+            if h.department == "other":
+                h.other = rest.strip().lower()
+        elif key == "lang":
+            lang = value.lower()
+            h.language = lang if lang in _LANGS else ""
+        elif key == "do":
+            name, _, raw = value.partition(" ")
+            h.capability = re.sub(r"[^a-z_]", "", name.lower())
+            raw = raw.strip()
+            if raw.startswith("{"):
+                try:
+                    args, end = json.JSONDecoder().raw_decode(raw)
+                except json.JSONDecodeError:
+                    h.bad_args = True
+                    return ""
+                h.args = args if isinstance(args, dict) else {}
+                return raw[end:].strip()
+            return raw  # no arguments: anything else on the line is words
+        return ""

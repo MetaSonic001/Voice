@@ -86,6 +86,10 @@ That gives roughly 40 product rows × 3–4 conversations ≈ 150, matching the 
 
 ## 4. Open questions for AU
 
+**Owner's answer (20 Dec):** none of these exist yet for the POC; we assume, and mark the assumptions. AU gives the
+official answers after the POC is validated. AU's files are identical to the repo's (`baseline.md` §4).
+
+
 1. Which servicing requests can the agent do on a call, and which only by a person or in a branch?
 2. Is there an official list of call reasons (IVR menu or CRM categories)? It would replace our guesses in §2.
 3. Which sentences are legally fixed (disclosures, consent, recording notice, OTP wording)?

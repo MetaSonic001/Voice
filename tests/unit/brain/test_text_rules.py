@@ -90,7 +90,7 @@ def test_au_is_said_the_chosen_way_only_in_speech():
 
 
 def test_reply_language_follows_the_callers_words_not_one_misheard_filler():
-    from app.services.conversation import reply_language
+    from app.services.language import reply_language
     # live call 7fa9b902: an English "hey" heard as "हो" turned the whole English sentence into a Hindi reply
     assert reply_language("हो. Okay, so I want to know when was my last home loan EMI?", "hi", "en") == "en"
     assert reply_language("हो.", None, "en") == "en"  # only a filler: the call's language

@@ -10,6 +10,9 @@ Started 18 Dec 2026. Planning stage: **no code changes have been made from this 
 | File | What it holds | Read when |
 |---|---|---|
 | [`plan.md`](plan.md) | **The plan.** Goal, working rules (no double code, no stale files), target design, phases with exit conditions, and what we keep, change, move or delete | Always, first |
+| [`architecture-explained.md`](architecture-explained.md) | **For the tech team:** a turn today vs in v2, what exists vs what is new, answers on search, context, memory, multi-agent, the Vaani folder | Before discussing the design |
+| [`baseline.md`](baseline.md) | Measured: vendor recordings, L1 hedging, smoke on Bedrock, AU's files | Before any target or speed claim |
+| [`compliance.md`](compliance.md) | ZDR on Bedrock, existing controls, what v2 adds (kill switch, trace), RBI / DPDP mapping | Before UAT and any data-flow change |
 | [`current-state.md`](current-state.md) | Where the code base stands on 18 Dec: sizes, engines, the last commits, the problems | Before changing a part |
 | [`domain-map.md`](domain-map.md) | The bank, organised as departments → products → what callers ask. A draft, to be checked against AU's material | Phase 1, and before adding any capability |
 | [`capabilities.md`](capabilities.md) | What the agent can actually do: the capability list, who may use each, and the call's state rules (free switch, priority interrupt, guarded step) | Phase 1 and 3 |

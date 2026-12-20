@@ -1,0 +1,148 @@
+"""Vaani agent (brain/app/agent, capabilities): the pieces code decides, without a database or an LLM."""
+
+from datetime import date
+
+import pytest
+
+from app.agent import policy
+from app.agent.checks import Checker
+from app.agent.memory import MAX_LEDGER, AgentMemory, Task
+from app.agent.protocol import OutputReader
+from app.agent.search import worth_searching
+from app.agent.slots import Slots, holdings
+from app.config import Settings
+from app.domain import Account, Customer, FixedDeposit
+
+pytestmark = [pytest.mark.unit, pytest.mark.brain]
+
+
+def _read(chunks: list[str]):
+    r = OutputReader()
+    items = [i for c in chunks for i in r.feed(c)] + r.flush()
+    header = next(v for k, v in items if k == "header")
+    return header, "".join(v for k, v in items if k == "text")
+
+
+# ── the output format ──
+
+def test_header_then_words_even_when_split_mid_line():
+    header, text = _read(["@de", "pt acc", "ounts\n@lang hi\n@do transactions {\"count\"", ": 3}\nएक पल", " रुकिए।"])
+    assert (header.department, header.language, header.capability, header.args) == ("accounts", "hi", "transactions",
+                                                                                     {"count": 3})
+    assert text == "एक पल रुकिए।"
+
+
+def test_no_header_means_no_department():
+    header, text = _read(["Hello, how can I help?"])
+    assert header.department == "" and text == "Hello, how can I help?"
+
+
+def test_other_department_and_bad_arguments():
+    header, _ = _read(["@dept other fraud\n@do kb_search {not json}\nok"])
+    assert header.department == "other" and header.other == "fraud" and header.bad_args
+
+
+def test_words_on_the_same_line_as_the_arguments_are_the_bridge_line():
+    header, text = _read(['@dept accounts\n@lang en\n@do transactions {"count": 3, "channel": "upi"} Let me check those.'])
+    assert header.capability == "transactions" and header.args == {"count": 3, "channel": "upi"} and not header.bad_args
+    assert text == "Let me check those."
+    header, text = _read(["@do verify Sure, one quick check.\n"])
+    assert header.capability == "verify" and header.args == {} and text.strip() == "Sure, one quick check."
+
+
+def test_a_header_line_without_newline_at_the_end():
+    header, text = _read(["@dept general\n@lang en"])
+    assert header.language == "en" and text == ""
+
+
+# ── policy ──
+
+S = Settings(agent_disabled="transactions")
+
+
+def _h(chunks):
+    return _read(chunks)[0]
+
+
+@pytest.mark.parametrize("chunks,verified,action", [
+    (["@dept products\nThe rate is..."], False, "answer"),
+    (["@dept other cards\n"], True, "v1"),
+    (["\nno header at all"], True, "v1"),
+    (["@dept accounts\n@do verify {}\nSure."], False, "verify"),
+    (["@dept accounts\n@do verify {}\nSure."], True, "answer"),
+    (["@dept accounts\n@do transactions {}\nOne moment."], True, "refuse"),  # switched off in S
+    (["@dept products\n@do launch_rocket {}\n"], True, "refuse"),
+    (["@dept products\n@do kb_search {\"query\": \"fd rates\"}\n"], False, "run"),
+])
+def test_code_decides(chunks, verified, action):
+    assert policy.decide(_h(chunks), verified, S).action == action
+
+
+def test_own_data_capability_needs_verification():
+    assert policy.decide(_h(["@dept accounts\n@do transactions {}\n"]), False, Settings()).action == "verify"
+
+
+def test_fraud_words_never_reach_the_agent():
+    assert policy.stays_with_v1("someone took money from my account without my permission") == "risk"
+    assert policy.stays_with_v1("what is the FD rate for 2 years") == ""
+
+
+# ── search gate ──
+
+@pytest.mark.parametrize("text,expected", [("yes", False), ("haan theek hai", False), ("1 2 3 4 5 6", False),
+                                           ("what is the minimum balance for savings", True),
+                                           ("FD ka rate kya hai", True)])
+def test_search_gate(text, expected):
+    assert worth_searching(text) is expected
+
+
+# ── slots ──
+
+def _customer():
+    acct = Account(number="1234567890001234", type="Digital", balance=946213.0, amb_required=10000, amb_this_month=5000)
+    fd = FixedDeposit(number="FD0000004321", principal=200000, rate=7.25, opened_on=date(2026, 1, 1), tenure_months=24,
+                      maturity_date=date(2028, 1, 1), maturity_amount=231000, payout="cumulative", auto_renew=True,
+                      status="active")
+    return Customer(cif="C1", name="Ravi Kumar", mobile="9000000101", accounts=[acct], fds=[fd])
+
+
+def test_index_has_no_values_and_slots_fill_from_code():
+    s = holdings(_customer(), date(2026, 12, 20))
+    index = "\n".join(s.index)
+    assert "946" not in index and "Ravi" not in index and "1234" not in index and "7.25" not in index
+    assert "below minimum average balance this month: yes" in index
+    text, used = s.fill("Your account ending {acct.1.last4} has {acct.1.balance}, and your FD earns {fd.1.rate}.", "en")
+    assert text == "Your account ending 1234 has ₹9,46,213, and your FD earns 7.25%." and len(used) == 3
+
+
+def test_unknown_slot_is_not_guessed():
+    with pytest.raises(KeyError):
+        Slots().fill("Your balance is {acct.1.balance}.", "en")
+
+
+# ── checks ──
+
+def test_checks_drop_invented_figures_and_unknown_slots():
+    slots = holdings(_customer(), date(2026, 12, 20))
+    c = Checker(slots, "Senior citizens get 0.50% more on FDs.\n" + "\n".join(slots.index))
+    assert c.sentence("Senior citizens get 0.50% more.") == "Senior citizens get 0.50% more."
+    assert c.sentence("The rate is 8.10% for you.") is None  # 8.10 was never given
+    assert c.sentence("Your balance is {acct.1.balance}.") == "Your balance is ₹9,46,213."  # a slot value: trusted
+    assert c.sentence("Your loan EMI is {loan.1.emi}.") is None  # no such holding
+    assert [d["why"] for d in c.dropped] == ["figure", "slot"]
+
+
+# ── memory ──
+
+def test_memory_round_trip_ledger_and_tasks():
+    m = AgentMemory(turn=1)
+    m.tasks.append(Task("transactions", {"count": 5}, "waiting_code", 1))
+    m.note("accounts", "show me my last five transactions please on the savings account now", "security check")
+    again = AgentMemory.from_dict(m.to_dict())
+    assert again.tasks[0].status == "waiting_code" and again.ledger[0].startswith("T1 accounts: show me")
+    assert "..." in again.ledger[0] and "transactions (waiting_code)" in again.view()
+    for i in range(MAX_LEDGER + 5):
+        again.note("products", f"q{i}", "answered")
+    assert len(again.ledger) == MAX_LEDGER
+    again.settle("transactions", "done")
+    assert again.tasks == []

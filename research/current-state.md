@@ -1,8 +1,10 @@
 # Where the code base stands (18 Dec 2026)
 
-Measured from the working tree on 18 Dec 2026 (24 commits, last `e08d8d5`), plus 19 files changed but not committed
-(the "18 Dec (5)" fixes in the progress tracker: background LLM client without hedging, ordinal card picks, log
-masking, Silero/Smart Turn built off the event loop, CPU stall logging).
+Measured from the working tree on 18 Dec 2026 (24 commits, last `e08d8d5`). **Update 20 Dec:** the 19 uncommitted
+files were committed and pushed as `f1f22ba` (background LLM client without hedging, ordinal card picks, a new topic
+during the fraud offer, log masking, Silero/Smart Turn built off the event loop, CPU stall logging). Nothing else
+changed. For the new design these matter only as: hedging stays on live turns only; the new CPU stall fields are what
+S1 reads; the card-ordinal and fraud-offer fixes are v1 phrase-level fixes the task stack will replace.
 
 ## 1. Size
 

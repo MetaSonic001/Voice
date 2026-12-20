@@ -88,7 +88,27 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
 | First audio of the real answer (voice) | 3.6 s typical, 5.8 s slow | 12 Nov, Groq + Edge. Re-measure on Bedrock (`/bench`) |
 | Search on CPU | rerank 16 passages 13–37 s; one query embedding ~0.2 s | 20 Nov |
 
-## Latest change: 9 Dec, phone calls through a media gateway (ADR 0037); Pipecat as the default engine; Edge TTS clips
+## Latest change: 20 Dec, Vaani: the one-call agent for products and accounts (ADR 0040; `vaani` branch only)
+
+**Status:**
+- built in the `Voice-vaani` folder (branch `vaani`), off by default (`AGENT_ENGINE=v1`); `vaani` turns it on for
+  products, accounts and general; every other turn still goes through v1 unchanged;
+- offline tests: **696 pass**, 1 skipped (30 new: 24 unit, 6 end-to-end through the API with a scripted model);
+- live format check on Groq (owner's laptop, 5 calls, `research/scripts/agent_probe.py`): **5/5** after two fixes
+  (language from the caller's words, words on the same line as `@do`); first token 160–290 ms;
+- not yet measured on Bedrock: office tests S4 (free), A1 (5 calls), A2 (~8 calls) in `research/vaani-office-setup.md`.
+
+**What changed:** one streamed call writes a header (`@dept`, `@lang`, `@do`) then the words; search starts on the raw
+words beside the PII check; the model writes slots (`{acct.1.balance}`), code fills them; policy, capabilities
+(`kb_search`, `transactions`, `verify`) and call memory are code; every sentence is checked. `turns.py`, `passages.py`
+and `language.py` split out of `conversation.py` (1,876 → 1,801 lines); `SPEED-PLAN.md` removed (superseded by
+`research/`). Compose ports, images and model volumes come from `.env`, so a second stack reuses the same images and
+models. New fixed line `core.one_moment` (en, hi, hinglish).
+
+**Restart:** brain (new settings; only matters with `AGENT_ENGINE=vaani`).
+**Next:** the office results, then the conversation set part 1 on v1 and on Vaani (B2a/B2b).
+
+## Earlier: 9 Dec, phone calls through a media gateway (ADR 0037); Pipecat as the default engine; Edge TTS clips
 
 **Status:**
 - offline tests: brain **496 pass**; Pipecat **34 pass** (17 new phone tests + the pipeline on the LiveKit transport);

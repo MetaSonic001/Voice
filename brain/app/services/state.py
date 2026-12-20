@@ -41,6 +41,7 @@ class CallState:
     # the LLM copied from them (conversation.copied; calls a6545287, 5884ab26, d42aa7ed)
     answered: list[dict] = field(default_factory=list)
     release: int | None = None  # the catalogue release this call started on (services/releases.restore)
+    agent: dict = field(default_factory=dict)  # the Vaani agent's call memory (agent/memory.py), when AGENT_ENGINE=vaani
     v: int = 0
 
     def mark(self, name: str, declined: bool = False) -> None:

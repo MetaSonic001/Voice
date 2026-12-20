@@ -1,0 +1,297 @@
+"""One turn of the Vaani agent (ADR 0040): one streamed LLM call, code-owned policy, slots, checks.
+
+    caller's words ──► [early search, started beside the PII check]
+                  ──► one streamed call: header (@dept, @lang, @do) + words
+                       ├─ other department ──► NotMine: v1 takes the turn (nothing was said yet)
+                       ├─ answer ──► each sentence checked, slots filled ──► spoken as it arrives
+                       ├─ verify ──► the keypad step (v1's, unchanged)
+                       └─ capability ──► bridge line spoken while it runs ──► second call explains the result
+
+Plugged into v1's turn (services/conversation.py `_turn`) where v1 would read a new request: everything before it
+(keypad entries, yes/no to a question v1 asked, PII masking, call history) and after it (trace, audit, metrics) is
+shared, not copied.
+"""
+
+import asyncio
+import time
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
+
+from app.agent import policy, prompt
+from app.agent.checks import Checker
+from app.agent.memory import AgentMemory, Task
+from app.agent.protocol import Header, OutputReader
+from app.agent.search import EarlySearch, worth_searching
+from app.agent.slots import Slots, holdings
+from app.capabilities import REGISTRY, Context, Result
+from app.domain import Hit
+from app.services.content import phrase
+from app.services.dialogue import describe_facts
+from app.services.kbmeta import select_sources
+from app.services.language import reply_language
+from app.services.numbers import speech_text
+from app.services.passages import usable_passages
+from app.services.sentences import SentenceSplitter
+from app.services.turns import Reply, TurnEvent
+
+INTENT = {"accounts": "personal", "products": "general", "general": "smalltalk"}
+
+
+class NotMine(Exception):
+    """This turn belongs to v1. Raised only before the agent has said anything."""
+
+
+@dataclass
+class TurnInput:
+    tid: str
+    session_id: str | None
+    raw: str  # the caller's words as heard (stays in this process: never logged, never sent to the LLM)
+    question: str  # masked: what the LLM, traces and logs see
+    history: list[dict]
+    facts: dict
+    state: object  # services/state.CallState; `.agent` holds this agent's memory
+    timings: dict
+    data: dict
+    early: EarlySearch | None = None
+
+
+def _ms(t: float) -> int:
+    return round((time.perf_counter() - t) * 1000)
+
+
+class Agent:
+    def __init__(self, llm, retriever, settings, auth=None, journeys=None, traces=None,
+                 auth_step: Callable | None = None):
+        self.llm, self.retriever, self.s = llm, retriever, settings
+        self.auth, self.journeys, self.traces = auth, journeys, traces
+        self.auth_step = auth_step  # v1's keypad step (Conversation._auth_step): one implementation for both engines
+        self.model = settings.agent_model or settings.answer_model
+
+    def early_search(self, raw: str, timings: dict) -> EarlySearch | None:
+        """Started by v1's turn before the PII check, so both run at once."""
+        if not worth_searching(raw) or policy.stays_with_v1(raw):
+            return None
+        return EarlySearch(self.retriever, raw, timings)
+
+    async def turn(self, t: TurnInput) -> AsyncIterator[TurnEvent]:
+        why = policy.stays_with_v1(t.question)
+        if why:
+            raise NotMine(why)
+        mem = AgentMemory.from_dict(t.state.agent)
+        mem.turn += 1
+        customer = await asyncio.to_thread(self.auth.verified_customer, t.session_id) if (self.auth and t.session_id) else None
+        verified = customer is not None
+        slots = holdings(customer, self.s.demo_today) if verified else Slots()
+        passages = await self._early_passages(t)
+        msgs = prompt.messages(t.question, mem, verified, slots if verified else None, passages, t.history,
+                               describe_facts(t.facts))
+        run = _Run(t, mem, slots, passages, self)
+        async for event in run.first_call(msgs, verified):
+            yield event
+        decision = run.decision
+        if decision.action == "verify":
+            async for event in self._verify(t, mem, run):
+                yield event
+            return
+        if decision.action == "run":
+            async for event in run.capability(msgs, customer):
+                yield event
+        elif decision.action == "refuse":
+            run.data["refused_because"] = decision.reason
+        if verified:
+            for task in mem.tasks:
+                if task.status == "waiting_code":
+                    task.status = "done"
+            mem.tasks = [x for x in mem.tasks if x.status != "done"]
+        async for event in run.finish():
+            yield event
+
+    async def _early_passages(self, t: TurnInput) -> list[Hit]:
+        if t.early is None:
+            return []
+        start = time.perf_counter()
+        reranked = await t.early.wait(self.s.agent_search_wait_ms / 1000)
+        t.timings["search_wait_ms"] = _ms(start)
+        if reranked is None:
+            t.data["vaani_search"] = {"ready": False}
+            return []
+        passages, why_none, notes = usable_passages(reranked, t.timings, self.s)
+        if passages:
+            passages, _ = select_sources(t.question, passages, self.s.demo_today)
+        t.data["vaani_search"] = {"ready": True, "passages": len(passages), "why_none": why_none, **notes}
+        t.data["retrieval"] = {**notes, "reranked": [h.brief() for h in reranked[:8]]}
+        return passages
+
+    async def _verify(self, t: TurnInput, mem: AgentMemory, run: "_Run") -> AsyncIterator[TurnEvent]:
+        result = await asyncio.to_thread(self.auth.start, t.session_id, t.question)
+        mem.tasks.append(Task(run.header.capability if run.header.capability != "verify" else "verify",
+                              dict(run.header.args), "waiting_code", mem.turn))
+        mem.department = "accounts"
+        mem.note("accounts", t.question, "security check")
+        t.state.agent = mem.to_dict()
+        t.data["vaani"] = run.trace("needs_verification")
+        async for event in self.auth_step(t.tid, t.session_id, result, run.lang, "personal"):
+            yield event
+
+
+class _Run:
+    """The state of one agent turn: what was said, the header, the checks."""
+
+    def __init__(self, t: TurnInput, mem: AgentMemory, slots: Slots, passages: list[Hit], agent: Agent):
+        self.t, self.mem, self.slots, self.passages, self.agent = t, mem, slots, passages, agent
+        self.s = agent.s
+        self.header = Header()
+        self.decision = policy.Decision("answer")
+        self.lang = mem.language or (t.history[-1].get("language") if t.history else None) or "en"
+        self.spoken: list[str] = []
+        self.data = t.data
+        self.capability_note: dict = {}
+        self.checker = self._checker()
+
+    def _checker(self, facts: list[str] | None = None) -> Checker:
+        sources = "\n".join([self.t.question, *(h.text for h in self.passages), *self.slots.index, *(facts or [])])
+        return Checker(self.slots, sources, self.lang)
+
+    async def first_call(self, msgs: list[dict], verified: bool) -> AsyncIterator[TurnEvent]:
+        meta: dict = {}
+        t0 = time.perf_counter()
+        async for event in self._stream(msgs, meta, first=True, verified=verified):
+            yield event
+        self.t.timings.update(llm_ttft_ms=meta.get("ttft_ms"), llm_ms=_ms(t0))
+        self.data["vaani_llm"] = [_usage(meta)]
+
+    async def capability(self, msgs: list[dict], customer) -> AsyncIterator[TurnEvent]:
+        cap = REGISTRY[self.header.capability]
+        if not self.spoken:  # the model gave no bridge line: never leave the caller in silence while code works
+            text = phrase("core.one_moment", self.lang)
+            self.spoken.append(text)
+            yield TurnEvent("sentence", self.lang, INTENT.get(self.header.department, "general"), text,
+                            speech_text(text, self.lang))
+        ctx = Context(question=self.t.question, settings=self.s, retriever=self.agent.retriever, customer=customer,
+                      timings=self.t.timings, early_search=self.t.early)
+        t0 = time.perf_counter()
+        try:
+            result = await asyncio.wait_for(cap.run(ctx, self.header.args), self.s.agent_capability_timeout_s)
+        except TimeoutError:
+            result = Result(status="unavailable", note={"why": "timeout"})
+        except Exception as e:  # noqa: BLE001 - a failed source is said plainly (D12), never as "nothing found"
+            result = Result(status="unavailable", note={"why": type(e).__name__})
+        self.t.timings["capability_ms"] = _ms(t0)
+        self.capability_note = {"name": cap.name, "status": result.status, **result.note}
+        if result.status == "unavailable" or (result.status == "not_found" and cap.name == "kb_search"):
+            self.data["refused_because"] = f"{cap.name} {result.status}"
+            return
+        follow = list(msgs)  # the first call's messages (cached prefix), then what it said and what code found
+        self.slots.add(result.slots)
+        self.passages = self.passages + result.passages
+        self.checker = self._checker(result.facts)
+        bridge = " ".join(self.spoken)
+        follow += [{"role": "assistant", "content": f"@dept {self.header.department}\n@do {cap.name}\n{bridge}"},
+                   {"role": "user", "content": prompt.result_text(cap.name, result.facts, result.passages)}]
+        meta: dict = {}
+        async for event in self._stream(follow, meta, first=False, verified=customer is not None):
+            yield event
+        self.t.timings["llm2_ttft_ms"] = meta.get("ttft_ms")
+        self.data.setdefault("vaani_llm", []).append(_usage(meta))
+
+    async def _stream(self, msgs, meta, first: bool, verified: bool) -> AsyncIterator[TurnEvent]:
+        reader, splitter = OutputReader(), SentenceSplitter()
+        stream = self.agent.llm.stream(self.agent.model, msgs, meta, effort=self.s.agent_reasoning_effort or None)
+        speak = True
+        try:
+            async for delta in stream:
+                for kind, value in reader.feed(delta):
+                    for event in self._read(kind, value, first, verified, splitter):
+                        if event.kind == "understood":
+                            speak = self.decision.action in ("answer", "run")
+                        yield event
+            for kind, value in reader.flush():
+                for event in self._read(kind, value, first, verified, splitter):
+                    if event.kind == "understood":
+                        speak = self.decision.action in ("answer", "run")
+                    yield event
+            if speak:
+                for sentence in splitter.flush():
+                    event = self._say(sentence)
+                    if event:
+                        yield event
+        finally:
+            await stream.aclose()
+
+    def _read(self, kind: str, value, first: bool, verified: bool, splitter: SentenceSplitter) -> list[TurnEvent]:
+        """One item from the reader: the header (decided in code at once) or words (checked sentence by sentence)."""
+        if kind == "header":
+            event = self._on(value, first, verified)
+            return [event] if event else []
+        if first and self.decision.action not in ("answer", "run"):
+            return []  # verify / refuse: the model's words are not said (code says the right line)
+        return [e for e in map(self._say, splitter.feed(value)) if e]
+
+    def _on(self, header: Header, first: bool, verified: bool) -> TurnEvent | None:
+        """The header arrived. Code decides; nothing has been said yet, so a v1 department can still hand over."""
+        # The caller's own words decide the language (Latin letters are never Hindi), the model's label only breaks a
+        # tie: the same rule as v1 (services/language.py). Groq, 20 Dec: "Mera account balance kitna hai?" -> "hi".
+        self.lang = reply_language(self.t.question, header.language or None, self.lang)
+        self.checker.lang = self.lang
+        if not first:  # the second call only answers: any @do in it is ignored
+            return None
+        self.header = header
+        self.decision = policy.decide(header, verified, self.s)
+        if self.decision.action == "v1":
+            raise NotMine(self.decision.reason)
+        return TurnEvent("understood", self.lang, INTENT.get(self.header.department, "general"))
+
+    def _say(self, sentence: str) -> TurnEvent | None:
+        text = self.checker.sentence(sentence)
+        if not text:
+            return None
+        self.spoken.append(text)
+        return TurnEvent("sentence", self.lang, INTENT.get(self.header.department, "general"), text,
+                         speech_text(text, self.lang))
+
+    async def finish(self) -> AsyncIterator[TurnEvent]:
+        dept = self.header.department if self.header.department in policy.DEPARTMENTS else self.mem.department
+        intent = INTENT.get(dept, "general")
+        answered = [s for s in self.spoken if s]
+        bridge_only = self.decision.action == "run" and len(answered) <= 1 and self.data.get("refused_because")
+        if not answered or bridge_only or self.decision.action == "refuse":
+            reason = self.data.get("refused_because") or ("checks" if self.checker.dropped else "no_answer")
+            key = "core.unavailable" if "unavailable" in reason else "core.refuse"
+            text = phrase(key, self.lang)
+            yield TurnEvent("sentence", self.lang, intent, text, speech_text(text, self.lang))
+            await self._offer_person(dept, reason)
+            outcome, answered = "refused", answered + [text]
+        else:
+            outcome = "clarify" if answered[-1].rstrip().endswith("?") else "answered"
+            reason = None
+        self.mem.department, self.mem.language = dept, self.lang
+        self.mem.note(dept, self.t.question, outcome)
+        self.t.state.agent = self.mem.to_dict()
+        self.data["vaani"] = self.trace(outcome)
+        full = " ".join(answered)
+        citations = [{"chunk_id": h.chunk_id, "document": h.document_title, "section": h.section_path}
+                     for h in self.passages] if dept == "products" and outcome != "refused" else []
+        yield TurnEvent("done", self.lang, intent, reply=Reply(
+            self.t.tid, self.t.session_id, outcome, intent, self.lang, full, speech_text(full, self.lang),
+            reason=reason, citations=citations))
+
+    async def _offer_person(self, dept: str, reason: str) -> None:
+        """The refusal line offers a colleague: a "yes" next turn transfers, in code (v1's pending offer)."""
+        journeys, traces = self.agent.journeys, self.agent.traces
+        if not (journeys and traces and self.t.session_id):
+            return
+        team = "general" if dept in ("products", "general") else "deposits"
+        offer = journeys.offer_transfer(team, self.lang, f"the agent could not answer ({reason})")
+        await asyncio.to_thread(traces.set_pending, self.t.session_id, offer.pending)
+
+    def trace(self, outcome: str) -> dict:
+        return {"engine": "vaani", "department": self.header.department, "other": self.header.other,
+                "capability": self.capability_note or (self.header.capability or None),
+                "decision": self.decision.action, "decision_reason": self.decision.reason, "outcome": outcome,
+                "slots_used": sorted(set(self.checker.used)), "dropped": self.checker.dropped,
+                "passages": len(self.passages), "language": self.lang, "turn": self.mem.turn}
+
+
+def _usage(meta: dict) -> dict:
+    return {k: meta.get(k) for k in ("model", "ttft_ms", "latency_ms", "prompt_tokens", "cache_read_tokens",
+                                      "completion_tokens", "hedged", "hedge_winner") if meta.get(k) is not None}

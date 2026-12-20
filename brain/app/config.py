@@ -38,6 +38,18 @@ class Settings(BaseSettings):
     understand_reasoning_effort: str = "low"  # routing JSON: kinds, risk flags, several requests in one messy sentence
     answer_reasoning_effort: str = "low"  # the spoken KB answer (figure-checked); "none" is the first thing to try for speed
 
+    # ── Vaani: the one-call agent (brain/app/agent/, ADR 0040) ──
+    # AGENT_ENGINE=vaani: new requests in its departments (products, accounts, general) go to the one-call agent; any
+    # other department, a fraud or "a person please" sentence, or a question v1 is waiting on stays with v1.
+    # v1 = the agent is off (the kill switch for the new engine: set v1 and restart).
+    agent_engine: str = "v1"
+    agent_model: str = ""  # empty = ANSWER_MODEL
+    agent_reasoning_effort: str = "low"
+    # How long the call waits for the early search before it starts without passages (it can still ask for a search).
+    agent_search_wait_ms: int = 350
+    agent_capability_timeout_s: float = 4.0  # a capability slower than this: an honest "could not get that" (D12)
+    agent_disabled: str = ""  # capabilities switched off, comma-separated (e.g. "transactions"): they can only restrict
+
     # ── Local models ──
     embed_model: str = "BAAI/bge-m3"
     embed_dim: int = 1024

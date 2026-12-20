@@ -1,45 +1,45 @@
 # Tests for the office laptop
 
-Only these, in this order. Each says what it costs and what decision it feeds. Nothing paid runs on the owner's laptop
-(Groq quota). Paste the outputs back into the chat.
+Cost words: **free** (no paid API), **small** (a handful of Bedrock / Sarvam calls), **medium** (tens of
+conversations, capped). Paste outputs back into the chat.
 
-Cost words: **free** (no paid API), **small** (a handful of Bedrock / Sarvam calls), **medium** (tens to ~150 LLM
-conversations, capped).
+## Done
 
-## Now: one script
+| Id | Date | Result | Where |
+|---|---|---|---|
+| L1 hedging probe | 19 Dec | Hedge fired 1 of 16, won (21 s stall); 4–6 s per turn outside the LLM | `baseline.md` §2 |
+| B1a smoke on Bedrock | 19 Dec | 22/24; P50 turn 3.5 s; embeddings 5–27 s; 43% prompt cache | `baseline.md` §3 |
+| S1 stage probe | 20 Dec | Search hit the 3 s timeout on 7/8 turns (embedding 2.6–3.7 s) + PII 0.8–1.9 s, in series | `baseline.md` §2b |
+| S2 docker stats | 20 Dec | Brain 3.3 GB, 57% CPU while idle | `baseline.md` §2b |
+| S3 slow-embedding logs + idle CPU | 20 Dec | Embedding wall = its own CPU time (3.6 s), 4 threads busy, no disk reads; idle CPU 4–17% | `baseline.md` §2b |
 
-```powershell
-powershell -ExecutionPolicy Bypass -File research\scripts\run-office-tests.ps1
-```
+## Next: the Vaani folder (one time, then the three tests below)
 
-It runs L1 (by script, no manual calls: 8 product questions through the brain's text API) and B1a, and prints and
-saves the results under `research\results\`. At most ~76 Bedrock requests. B1b and V0 are **dropped for now**: the
-regression pack is folded into the ~150-conversation set (B2), and the bench waits for Phase 2.
+Steps and exact commands: `vaani-office-setup.md`. Run one stack at a time (memory).
 
-## The tests in detail
+| Id | What | Cost | Command (Vaani folder, normal PowerShell) |
+|---|---|---|---|
+| **S4** | Is the embedder slow because its memory goes cold, or because of threads? Times bge-m3 with 4, 2, 1 and 8 threads, back to back and after pauses; prints a VERDICT | free | `docker compose stop brain` then `Get-Content research\scripts\search_probe.py \| docker compose run --rm --no-deps -T brain python -` then `docker compose start brain` |
+| **A1** | Does GPT-5.6 Luna follow Vaani's output format? 5 typical turns straight to Bedrock; code's checks run on each reply | 5 LLM calls | `Get-Content research\scripts\agent_probe.py \| docker compose exec -T brain python -` |
+| **A2** | Vaani end to end: one call of 6 turns (3 product questions, greeting, balance with the keypad code, transactions) through search, PII, the mock bank and Bedrock | about 8 LLM calls | `Get-Content research\scripts\vaani_probe.py \| docker compose exec -T brain python -` |
+| Z1 | ZDR and logging (AU's AWS admin, not us) | — | `compliance.md` §1 |
 
-| Id | What | How | Cost | Feeds |
-|---|---|---|---|---|
-| **L1** | Does hedging fire, and does the second copy win? | After a brain rebuild with the current code, make **5 normal test calls** (mix of KB and balance questions). Then on `/calls`, each call's Speed & cost tab, or the brain log lines for `understand_llm` / `answer_llm`: `ttft_ms`, `hedged`, `hedge_winner` | small (5 calls) | Keep / retune / switch off `LLM_HEDGE_AFTER_MS` |
-| **B1a** | Baseline: smoke pack on Bedrock (never run there) | `python -m tests run conversation --set pack=smoke --set mode=live --set max_live_calls=60` | medium (24 conversations, capped at 60 LLM calls) | The "before" number for correctness |
-| **B1b** | Baseline: regression pack | `python -m tests run conversation --set pack=regression --set mode=live --set max_live_calls=120` | medium (33 conversations, capped) | Same |
-| **V0** | Turn-taking bench, all scenarios | The bench command from earlier (tester container, `run_bench.py pipecat`) | free if it uses the stand-in recogniser (it does for the turn logic); check the log for any Sarvam calls | Bench B and D problems before Phase 2 |
+Paste the whole output of each back. Groq (owner's laptop, 20 Dec): A1 5/5 after two fixes, first token 160–290 ms.
 
-Afterwards these runs are cached, so replaying them later is free.
+## Later (scripts written when the phase starts)
 
-## Later (scripts to be written in Phase 2, after you agree the plan)
-
-| Id | What | Size | Cost | Feeds |
-|---|---|---|---|---|
-| **L2** | Bedrock first-token time vs prompt size: the same question with ~1k, 3k, 6k, 10k input tokens, 10 times each, spread over a day | 40 requests | small | Whether one bigger call beats two smaller ones (plan §5.3) |
-| **L3** | Only if L2 says Luna's wait is the floor: 2–3 other `in.` models on the same 10 requests | 20–30 requests | small | A faster model for the one call |
-| **V1** | One Sarvam STT piece per turn vs today, on the 8 engine-test clips | 16 short STT sessions | small (about the cost of `sarvam-check`, ~₹2–5) | Cleaner transcripts vs ~100–150 ms |
-| **V2** | TTS first audio: Pipecat vs built-in on the same sentences | ~20 TTS requests | small | Where the extra 200 ms goes |
-| **C1** | CPU under load: 3 and 5 calls at once with a stand-in LLM (`load/` suite) | local only | free | Calls per pod on EKS |
-| **B2** | The full ~150 conversation set on v1 (Phase 1 baseline) and then on v2 (Phase 3) | ~150 conversations each | medium, run twice in total | The go / no-go numbers |
+| Id | What | Cost | Feeds |
+|---|---|---|---|
+| R1 | Transcribe the three vendor recordings with Sarvam (about 8.5 minutes of audio) | about ₹5 | What they say, how they verify, language switching; scenarios for the set |
+| L2 | Bedrock first token vs prompt size (~1k/3k/6k/10k tokens × 10) | small | One call vs two |
+| L3 | Fallback model in India (Terra or an `in.` Claude) on the same 10 requests | small | D8 fallback |
+| V1 | One STT piece per turn vs today (8 clips) | ~₹2–5 | Cleaner transcripts |
+| V2 | TTS first audio, Pipecat vs built-in | small | 440 → 250 ms |
+| C1 | CPU under 3 and 5 calls at once (stand-in LLM) | free | Calls per EKS pod |
+| B2a / B2b | Conversation set part 1 on v1, then on v2 | medium, twice | Phase 1 baseline, Phase 3 exit |
 
 ## Rules
 
-- Run each test once unless its result is unclear. Use the cache (`replay`) for any repeat.
-- Note the time of day: Bedrock's wait changes through the day.
-- Don't compare these numbers with the owner's laptop (AGENTS.md).
+- Run each once; repeats use the cache (`replay`). Note the time of day.
+- **One brain at a time** on the office laptop. The test container starts a second brain in-process, so stop the
+  running brain before a pack run if memory is short.

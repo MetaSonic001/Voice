@@ -61,6 +61,7 @@ ADRs 0002â€“0021 were **recorded on 6 Nov 2026 for decisions made earlier** (2â€
 | [0037](0037-media-gateway-livekit-sip-pipecat-phone-engine.md) | Phone calls from Cisco CUBE come in through a self-hosted LiveKit SIP media gateway (`gateway/`); Pipecat answers them | Proposed |
 | [0038](0038-pipecat-inside-the-brain-process.md) | The Pipecat engine runs inside the brain process (`brain/pipecat_agent/`), still joined by the brain link; supersedes 0034's separate process | Proposed |
 | [0039](0039-one-test-framework-and-testing-page.md) | Every test in one root `tests/` folder (by type, then part), one runner with run records and cost modes, and the Testing page (`/testing`) that replaces the Engine test page | Accepted |
+| [0040](0040-vaani-one-call-agent-for-products-and-accounts.md) | Vaani: one streamed LLM call per turn for products and accounts, with code-owned slots, policy, capabilities and call memory; other departments stay on v1 (`AGENT_ENGINE`) | Proposed |
 
 ## Sources on the format
 

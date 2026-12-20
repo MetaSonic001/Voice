@@ -1,0 +1,47 @@
+"""Every sentence the model writes is checked in code before the caller hears it.
+
+1. Safety: no instructions, secrets or prompt text (services/guard.unsafe_output, the same check as v1).
+2. Figures: a number the model wrote itself (outside a slot) must appear in what it was given: the caller's words,
+   the passages, the holdings index or a capability's facts (services/numbers, the same figure check as v1).
+3. Slots: every slot must exist in the table; code fills it with the trusted value.
+
+A sentence that fails is dropped and recorded; it is never repaired by guessing.
+"""
+
+from dataclasses import dataclass, field
+
+from app.agent.slots import SLOT, Slots
+from app.services.guard import unsafe_output
+from app.services.numbers import allowed_numbers, clean_markup, unsupported_numbers
+
+
+@dataclass
+class Checker:
+    slots: Slots
+    sources: str  # every text the model was given that may contain a figure
+    lang: str = "en"
+    allowed: set[str] = field(default_factory=set)
+    dropped: list[dict] = field(default_factory=list)
+    used: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.allowed = allowed_numbers(self.sources)
+
+    def sentence(self, text: str) -> str | None:
+        written = SLOT.sub(" ", text)
+        if unsafe_output(written, self.sources):
+            return self._drop(text, "unsafe")
+        bad = unsupported_numbers(written, self.allowed)
+        if bad:
+            return self._drop(text, "figure", figures=bad)
+        try:
+            filled, used = self.slots.fill(text, self.lang)
+        except KeyError as missing:
+            return self._drop(text, "slot", slot=str(missing))
+        self.used += used
+        cleaned = clean_markup(filled).strip()
+        return cleaned or None
+
+    def _drop(self, text: str, why: str, **detail) -> None:
+        self.dropped.append({"why": why, "words": len(text.split()), **detail})
+        return None

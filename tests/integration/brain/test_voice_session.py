@@ -9,7 +9,7 @@ import asyncio
 import pytest
 
 from app.config import Settings
-from app.services.conversation import Reply, TurnEvent
+from app.services.turns import Reply, TurnEvent
 from app.services.numbers import speech_text
 from app.voice.audio import silence, tone
 from app.voice.phrases import PhraseCache, phrase_text

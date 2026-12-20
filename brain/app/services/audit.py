@@ -70,6 +70,10 @@ def grounding(outcome: str, intent: str, data: dict, citations: list[dict], timi
     unclear = heard is not None and heard >= UNCLEAR_SPEECH
     if outcome == "error":
         return {"level": "none", "basis": ["system error: no answer was given"]}
+    vaani = data.get("vaani") or {}
+    if outcome == "answered" and vaani.get("slots_used"):  # Vaani: AI wording, every customer value filled by code
+        basis = ["bank records through slots (values filled in code, AI wording)", "caller verified"]
+        return {"level": "low" if unclear else "high", "basis": basis + (["caller was not heard clearly"] if unclear else [])}
     if outcome == "answered" and data.get("personal"):
         basis = ["bank records, fixed template (no AI wording)", "caller verified"]
         return {"level": "low" if unclear else "high", "basis": basis + (["caller was not heard clearly"] if unclear else [])}

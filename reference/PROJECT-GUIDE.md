@@ -2602,6 +2602,27 @@ Each file is a FastAPI router: it checks the input, calls one service and return
   evidence; quotes not in the transcript are dropped); findings feed the fix list.
 - **`evals.py`**, **`maintenance.py`**: the golden-set runner; clean slate and delete a call.
 
+- **`turns.py`**, **`passages.py`**, **`language.py`** (20 Dec, split out of `conversation.py`): the `Reply` and
+  `TurnEvent` shapes; the "are these passages good enough to answer from?" rule; the reply-language rule. Both engines
+  use them.
+
+### 33.6b `brain/app/agent/` and `brain/app/capabilities/`: Vaani, the one-call agent (ADR 0040, `AGENT_ENGINE=vaani`)
+
+| File | Why | Inside |
+|---|---|---|
+| `agent/turn.py` | One turn for products, accounts and general | `Agent.turn()`: early passages, one streamed call, header → policy, capability + second call, checks, memory, trace. `NotMine` hands the turn to v1 before anything is said |
+| `agent/protocol.py` | Read the model's header while it streams | `OutputReader`: `@dept`, `@lang`, `@do name {json}`, then words |
+| `agent/policy.py` | Code decides, the model asks | `decide()`: v1 / answer / verify / run / refuse; risk and injection words stay with v1 |
+| `agent/slots.py` | Bank figures never reach the model | `holdings()` builds `acct.1.balance`-style slots and a value-free index; `Slots.fill()` puts the values in |
+| `agent/checks.py` | Nothing unchecked is said | per sentence: unsafe output, the figure check, slot names |
+| `agent/memory.py` | The call's memory, owned by code | department, one ledger line per turn, open tasks (kept in `CallState.agent`) |
+| `agent/search.py` | Search no longer waits for the LLM | `EarlySearch`: starts on the raw words beside the PII check |
+| `agent/prompt.py` | The prompt, cache-friendly | fixed system part (rules of all departments), then the turn part |
+| `capabilities/registry.py` | What code can do for the model | `Capability` (schema, verified-only, timeout) and `REGISTRY` |
+| `capabilities/products.py`, `accounts.py`, `identity.py` | The first three | `kb_search`, `transactions`, `verify` |
+
+Prompts: `content/prompts/agent.md` and `dept_products.md`, `dept_accounts.md`, `dept_general.md`.
+
 ### 33.7 `brain/app/voice/`: ears, mouth and manners
 
 | File | Lines | What |
@@ -2661,6 +2682,9 @@ in a table, the steps in code.
 
 The idea: the LLM writes "Your balance is {balance}, and {hold} is on hold", and code fills the slots. It is a known
 pattern, and it is sound for *some* replies. Measured against what this project needs:
+
+> **20 Dec:** Vaani (ADR 0040) uses this pattern for the accounts department, with the two guards this table asks for: slot names say what they hold (`acct.1.balance`, `loan.1.next_emi_date`), and the index gives the model yes/no facts (bill due, EMI overdue) so it does not choose a status verb blind. The wrong-slot risk remains; the conversation set (B2) measures it. v1's fixed templates still answer every other department.
+
 
 | | Fixed templates (today) | LLM writes a slot template per reply | LLM rephrases our template (Rasa's "rephraser", Glia's "rephrase mode") |
 |---|---|---|---|

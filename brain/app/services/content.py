@@ -35,7 +35,8 @@ from app.config import ROOT
 
 SEED_DIR = ROOT / "content"
 EDITABLE_PROMPTS = ("answer_style", "judge", "summary")  # prompts/*.md a release may change
-LOCKED_PROMPTS = ("answer_rules", "understand", "translate", "copilot_review", "copilot_draft")
+LOCKED_PROMPTS = ("answer_rules", "understand", "translate", "copilot_review", "copilot_draft",
+                  "agent", "dept_products", "dept_accounts", "dept_general")  # agent*, dept_*: Vaani (agent/prompt.py)
 PIN_HOURS = 3  # a call keeps its release this long (calls are minutes long)
 PM_PREFIX = "pm."  # responses a product manager created on /journeys (not used by code-managed journeys)
 DEFINITIONS = ("flows", "phrases", "intents", "tests")  # whole items a release replaces (None removes a PM-created one)

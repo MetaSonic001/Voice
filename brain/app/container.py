@@ -378,6 +378,10 @@ def build(settings: Settings, *, start_worker: bool = True, overrides: dict | No
     reviews = ReviewService(db, audit, background_llm, settings)
     summariser = Summariser(background_llm, settings.understand_model, audit, handoffs)
     conversation.summariser = summariser
+    if settings.agent_engine == "vaani":  # the one-call agent (agent/turn.py, ADR 0040); v1 keeps everything else
+        from app.agent.turn import Agent
+
+        conversation.agent = Agent(llm, retriever, settings, auth, journeys, traces, auth_step=conversation._auth_step)
     if settings.pii_guard:  # loads the model once (seconds) and warms it up; a missing model stops the start
         from app.adapters.pii_model import PIIModelMasker
 
@@ -396,7 +400,7 @@ def build(settings: Settings, *, start_worker: bool = True, overrides: dict | No
         worker.start()
         call_records.start()
         releases.start()
-    log(logger, "container ready", llm=settings.llm_provider, voice=bool(voice), device=getattr(embedder, "device", "-"),
+    log(logger, "container ready", llm=settings.llm_provider, engine=settings.agent_engine, voice=bool(voice), device=getattr(embedder, "device", "-"),
         startup_ms=round((time.perf_counter() - t) * 1000))
     return Container(settings, db, embedder, reranker, llm, documents, worker, traces, retriever, conversation, evals, voice,
                      bank, auth, audit, recordings, service_desk, handoffs, bank_server, reviews, summariser, call_records,

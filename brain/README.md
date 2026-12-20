@@ -491,6 +491,24 @@ The `route` field (`auth_required` / `handoff`) tells Phases B–D what to do ne
 
 Pronunciation of "AU" is fixed in `services/pronunciation.py` (`SPELLING`). The old `data/pronunciation.json` is no longer read.
 
+### Vaani: the one-call agent (ADR 0040; settings in `.env`)
+
+`AGENT_ENGINE=vaani` turns on the new engine (`app/agent/`, `app/capabilities/`) for three departments: products,
+accounts and general. Every other turn (cards, fraud, complaints, handover, sales, payments, and any turn with risk or
+injection words) goes to the v1 code before a word is said. `v1` (the default) is the kill switch; it needs a restart.
+
+| Setting | Default | What |
+|---|---|---|
+| `AGENT_ENGINE` | `v1` | `vaani` = the one-call agent for products / accounts / general; `v1` = today's engine only |
+| `AGENT_MODEL` | empty | the model for the agent's calls; empty = `ANSWER_MODEL` |
+| `AGENT_REASONING_EFFORT` | `low` | sent to models that take it (GPT-5.x, gpt-oss) |
+| `AGENT_SEARCH_WAIT_MS` | `350` | how long the turn waits for the early search before the call goes without passages (the model can then ask `kb_search`) |
+| `AGENT_CAPABILITY_TIMEOUT_S` | `4.0` | a capability (search, transactions) slower than this is said as "unavailable" |
+| `AGENT_DISABLED` | empty | comma list of capabilities to switch off, e.g. `transactions` |
+
+A second stack beside the first (another folder, other ports, same images and models): `.env.example` (the Vaani
+block) and `research/vaani-office-setup.md`.
+
 ## Deliberately not done (yet)
 - **A separate ingestion process.** Parsing a large PDF in the background thread can briefly hold Python's interpreter lock while a call is live. A separate process would need its own copy of the embedding model (+1.1 GB GPU memory, +30 s startup) and a third command to run. Locally, ingestion rarely overlaps with calls, so it isn't worth it yet. In production, run the API and an ingestion worker as separate containers from the same code (`build(start_worker=False)` + `worker.start()`).
 - **Provider racing / fallback.** If the first token is slow, start a second provider and keep the faster one. This needs two providers, so add it with Sarvam and Bedrock.

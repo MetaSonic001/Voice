@@ -22,14 +22,18 @@ import re
 import time
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, replace
 
-from app.domain import LANGUAGES, Hit, Request, Understanding
+from app.domain import Request, Understanding
 from app.logs import log
 from app.logs import trace_id as trace_ctx
 from app.adapters.http_bank import BANK_CALLS
 from app.adapters.llm import LLMError
 from app.ports import LLM, BankError
+from app.agent.turn import NotMine, TurnInput
+from app.services.language import _carries_no_language, reply_language
+from app.services.passages import usable_passages
+from app.services.turns import Reply, TurnEvent
 from app.services.audit import AuditStore, grounding, log_turn
 from app.services.auth import AuthService
 from app.services.setups import setup_of
@@ -48,14 +52,13 @@ from app.services.journeys import _REPEAT_ASKED, Journeys, Step, expired
 from app.services.journeys import pending as make_pending
 from app.services.personal import CODE_DETAILS, DETAILS, PERIODS, TOPICS, PersonalQuery, account_choice, loan_in_focus
 from app.services.personal import _accounts as resolve_accounts
-from app.services.personal import answer as personal_answer
 from app.services.personal import fill
 from app.services.privacy import is_code_entry, redact
 from app.services.registry import task_for
 from app.services.retrieval import Retriever, _ms, family_variants
 from app.services.sentences import SentenceSplitter
 from app.services import agenda
-from app.services.smalltalk import REPLIES as SMALLTALK, is_courtesy, is_fragment, is_goodbye, is_greeting, is_repeat, reply_for
+from app.services.smalltalk import REPLIES as SMALLTALK, is_courtesy, is_fragment, is_goodbye, is_repeat, reply_for
 from app.services.state import CallState, StateStore
 from app.services.store import TraceStore
 from app.services.understanding import repair
@@ -262,61 +265,8 @@ def template(kind: str, language: str, **values) -> str:
 
 
 _DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
-_DEVANAGARI = re.compile(r"[ऀ-ॿ]")
 _TICKET_STATUS = re.compile(r"\b(complaint|ticket|shikayat|request)\b.{0,30}\b(registered|raised|done|filed|logged|status|darj)\b|"
                             r"शिकायत.{0,20}(दर्ज|हुई|हो गई)", re.I)
-# Words every Hindi or English speaker uses: on their own they say nothing about which language the caller wants.
-# "हो" / "हे" are how speech recognition often writes an English "hey" (live call 7fa9b902).
-_NEUTRAL = {"yes", "yeah", "yep", "ok", "okay", "sure", "no", "hello", "hi", "hey", "right", "fine", "please", "haan", "han",
-            "ji", "accha", "achha", "acha", "hmm", "हाँ", "हां", "जी", "ओके", "अच्छा", "हेलो", "हैलो", "हो", "हे", "हाय",
-            "namaste", "namaskar", "नमस्ते", "नमस्कार"}
-# "Can you speak in Hindi?", "English mein bolo", "हिंदी में बात कीजिए": the caller's own choice, whatever script it is in.
-_ASK_HINDI = re.compile(r"\b(speak|talk|reply|answer|continue|baat|bolo|boliye)\b.{0,25}\bhindi\b|\bhindi\b.{0,12}\b(mein|me|please|bolo|"
-                        r"boliye|baat)\b|हिंदी में|हिन्दी में", re.I)
-_ASK_ENGLISH = re.compile(r"\b(speak|talk|reply|answer|continue|baat|bolo|boliye)\b.{0,25}\benglish\b|\benglish\b.{0,12}\b(mein|me|"
-                          r"please|bolo|boliye|baat)\b|इंग्लिश में|अंग्रेज़ी में|अंग्रेजी में", re.I)
-# Common Hindi words written in Latin letters: two or more of them make a Latin-script sentence Hinglish, not English.
-_HINGLISH_WORDS = {"hai", "hain", "kya", "kab", "kitna", "kitne", "kitni", "mera", "meri", "mere", "mujhe", "aap", "aapka",
-                   "aapke", "nahi", "nahin", "kaise", "kyun", "kyon", "batao", "bataiye", "bata", "chahiye", "karna", "karo",
-                   "kiya", "tha", "thi", "mein", "aur", "abhi", "wala", "wali", "baaki", "hua", "hui", "gaya", "gayi", "dijiye",
-                   "paise", "paisa", "kat", "kata", "gaye", "bhi", "se", "ka", "ki", "ke", "ko", "toh", "yeh", "ye", "woh",
-                   "kuch", "koi", "raha", "rahi", "rahe", "sakta", "sakti", "sakte", "chahta", "chahti", "chahte", "nikla",
-                   "nikle", "dekho", "bataye", "batana", "karwa", "karwana", "kijiye", "hoga", "hogi",
-                   "kyunki", "lekin", "matlab", "wapas", "kab", "kahan", "kaun", "kaunsa", "kitna", "hamara", "humara",
-                   "apna", "apni", "apne", "mere", "tera", "aapki", "aapko", "unka", "uska", "iska", "isme", "usme"}
-
-
-def reply_language(text: str, llm_language: str | None, fallback: str) -> str:
-    """The language to reply in, decided in code from the caller's own words in this turn, not by the LLM's label.
-    - An explicit request ("can you speak in Hindi?", "English mein bolo") decides first.
-    - Filler words ("hey", "okay", "हाँ", "नमस्ते") are ignored; a turn with nothing else keeps `fallback` (the call's
-      language), so a greeting or an acknowledgement never sets or changes it.
-    - Mostly Devanagari words -> Hindi; half and half -> the LLM's label.
-    - Mostly Latin words -> English or Hinglish, never Hindi: the LLM's choice between the two stands; when it said
-      Hindi, two or more romanised Hindi words make it Hinglish, else English.
-    Live call 7fa9b902: "हो. Okay, so I want to know when was my last home loan EMI?" (an English "hey" heard as "हो")
-    was answered in Hindi because any Devanagari letter, or the LLM's label, decided it."""
-    if _ASK_HINDI.search(text) and not _ASK_ENGLISH.search(text):  # an explicit choice comes first
-        return "hi"
-    if _ASK_ENGLISH.search(text) and not _ASK_HINDI.search(text):
-        return "en"
-    words = [w for w in re.findall(r"[\wऀ-ॿ]+", text.lower()) if not w.isdigit() and w not in _NEUTRAL]
-    if not words:
-        return fallback
-    devanagari = sum(1 for w in words if _DEVANAGARI.search(w))
-    if devanagari * 2 > len(words):
-        return "hi"
-    if devanagari * 2 == len(words):  # half and half ("मेरा balance"): the LLM's reading of the whole sentence
-        return llm_language if llm_language in ("hi", "en", "hinglish") else "hi"
-    # Latin letters: any romanised Hindi word makes it Hinglish, otherwise English. The LLM's label is not used here
-    # (calls a6545287, d42aa7ed, 3eab4732: plain English sentences were labelled Hinglish and answered in Hinglish).
-    return "hinglish" if any(w in _HINGLISH_WORDS for w in words) else "en"
-
-
-def _carries_no_language(text: str) -> bool:
-    """A short reply made only of such words ("Yes.", "Okay sure"): the call keeps its language."""
-    w = re.findall(r"[\wऀ-ॿ]+", text.lower())
-    return 0 < len(w) <= 3 and all(x in _NEUTRAL for x in w)
 _DIGIT_NAMES = {w: str(d) for d, words in enumerate([
     "zero oh shunya शून्य", "one ek एक", "two do दो", "three teen तीन", "four char chaar चार",
     "five paanch panch पांच पाँच", "six chhe chhah छह छः", "seven saat सात", "eight aath आठ", "nine nau नौ"])
@@ -416,38 +366,6 @@ def auth_message(result, language: str, why_said: bool = False) -> str:
     return template(kind, language)
 
 
-@dataclass
-class Reply:
-    trace_id: str
-    session_id: str | None
-    outcome: str  # answered | clarify | refused | needs_verification | handoff | smalltalk | out_of_scope | error
-    intent: str
-    language: str
-    answer: str
-    speech_text: str
-    route: str | None = None  # what a later phase should do: auth_required | handoff
-    reason: str | None = None  # why it was refused, if it was
-    citations: list[dict] = field(default_factory=list)
-    timings: dict = field(default_factory=dict)
-    auth: dict | None = None  # verification step for the client: status, masked mobile, simulated SMS (never traced)
-    handoff: dict | None = None  # the call now waits for a person: {id, department, name}
-
-
-@dataclass
-class TurnEvent:
-    """`understood` (language/intent known), `sentence` (one checked sentence, ready to speak), `auth` (show the
-    keypad / simulated SMS), `done` (final Reply)."""
-
-    kind: str
-    language: str = "en"
-    intent: str = ""
-    text: str = ""
-    speech: str = ""
-    reply: Reply | None = None
-    auth: dict | None = None  # kind "auth": a verification step the client must show (keypad, simulated SMS)
-    handoff: dict | None = None  # kind "handoff": stop the AI, play hold music, wait for a person
-
-
 class Conversation:
     def __init__(self, llm: LLM, retriever: Retriever, traces: TraceStore, settings, auth: AuthService | None = None,
                  audit: AuditStore | None = None, journeys: Journeys | None = None):
@@ -458,6 +376,7 @@ class Conversation:
         self.summariser = None  # set by the container; writes the AI handover summary in the background
         self.releases = None  # set by the container: keeps a call on its release across brain copies
         self.masker = None  # set by the container when PII_GUARD=true (adapters/pii_model.py); else our rules alone
+        self.agent = None  # set by the container when AGENT_ENGINE=vaani (agent/turn.py)
         self._early: dict[str, tuple[str, asyncio.Task, float]] = {}  # session -> early understanding (prepare)
         self._background: set[asyncio.Task] = set()
 
@@ -590,6 +509,8 @@ class Conversation:
             async for event in self._code_turn(tid, raw, session_id, timings, started):
                 yield event
             return
+        # AGENT_ENGINE=vaani: the early search starts now, beside the PII check below, not after the LLM (agent/search.py)
+        early = self.agent.early_search(raw, timings) if self.agent else None
         question = redact(raw)
         reply: Reply | None = None
         lang, intent = "en", "unknown"
@@ -698,8 +619,8 @@ class Conversation:
                     else:
                         yield event
             else:
-                async for event in self._understood(tid, session_id, raw, question, history, facts, dropped, state,
-                                                    timings, data, previous):
+                async for event in self._new_request(tid, session_id, raw, question, history, facts, dropped, state,
+                                                     timings, data, previous, early):
                     if event.kind == "understood":
                         lang, intent = event.language, event.intent
                     if event.kind == "done":
@@ -773,6 +694,25 @@ class Conversation:
         yield TurnEvent("done", reply.language, reply.intent, reply=reply)
 
     # ───────── understanding a turn and running its requests ─────────
+
+    async def _new_request(self, tid, session_id, raw, question, history, facts, dropped, state: CallState, timings,
+                           data, previous, early) -> AsyncIterator[TurnEvent]:
+        """A new request. AGENT_ENGINE=vaani: the one-call agent takes it unless it says, before saying anything, that
+        the turn belongs to v1 (another department, fraud words, or a question v1 asked that the caller left)."""
+        if self.agent is not None and dropped is None:
+            try:
+                async for event in self.agent.turn(TurnInput(tid, session_id, raw, question, history, facts, state,
+                                                             timings, data, early)):
+                    yield event
+                return
+            except NotMine as why:
+                data["vaani_to_v1"] = str(why)
+            finally:
+                if early is not None:
+                    early.cancel()
+        async for event in self._understood(tid, session_id, raw, question, history, facts, dropped, state, timings,
+                                            data, previous):
+            yield event
 
     async def _understood(self, tid, session_id, raw, question, history, facts, dropped, state: CallState, timings,
                           data, previous: list[dict] | None = None) -> AsyncIterator[TurnEvent]:
@@ -1528,25 +1468,10 @@ class Conversation:
             "fused_top": [h.brief() | {"text": h.text} for h in fused[:15]],
             "reranked": [h.brief() | {"text": h.text} for h in reranked],
         }
-        n_context = self.s.context_chunks if self.s.rerank else self.s.context_chunks_rrf
-        context: list[Hit] = [h for h in reranked[:n_context]
-                              if (h.rerank_score or 0) >= self.s.min_rerank_score * 0.5]
-        if self.s.rerank:
-            weak = not context or (reranked[0].rerank_score or 0) < self.s.min_rerank_score
-        elif timings.get("dense_timeout"):
-            # The search vector came too late: no similarity score to judge by. The keyword hits go to the answer model,
-            # which says NO_ANSWER if they don't answer it (and the figure check still applies). It used to refuse at once,
-            # even when keyword search had found the right passage (call 1ffce1c0, first question of the call).
-            data["retrieval"].update(reranker="off", keyword_only=True)
-            weak = not context
-        else:  # RERANK=false: no relevance score; the closest passage by meaning (embedding similarity) decides
-            closest = max((h.dense_score or 0 for h in context), default=0.0)
-            data["retrieval"].update(reranker="off", closest_dense=round(closest, 4))
-            weak = not context or closest < self.s.min_dense_score
-        if weak:
-            # A search-vector step past SEARCH_TIMEOUT_S leaves no relevance score without the reranker: say that it was
-            # the search that failed, not the knowledge base (the call record and alerts then point at the right thing).
-            for e in refusal("search_timeout" if timings.get("dense_timeout") else "low_relevance", []):
+        context, weak_reason, notes = usable_passages(reranked, timings, self.s)  # services/passages.py
+        data["retrieval"].update(notes)
+        if weak_reason:  # said as a search failure, not "the KB has nothing" (the call record points at the right thing)
+            for e in refusal(weak_reason, []):
                 yield e
             return
         # Decided in code, before the answer model sees anything (PHASE-4-PLAN §5.2): which passages may be used, and
