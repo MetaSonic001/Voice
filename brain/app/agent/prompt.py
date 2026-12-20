@@ -13,12 +13,13 @@ Every text here is masked: the caller's words went through the PII check, the ho
 from app.agent.memory import AgentMemory
 from app.agent.policy import DEPARTMENTS
 from app.agent.slots import FIELDS, Slots
+from app.agent.tenure import row_note
 from app.capabilities import for_prompt
 from app.domain import Hit
 from app.services.content import current
+from app.services.kbmeta import provenance
 
 RECENT_TURNS = 4
-PASSAGE_CHARS = 900
 
 
 def static_system() -> str:
@@ -41,8 +42,7 @@ def turn_text(question: str, memory: AgentMemory, verified: bool, slots: Slots |
     else:
         parts.append("The caller is NOT verified: you know nothing about their own accounts.")
     if passages:
-        parts.append("Passages:\n" + "\n".join(f"[{i}] {h.section_path}\n{h.text[:PASSAGE_CHARS]}"
-                                              for i, h in enumerate(passages, 1)))
+        parts.append(passages_text(passages, question))
     else:
         parts.append("Passages: none yet.")
     recent = history[-RECENT_TURNS:]
@@ -53,17 +53,27 @@ def turn_text(question: str, memory: AgentMemory, verified: bool, slots: Slots |
     return "\n\n".join(parts)
 
 
+def passages_text(passages: list[Hit], question: str = "") -> str:
+    """Whole passages with their source and date, as v1 gives them (a rate card is long: its rows must all be there;
+    office A2, 20 Dec: cut at 900 characters, the 2-year senior citizen row was missing and the model said so).
+    Under a rate table, code names the row that covers the tenure the caller asked about (agent/tenure.py)."""
+    blocks = []
+    for i, h in enumerate(passages, 1):
+        note = row_note(question, h.text) if question else ""
+        blocks.append(f"[{i}] {h.section_path} ({provenance(h)})\n{h.text}" + (f"\n{note}" if note else ""))
+    return "Passages:\n" + "\n\n".join(blocks)
+
+
 def messages(question: str, memory: AgentMemory, verified: bool, slots: Slots | None, passages: list[Hit],
              history: list[dict], facts_line: str = "") -> list[dict]:
     user = turn_text(question, memory, verified, slots, passages, history, facts_line)
     return [{"role": "system", "content": static_system()}, {"role": "user", "content": user}]
 
 
-def result_text(capability: str, facts: list[str], passages: list[Hit]) -> str:
+def result_text(capability: str, facts: list[str], passages: list[Hit], question: str = "") -> str:
     """The second call's extra user message: what the capability found (facts and slot ids; passages for kb_search)."""
     body = [f"Result of {capability}:"] + facts
     if passages:
-        body.append("Passages:\n" + "\n".join(f"[{i}] {h.section_path}\n{h.text[:PASSAGE_CHARS]}"
-                                              for i, h in enumerate(passages, 1)))
+        body.append(passages_text(passages, question))
     body.append("Now answer the caller. Header lines first (no @do this time), then the answer.")
     return "\n".join(body)

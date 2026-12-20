@@ -9,6 +9,7 @@ The model writes a few header lines, each starting with "@", then the words to s
 
 - `@dept`: products | accounts | general, or `other <name>` for a department this engine doesn't handle yet.
 - `@lang`: en | hi | hinglish (how the reply is written).
+- `@cannot`: the model has no answer (no passage or result answers it); code says the bank's own line.
 - `@do`: at most one capability request, with JSON arguments. The words after it are the bridge line, said while it
   runs. Without `@do`, the words are the answer.
 - Customer facts are never written as values: the model writes a slot (`{acct.1.balance}`) and code fills it.
@@ -32,6 +33,7 @@ class Header:
     capability: str = ""
     args: dict = field(default_factory=dict)
     bad_args: bool = False  # @do with arguments that are not a JSON object
+    cannot: bool = False  # @cannot: nothing it was given answers the question
 
 
 class OutputReader:
@@ -90,6 +92,8 @@ class OutputReader:
             h.department = name.lower()
             if h.department == "other":
                 h.other = rest.strip().lower()
+        elif key == "cannot":
+            h.cannot = True
         elif key == "lang":
             lang = value.lower()
             h.language = lang if lang in _LANGS else ""

@@ -1,4 +1,4 @@
-"""A1: does the real model follow the Vaani output format, and how fast is the one call? 5 LLM calls (small cost).
+"""A1: does the real model follow the Vaani output format, and how fast is the one call? 6 LLM calls (small cost).
 
 Sends five typical turns straight to the configured LLM (Bedrock on the office laptop, Groq here) with the real
 Vaani prompt, then runs code's side on each reply: header -> policy decision, every sentence through the checks
@@ -50,6 +50,8 @@ CASES = [
      {"dept": "accounts", "action": "answer", "slots": {"acct.1.balance", "fd.1.maturity_date"}}),
     ("transactions: a capability with a bridge line", "Show me my last 3 UPI transactions", True, [],
      {"dept": "accounts", "action": "run", "capability": "transactions"}),
+    ("not in the passages: search, or code's refusal line", "What are the locker rental charges?", False, [RATES],
+     {"dept": "products", "action": {"run", "refuse"}}),
     ("another department goes to v1", "I want to increase my debit card limit for online shopping", True, [],
      {"action": "v1"}),
 ]
@@ -71,7 +73,7 @@ async def one(llm, s, case) -> bool:
     text = "".join(v for k, v in items if k == "text").strip()
     checker = Checker(slots, "\n".join([question, *(h.text for h in passages), *slots.index]), header.language or "en")
     heard = [x for x in (checker.sentence(p) for p in text.replace("? ", "?\n").replace(". ", ".\n").splitlines() if p.strip()) if x]
-    ok = decision.action == expect["action"]
+    ok = decision.action in (expect["action"] if isinstance(expect["action"], set) else {expect["action"]})
     ok &= expect.get("dept") in (None, header.department)
     ok &= expect.get("capability") in (None, header.capability)
     ok &= expect.get("says", "") in " ".join(heard)
@@ -93,7 +95,11 @@ async def main() -> None:
     s = get_settings()
     llm = build_llm(s)
     print(f"LLM: {s.llm_provider} {s.agent_model or s.answer_model}, effort {s.agent_reasoning_effort}")
-    results = [await one(llm, s, c) for c in CASES]
+    results = []
+    for n, case in enumerate(CASES):
+        if n and s.llm_provider != "bedrock":
+            await asyncio.sleep(25)  # Groq's free tier: 8,000 tokens a minute, ~2,500 per case
+        results.append(await one(llm, s, case))
     print(f"\nA1 result: {sum(results)}/{len(results)} pass")
 
 

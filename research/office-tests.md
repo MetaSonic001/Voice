@@ -14,6 +14,10 @@ conversations, capped). Paste outputs back into the chat.
 | S3 slow-embedding logs + idle CPU | 20 Dec | Embedding wall = its own CPU time (3.6 s), 4 threads busy, no disk reads; idle CPU 4–17% | `baseline.md` §2b |
 | S4 search probe | 20 Dec | bge-m3 alone: 66–119 ms median at 1–8 threads (4 threads 105 ms); one 2.7 s outlier after a 20 s pause (8 threads); PII model 31 ms. Slow only inside the brain: something competes for the CPU, or the cores sleep between turns | below |
 | A1 agent format (Bedrock) | 20 Dec | 4/5: Luna said "I don't have your balance" with the slots in front of it; first token 0.4–1.9 s, cache hit from the 5th call. Prompt fixed (verified holdings wording, feminine Hindi forms) | below |
+| A1 again | 20 Dec | 5/5; first token 0.4–1.6 s; feminine Hinglish ("karti hoon") | — |
+| A2 Vaani end to end | 20 Dec | All 7 turns on Vaani. First words 0.9–1.4 s (2.4 s on the first call); PII 50–156 ms; search ready in 44–224 ms except the first query after idle (1.85 s, cpu = wall). Balance with slots right. But all 3 product questions said "I don't have it": passages were cut at 900 characters (fixed: whole passages, as v1) | — |
+| A2 again | 21 Dec | T2 (RD rate) refused by Vaani with the colleague offer: right, the RD rate is not in the KB (SQL check). T3-T6 went to v1: the pending colleague offer sent every later turn to v1 (fixed). v1 also refused the 2-year senior FD | — |
+| A2 third | 21 Dec | All turns on Vaani. 2-year senior FD 7.50% (right row; code now names the row, agent/tenure.py). Home loan documents: a second "let me check" counted as an answer (fixed: held back, refusal). Search missed 350 ms on 4 turns and PII took 1.4 s: CPU contention on the laptop; own-data turns no longer wait for search | — |
 
 ## Next: the Vaani folder (one time, then the three tests below)
 

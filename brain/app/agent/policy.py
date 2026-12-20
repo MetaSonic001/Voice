@@ -40,7 +40,7 @@ def decide(header: Header, verified: bool, settings) -> Decision:
         return Decision("v1", f"department {header.other or header.department or 'missing'}")
     name = header.capability
     if not name:
-        return Decision("answer")
+        return Decision("refuse", "no source") if header.cannot else Decision("answer")
     cap = REGISTRY.get(name)
     if cap is None:
         return Decision("refuse", f"unknown capability {name}")

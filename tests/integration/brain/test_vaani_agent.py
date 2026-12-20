@@ -31,11 +31,15 @@ class ScriptedLLM(FakeLLM):
             return
         self.seen.append("\n".join(m["content"] for m in messages[1:]))
         meta.update(model=model, ttft_ms=1, latency_ms=1, prompt_tokens=0, completion_tokens=0, retries=0)
-        for part in re.split(r"(\s+)", self.reply(messages[-1]["content"])):
+        for part in re.split(r"(\s+)", self.reply("\n".join(m["content"] for m in messages[1:] if m["role"] == "user"))):
             yield part
 
     @staticmethod
     def reply(last: str) -> str:
+        if "Result of kb_search" in last and "documents" in last.rsplit("Caller now:", 1)[-1]:
+            return "@dept products\n@lang en\nLet me check the specific document list for that."
+        if "Result of kb_search" in last and "locker" in last:
+            return "@dept products\n@lang en\n@cannot\nI don't have the locker charges."
         if "Result of kb_search" in last:
             return "@dept products\n@lang en\nThe recurring deposit rate is 6.75% for 12 months."
         if "Result of transactions" in last:
@@ -49,6 +53,12 @@ class ScriptedLLM(FakeLLM):
             if "NOT verified" in last:
                 return "@dept accounts\n@lang en\n@do verify {}\nSure, one quick check first."
             return "@dept accounts\n@lang en\nYour {acct.1.type} ending {acct.1.last4} has {acct.1.balance}."
+        if "documents" in q:
+            return '@dept products\n@lang en\n@do kb_search {"query": "recurring deposit rate"}\nLet me check that.'
+        if "locker" in q:
+            return '@dept products\n@lang en\n@do kb_search {"query": "locker charges"}\nLet me look that up.'
+        if "pension" in q:
+            return "@dept products\n@lang en\n@cannot"
         if "bonus" in q:
             return "@dept products\n@lang en\nThe bonus rate is 9.99% this month."
         if "rd rate" in q:
@@ -103,6 +113,35 @@ def test_an_invented_figure_is_never_said(client, llm):
     reply = _ask(client, _session(client), "Is there a bonus rate on deposits this month?")
     assert reply["outcome"] == "refused" and "9.99" not in reply["answer"]
     assert _vaani(client, reply)["vaani"]["dropped"][0]["why"] == "figure"
+
+
+def test_no_answer_is_said_by_code_with_an_offer_of_a_colleague(client, llm):
+    """A2 (office, 20 Dec): the model said "I don't have that" as an answer; now it writes @cannot and code refuses."""
+    after_search = _ask(client, _session(client), "What are the locker charges?")
+    assert after_search["outcome"] == "refused", after_search
+    assert after_search["answer"].startswith("Let me look that up.") and "colleague" in after_search["answer"]
+    assert "I don't have the locker" not in after_search["answer"]
+    assert _vaani(client, after_search)["vaani"]["outcome"] == "refused"
+    at_once = _ask(client, _session(client), "Do you have a pension scheme?")
+    assert at_once["outcome"] == "refused" and at_once["answer"].startswith("I'm sorry"), at_once
+
+
+def test_a_second_let_me_check_is_held_back_and_refused(client, llm):
+    """A2 (office, 21 Dec, home loan documents): after the search the model only said "Let me check the specific
+    document list" and the turn counted as answered. It is now held back and code says the refusal line."""
+    reply = _ask(client, _session(client), "What documents do I need for a recurring deposit?")
+    assert reply["outcome"] == "refused", reply
+    assert "document list" not in reply["answer"] and "colleague" in reply["answer"]
+    assert any(d["why"] == "bridge" for d in _vaani(client, reply)["vaani"]["dropped"])
+
+
+def test_a_new_question_after_the_colleague_offer_stays_with_vaani(client, llm):
+    """A2 (office, 21 Dec): after a refusal offered a colleague, the next question went to v1 for the rest of the call."""
+    sid = _session(client)
+    assert _ask(client, sid, "Do you have a pension scheme?")["outcome"] == "refused"
+    nxt = _ask(client, sid, "What is the recurring deposit interest rate?")
+    assert nxt["outcome"] == "answered" and "6.75%" in nxt["answer"], nxt
+    assert _vaani(client, nxt).get("vaani", {}).get("engine") == "vaani"
 
 
 def test_own_data_needs_the_keypad_then_slots_are_filled_by_code(client, llm):

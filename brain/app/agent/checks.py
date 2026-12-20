@@ -8,11 +8,21 @@
 A sentence that fails is dropped and recorded; it is never repaired by guessing.
 """
 
+import re
 from dataclasses import dataclass, field
 
 from app.agent.slots import SLOT, Slots
 from app.services.guard import unsafe_output
 from app.services.numbers import allowed_numbers, clean_markup, unsupported_numbers
+
+
+_BRIDGE = re.compile(r"^\s*((let me|i'?ll|i will|allow me to) (check|look|find|see|confirm|get|pull|fetch)|"
+                     r"(one|just a|give me a) moment|ek (minute|second|pal)|main (check|dekh)|मैं (चेक|देख))", re.I)
+
+
+def is_bridge(sentence: str) -> bool:
+    """A "let me check..." line: fine while code works, never an answer on its own."""
+    return bool(_BRIDGE.match(sentence))
 
 
 @dataclass

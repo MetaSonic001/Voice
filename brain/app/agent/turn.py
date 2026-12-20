@@ -18,10 +18,10 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 
 from app.agent import policy, prompt
-from app.agent.checks import Checker
+from app.agent.checks import Checker, is_bridge
 from app.agent.memory import AgentMemory, Task
 from app.agent.protocol import Header, OutputReader
-from app.agent.search import EarlySearch, worth_searching
+from app.agent.search import EarlySearch, about_own_data, worth_searching
 from app.agent.slots import Slots, holdings
 from app.capabilities import REGISTRY, Context, Result
 from app.domain import Hit
@@ -110,7 +110,8 @@ class Agent:
         if t.early is None:
             return []
         start = time.perf_counter()
-        reranked = await t.early.wait(self.s.agent_search_wait_ms / 1000)
+        wait = 0 if about_own_data(t.question) else self.s.agent_search_wait_ms / 1000
+        reranked = await t.early.wait(wait)
         t.timings["search_wait_ms"] = _ms(start)
         if reranked is None:
             t.data["vaani_search"] = {"ready": False}
@@ -146,6 +147,8 @@ class _Run:
         self.spoken: list[str] = []
         self.data = t.data
         self.capability_note: dict = {}
+        self.mute = False  # the second call wrote @cannot: its words are not said
+        self.second_from: int | None = None  # where the second call's sentences start in self.spoken
         self.checker = self._checker()
 
     def _checker(self, facts: list[str] | None = None) -> Checker:
@@ -187,8 +190,10 @@ class _Run:
         self.checker = self._checker(result.facts)
         bridge = " ".join(self.spoken)
         follow += [{"role": "assistant", "content": f"@dept {self.header.department}\n@do {cap.name}\n{bridge}"},
-                   {"role": "user", "content": prompt.result_text(cap.name, result.facts, result.passages)}]
+                   {"role": "user", "content": prompt.result_text(cap.name, result.facts, result.passages,
+                                                                              self.t.question)}]
         meta: dict = {}
+        self.second_from = len(self.spoken)
         async for event in self._stream(follow, meta, first=False, verified=customer is not None):
             yield event
         self.t.timings["llm2_ttft_ms"] = meta.get("ttft_ms")
@@ -210,7 +215,7 @@ class _Run:
                     if event.kind == "understood":
                         speak = self.decision.action in ("answer", "run")
                     yield event
-            if speak:
+            if speak and not self.mute:
                 for sentence in splitter.flush():
                     event = self._say(sentence)
                     if event:
@@ -223,7 +228,7 @@ class _Run:
         if kind == "header":
             event = self._on(value, first, verified)
             return [event] if event else []
-        if first and self.decision.action not in ("answer", "run"):
+        if self.mute or (first and self.decision.action not in ("answer", "run")):
             return []  # verify / refuse: the model's words are not said (code says the right line)
         return [e for e in map(self._say, splitter.feed(value)) if e]
 
@@ -234,6 +239,11 @@ class _Run:
         self.lang = reply_language(self.t.question, header.language or None, self.lang)
         self.checker.lang = self.lang
         if not first:  # the second call only answers: any @do in it is ignored
+            ran = self.capability_note.get("name", "capability")
+            if header.cannot or header.capability:  # no answer in the result (a second @do = "let me check" again,
+                self.mute = True                    # office A2 T3, 21 Dec): code says the refusal line (finish)
+                self.data["refused_because"] = (f"no source after {ran}" if header.cannot
+                                                else f"asked for {header.capability} again after {ran}")
             return None
         self.header = header
         self.decision = policy.decide(header, verified, self.s)
@@ -245,6 +255,9 @@ class _Run:
         text = self.checker.sentence(sentence)
         if not text:
             return None
+        if self.second_from is not None and is_bridge(text):  # the second call can't run anything: a "let me
+            self.checker.dropped.append({"why": "bridge", "words": len(text.split())})  # check" is a promise never kept
+            return None
         self.spoken.append(text)
         return TurnEvent("sentence", self.lang, INTENT.get(self.header.department, "general"), text,
                          speech_text(text, self.lang))
@@ -253,9 +266,14 @@ class _Run:
         dept = self.header.department if self.header.department in policy.DEPARTMENTS else self.mem.department
         intent = INTENT.get(dept, "general")
         answered = [s for s in self.spoken if s]
-        bridge_only = self.decision.action == "run" and len(answered) <= 1 and self.data.get("refused_because")
+        second = answered[self.second_from:] if self.second_from is not None else None
+        if second == [] and not self.data.get("refused_because"):
+            self.data["refused_because"] = "no answer after the result"  # nothing, or only "let me check" (held back)
+        bridge_only = self.decision.action == "run" and self.data.get("refused_because") and (
+            len(answered) <= 1 or second is not None)
         if not answered or bridge_only or self.decision.action == "refuse":
-            reason = self.data.get("refused_because") or ("checks" if self.checker.dropped else "no_answer")
+            reason = (self.data.get("refused_because") or (self.decision.reason if self.decision.action == "refuse" else "")
+                      or ("checks" if self.checker.dropped else "no_answer"))
             key = "core.unavailable" if "unavailable" in reason else "core.refuse"
             text = phrase(key, self.lang)
             yield TurnEvent("sentence", self.lang, intent, text, speech_text(text, self.lang))

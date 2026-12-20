@@ -73,6 +73,8 @@ def _h(chunks):
     (["@dept accounts\n@do transactions {}\nOne moment."], True, "refuse"),  # switched off in S
     (["@dept products\n@do launch_rocket {}\n"], True, "refuse"),
     (["@dept products\n@do kb_search {\"query\": \"fd rates\"}\n"], False, "run"),
+    (["@dept products\n@lang en\n@cannot\n"], False, "refuse"),
+    (["@dept products\n@cannot\n@do kb_search {\"query\": \"locker\"}\n"], False, "run"),  # a search first
 ])
 def test_code_decides(chunks, verified, action):
     assert policy.decide(_h(chunks), verified, S).action == action
@@ -146,3 +148,65 @@ def test_memory_round_trip_ledger_and_tasks():
     assert len(again.ledger) == MAX_LEDGER
     again.settle("transactions", "done")
     assert again.tasks == []
+
+
+def test_passages_go_to_the_model_whole_with_their_source():
+    """Office A2 (20 Dec): passages cut at 900 characters lost the 2-year row of the rate card."""
+    from app.agent.prompt import passages_text
+    from app.domain import Hit
+
+    table = "Tenure | General | Senior\n" + "\n".join(f"{m} months | 7.{m:02d}% | 7.{m + 50:02d}%" for m in range(1, 40))
+    hit = Hit(chunk_id="c", section_path="FD > Rates", document_id="d", document_title="Rates", version_id="v",
+              version_no=1, text=table)
+    text = passages_text([hit])
+    assert "39 months | 7.39% | 7.89%" in text and len(table) > 900 and text.startswith("Passages:\n[1] FD > Rates (")
+
+
+# ── tenure rows: code picks the rate-card row (Groq, 21 Dec: "2 years" read from the 24-months-1-day row) ──
+
+CARD = ("Rate of Interest › Interest Rate Tenure: 12 Months 1 Day to 15 Months | Regular: 7.10% | Senior citizen: 7.60% "
+        "Tenure: 15 Months 1 Day to 18 Months | Regular: 7.00% | Senior citizen: 7.50% "
+        "Tenure: 18 Months 1 Day to 24 Months | Regular: 7.00% | Senior citizen: 7.50% "
+        "Tenure: 24 Months 1 Day to 30 Months | Regular: 7.10% | Senior citizen: 7.60%")
+
+
+@pytest.mark.parametrize("question,row_start", [
+    ("FD rate for senior citizens for 2 years?", "Tenure: 18 Months 1 Day to 24 Months"),
+    ("two years FD rate", "Tenure: 18 Months 1 Day to 24 Months"),
+    ("FD for 13 months", "Tenure: 12 Months 1 Day to 15 Months"),
+    ("do saal ka FD rate kya hai", "Tenure: 18 Months 1 Day to 24 Months"),
+    ("25 months fixed deposit", "Tenure: 24 Months 1 Day to 30 Months"),
+])
+def test_code_names_the_row_that_covers_the_tenure(question, row_start):
+    from app.agent.tenure import row_note
+
+    note = row_note(question, CARD)
+    assert row_start in note and note.startswith("(Code: for ")
+    assert note.count("Tenure:") == 1
+
+
+@pytest.mark.parametrize("question", ["What is the FD rate?", "FD for 1 year or 2 years?", "senior citizen FD 5 years"])
+def test_no_row_note_without_one_clear_tenure_inside_the_table(question):
+    from app.agent.tenure import row_note
+
+    assert row_note(question, CARD) == ""
+
+
+@pytest.mark.parametrize("sentence,bridge", [
+    ("Let me check the specific document list for home loans.", True), ("I'll look that up for you.", True),
+    ("One moment please.", True), ("Let me explain the two options.", False), ("The rate is 7.50%.", False),
+])
+def test_a_bridge_line_is_recognised(sentence, bridge):
+    from app.agent.checks import is_bridge
+
+    assert is_bridge(sentence) is bridge
+
+
+@pytest.mark.parametrize("question,own", [
+    ("What is my account balance?", True), ("Show me my last three transactions", True),
+    ("Mera balance kitna hai", True), ("What is the FD rate for 2 years?", False), ("my FD rate as a senior", False),
+])
+def test_own_data_questions_skip_the_search_wait(question, own):
+    from app.agent.search import about_own_data
+
+    assert about_own_data(question) is own

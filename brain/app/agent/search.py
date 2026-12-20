@@ -26,6 +26,16 @@ def worth_searching(text: str) -> bool:
     return read_reply(text) not in ("yes", "no")
 
 
+_OWN_DATA = re.compile(r"\b(my|mera|meri|mere|apna|apne)\b.{0,30}\b(balance|transactions?|statement|passbook|"
+                       r"debits?|credits?)\b|मेरा .{0,20}(बैलेंस|बैलन्स)|मेरे .{0,20}(ट्रांज़ैक्शन|लेन-देन)", re.I)
+
+
+def about_own_data(text: str) -> bool:
+    """The caller asks about their own balance or transactions: the answer comes from the bank, never a passage, so
+    the turn doesn't wait for the early search (it is still used if it is already done)."""
+    return bool(_OWN_DATA.search(text))
+
+
 class EarlySearch:
     def __init__(self, retriever, text: str, timings: dict):
         self.text = text

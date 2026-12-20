@@ -699,7 +699,7 @@ class Conversation:
                            data, previous, early) -> AsyncIterator[TurnEvent]:
         """A new request. AGENT_ENGINE=vaani: the one-call agent takes it unless it says, before saying anything, that
         the turn belongs to v1 (another department, fraud words, or a question v1 asked that the caller left)."""
-        if self.agent is not None and dropped is None:
+        if self.agent is not None and (dropped is None or dropped.get("kind") == "handoff"):  # a colleague offer the caller left
             try:
                 async for event in self.agent.turn(TurnInput(tid, session_id, raw, question, history, facts, state,
                                                              timings, data, early)):
