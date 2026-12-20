@@ -12,6 +12,8 @@ conversations, capped). Paste outputs back into the chat.
 | S1 stage probe | 20 Dec | Search hit the 3 s timeout on 7/8 turns (embedding 2.6–3.7 s) + PII 0.8–1.9 s, in series | `baseline.md` §2b |
 | S2 docker stats | 20 Dec | Brain 3.3 GB, 57% CPU while idle | `baseline.md` §2b |
 | S3 slow-embedding logs + idle CPU | 20 Dec | Embedding wall = its own CPU time (3.6 s), 4 threads busy, no disk reads; idle CPU 4–17% | `baseline.md` §2b |
+| S4 search probe | 20 Dec | bge-m3 alone: 66–119 ms median at 1–8 threads (4 threads 105 ms); one 2.7 s outlier after a 20 s pause (8 threads); PII model 31 ms. Slow only inside the brain: something competes for the CPU, or the cores sleep between turns | below |
+| A1 agent format (Bedrock) | 20 Dec | 4/5: Luna said "I don't have your balance" with the slots in front of it; first token 0.4–1.9 s, cache hit from the 5th call. Prompt fixed (verified holdings wording, feminine Hindi forms) | below |
 
 ## Next: the Vaani folder (one time, then the three tests below)
 

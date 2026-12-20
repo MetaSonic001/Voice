@@ -24,9 +24,12 @@ TURNS = [
 ]
 
 
+TOKEN = {"x-session-token": ""}  # the session's access token, issued when it is created (migration 016)
+
+
 def call(method: str, path: str, body: dict | None = None) -> dict:
     req = urllib.request.Request(API + path, method=method, data=json.dumps(body).encode() if body else None,
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json", **TOKEN})
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read())
 
@@ -48,7 +51,8 @@ def show(n: int, question: str, reply: dict) -> None:
 
 
 def main() -> None:
-    sid = call("POST", "/sessions", {"caller_number": CALLER})["id"]
+    session = call("POST", "/sessions", {"caller_number": CALLER})
+    sid, TOKEN["x-session-token"] = session["id"], session.get("session_token", "")
     print(f"session {sid}")
     for n, q in enumerate(TURNS, 1):
         reply = call("POST", "/ask", {"question": q, "session_id": sid})

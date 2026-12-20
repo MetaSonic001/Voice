@@ -35,7 +35,9 @@ def turn_text(question: str, memory: AgentMemory, verified: bool, slots: Slots |
     if facts_line:
         parts.append(f"Caller details: {facts_line}")
     if verified and slots is not None:
-        parts.append("Holdings (slots only, no values):\n" + "\n".join(slots.index))
+        parts.append("The caller IS verified. Their holdings are below. You can answer about every one of them: write\n"
+                     "the slot, e.g. {acct.1.balance}, and code says the value. Never say you don't have it.\n"
+                     "Holdings:\n" + "\n".join(slots.index))
     else:
         parts.append("The caller is NOT verified: you know nothing about their own accounts.")
     if passages:
