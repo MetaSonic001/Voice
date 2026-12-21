@@ -350,6 +350,13 @@ class _Run:
                 self.data["refused_because"] = (f"no source after {ran}" if header.cannot
                                                 else f"asked for {header.capability} again after {ran}")
             return None
+        if header.capability == policy.RESUME and not any(x.status == "parked" for x in self.mem.tasks):
+            # "@do resume" right after the keypad code, with nothing parked: the caller means the request that was
+            # waiting for the code. Code runs that one (office C1, 23 Dec: the block was refused as "no details").
+            waiting = [x for x in self.mem.tasks if x.status == "waiting_code" and x.capability not in ("verify", policy.RESUME)]
+            if waiting:
+                header.capability, header.args = waiting[-1].capability, dict(waiting[-1].args)
+                self.data["resume_meant"] = waiting[-1].capability
         self.header = header
         self.decision = policy.decide(header, verified, self.s)
         if self.decision.action == "v1":

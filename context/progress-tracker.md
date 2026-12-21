@@ -196,9 +196,22 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
   - Tests: Vaani integration 24 passed (2 new), kbmeta 18 passed (1 new); full offline suite not re-run (paused by
     the owner); not yet re-run on Bedrock.
 
+- office 23 Dec (with the fixes above): **B2 Vaani 13/15** (median first words 865 ms, total 922 ms; v1 11/15, 1,323
+  / 1,888 ms); Swadesh, gold loan, Royale, FD max 7.75%, balances all pass; conversations 14/18. (An earlier run the
+  same day, by mistake on the old code, gave 8/15: every item where the model searched again failed, so B2 moves a lot
+  between identical runs.) Remaining causes, fixed 23 Dec:
+  - after the keypad code the model wrote "@do resume" with nothing parked (the block only waited for the code):
+    code refused. Now "resume" there runs the request that waited for the code.
+  - transactions: the model still summed the rows up without amounts. Code now says them with v1's own lines (amount,
+    who, when, status, and the account for "all"); no second LLM call.
+  - "FD rate for 13 months": the model asked domestic/NRE/NRO and callable. The playbook now uses the domestic callable
+    rate below 3 crore unless the caller says otherwise, and gives regular and senior together (a default for the PM to
+    confirm).
+  - Tests: Vaani integration 25 passed (+1), unit 306 passed; full offline suite not re-run.
+
 **Restart:** brain (code and content).
-**Next:** at the office, B2 and the conversation script again on Vaani (about 55 LLM calls), then voice; merge if
-B2 Vaani stays at or above v1 and the conversations pass.
+**Next:** at the office, the conversation script and B2 once more (about 60 LLM calls); merge if C1-C3 pass and B2
+stays at 13/15 or better.
 **Was next:** office A2 v3 (same script) (`research/office-tests.md`): route, cache from turn 2, the 5 fixes; then the conversation
 set and B2; then fraud as a department.
 

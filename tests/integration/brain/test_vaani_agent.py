@@ -53,6 +53,10 @@ class ScriptedLLM(FakeLLM):
             return "@dept deposits\n@lang en\nWhich savings account do you mean, Ivy or Zenith?"
         if "cheque book" in q:
             return "@dept other handover\n"
+        if "freeze my card" in q:  # office C1, 23 Dec: after the keypad code the model wrote "@do resume"
+            if "NOT verified" in last:
+                return '@dept cards\n@lang en\n@do card_action {"type": "block", "card": "debit", "block": ""}\nSure.'
+            return "@dept cards\n@lang en\n@do resume\n"
         if "block" in q:
             how = "temporary" if "temporarily" in q else ""  # not said: code asks "temporarily or permanently?"
             if "NOT verified" in last:
@@ -175,8 +179,10 @@ def test_own_data_needs_the_keypad_then_slots_are_filled_by_code(client, llm):
 
     which = _ask(client, sid, "Show me my last transactions")  # two accounts, none named: code asks, by last four
     assert which["outcome"] == "clarify" and "0001" in which["answer"] and "0002" in which["answer"], which
+    before = len(llm.seen)
     tx = _ask(client, sid, "The one ending 0001")
     assert tx["outcome"] == "answered" and "₹" in tx["answer"], tx
+    assert len(llm.seen) == before + 1  # code says the rows (amounts included): no second call (office C2, 23 Dec)
     assert _vaani(client, tx)["vaani"]["capability"]["rows"] >= 1
     both = _ask(client, sid, "Show my last 5 transactions in both accounts")  # office B2, 22 Dec: was asked "which?"
     assert both["outcome"] == "answered" and "₹" in both["answer"], both
@@ -374,6 +380,18 @@ def test_a_new_topic_at_temporarily_or_permanently_asks_that_question_again_word
     assert "customer information" not in switch["answer"]
     assert container.conversation.traces.pending(sid)["kind"] == "block_type"  # open again: the caller's reply goes to it
     assert _ask(client, sid, "No, leave the card as it is")["outcome"] == "cancelled"
+
+
+def test_resume_right_after_the_keypad_code_runs_the_request_that_waited_for_it(client, container, llm):
+    """Office C1, 23 Dec: nothing was parked (the block only waited for the code), the model wrote "@do resume" and
+    code refused with "I don't have the details". Now code runs the waiting request."""
+    sid = _session(client)
+    first = _ask(client, sid, "Please freeze my card")
+    code = re.search(r"\b(\d{6})\b", first["auth"]["simulated_sms"]).group(1)
+    reply = client.post("/api/v1/auth/verify", json={"session_id": sid, "code": code}).json()["reply"]
+    assert reply["outcome"] == "clarify" and "temporar" in reply["answer"].lower(), reply
+    assert _vaani(client, reply)["vaani"]["capability"]["name"] == "card_action"
+    assert _ask(client, sid, "no")["outcome"] == "cancelled"
 
 
 def test_the_task_stack_shows_a_parked_request_and_its_arguments(client, container, llm):

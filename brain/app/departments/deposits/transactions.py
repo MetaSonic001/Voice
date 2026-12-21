@@ -7,6 +7,8 @@ Balances, deposits, loans and card statuses need no capability: they are already
 from app.agent.slots import Slots
 from app.agent.capabilities import Capability, Context, Result, register
 from app.services.content import phrase
+from app.services.personal import _cap, _numbered, _txn_line
+from app.services.personal import t as bank_line
 
 MAX_ROWS = 10
 _CHANNELS = {"upi", "imps", "neft", "pos", "ecom", "atm", "nach", "cash", "interest", "charge"}
@@ -53,8 +55,17 @@ async def transactions(ctx: Context, args: dict) -> Result:
                          f"{k}.desc": t.counterparty or t.description, f"{k}.account": a.number[-4:]})
         s.index.append(f"{k}: {t.kind.lower()}, {t.channel or 'other'}, {t.status}")
     facts = [f"{len(rows)} transaction(s) found on {ref} (filters: kind {kind}, channel {channel or 'any'})."]
-    return Result(status="ok" if rows else "not_found", slots=s, facts=facts + s.index,
-                  note={"account": ref, "rows": len(rows), "kind": kind, "channel": channel})
+    note = {"account": ref, "rows": len(rows), "kind": kind, "channel": channel}
+    if not rows:
+        return Result(status="not_found", slots=s, facts=facts, note=note)
+    # Code says the rows with v1's own lines (amount, who, when, status; the account with "all"): the model summed them
+    # up without amounts even when told not to (office conversation C2, 22-23 Dec), and this saves the second LLM call.
+    several = ref == "all" and len(customer.accounts) > 1
+    today = ctx.settings.demo_today
+    lines = [_txn_line(t, ctx.lang, a.last4 if several else "", today) for a, t in rows]
+    intro = bank_line("txn_merged_intro" if several else "txn_intro", ctx.lang, k=len(rows), l4=rows[0][0].last4)
+    say = [intro, *_numbered(lines, ctx.lang)] if len(lines) > 1 else [_cap(lines[0])]
+    return Result(slots=s, facts=facts + s.index, say=say, outcome="answered", note=note)
 
 
 register(Capability(
