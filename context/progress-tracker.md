@@ -176,9 +176,29 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
     805 passed, 1 skipped**; UI build passes (the new panel not yet seen on screen: no brain on the owner's laptop).
     Office scripts: `conversation_probe.py` (C1-C3, or T with tools off), voice call C40.
 
+- office 22 Dec: **B2 Vaani 12/15** (median first words 1,028 ms, total 1,079 ms) vs **B2 v1 11/15** (1,323 / 1,888
+  ms); conversations 10/18; tools off 4/4 (reasoning summary shown). Causes and fixes (23 Dec):
+  - search: the RATE rule kept only rate-card passages for any rate question. The card's Swadesh row has only a
+    minimum balance (its savings slabs sit in one merged cell under Ivy), so "Swadesh savings interest" lost the
+    guide's "up to 6.75%" and both engines refused. Now the card wins only if its passages state a rate and name the
+    product asked about (`kbmeta.select_sources`). Retrieval itself was not the cause. CPU only, no reindex.
+  - "highest senior FD rate": the card's FD table is split over 4 passages; Vaani saw the last one and said 7.50%
+    (the true maximum is 7.75%, 30 months 1 day to 36 months; v1's 7.60% was also wrong, the probe accepted it). The
+    prompt now gives a highest or lowest only when the whole table is seen, else asks the tenure. Not fixed: the
+    split itself (would need a chunking change and a reindex).
+  - a new topic while "temporarily or permanently?" was open: the question asked again was history's privacy
+    placeholder, and the block was lost. Open questions now carry their own words; a long "no" cancels there too.
+  - balance: the model asked "which account?" (and "the inactive one or the active one?"): now it reads up to three.
+  - transactions: "in both accounts" was asked which one (`account: "all"` now, newest first, each row with its
+    account's last four); the model summed rows up without amounts (now each row with amount, who and status).
+  - test scripts: the card block asks "temporarily or permanently?" before its confirmation (correct, the probe
+    expected the confirmation at once); the FD-max item now needs 7.75% or a tenure question.
+  - Tests: Vaani integration 24 passed (2 new), kbmeta 18 passed (1 new); full offline suite not re-run (paused by
+    the owner); not yet re-run on Bedrock.
+
 **Restart:** brain (code and content).
-**Next:** the office session in `research/office-tests.md` (B2 Vaani, B2 v1, conversations, tools off with the
-reasoning summary, voice); merge `vaani` into `main` after it.
+**Next:** at the office, B2 and the conversation script again on Vaani (about 55 LLM calls), then voice; merge if
+B2 Vaani stays at or above v1 and the conversations pass.
 **Was next:** office A2 v3 (same script) (`research/office-tests.md`): route, cache from turn 2, the 5 fixes; then the conversation
 set and B2; then fraud as a department.
 

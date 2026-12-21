@@ -54,12 +54,15 @@ class ScriptedLLM(FakeLLM):
         if "cheque book" in q:
             return "@dept other handover\n"
         if "block" in q:
+            how = "temporary" if "temporarily" in q else ""  # not said: code asks "temporarily or permanently?"
             if "NOT verified" in last:
-                return '@dept cards\n@lang en\n@do card_action {"type": "block", "card": "debit", "block": "temporary"}\nSure.'
-            return ('@dept cards\n@lang en\n@do card_action {"type": "block", "card": "debit", "block": "temporary"}\n'
+                return f'@dept cards\n@lang en\n@do card_action {{"type": "block", "card": "debit", "block": "{how}"}}\nSure.'
+            return (f'@dept cards\n@lang en\n@do card_action {{"type": "block", "card": "debit", "block": "{how}"}}\n'
                     "Done, your card is blocked.")  # never said: code's confirmation line is
         if "lounge" in q:
             return "@dept cards\n@lang en\n@cannot"
+        if "both accounts" in q:
+            return '@dept deposits\n@lang en\n@do transactions {"account": "all", "count": 5}\nLet me pull those up.'
         if "ending 0001" in q:
             return '@dept deposits\n@lang en\n@do transactions {"account": "acct.1", "count": 3}\nLet me pull those up.'
         if "transactions" in q:
@@ -175,6 +178,9 @@ def test_own_data_needs_the_keypad_then_slots_are_filled_by_code(client, llm):
     tx = _ask(client, sid, "The one ending 0001")
     assert tx["outcome"] == "answered" and "₹" in tx["answer"], tx
     assert _vaani(client, tx)["vaani"]["capability"]["rows"] >= 1
+    both = _ask(client, sid, "Show my last 5 transactions in both accounts")  # office B2, 22 Dec: was asked "which?"
+    assert both["outcome"] == "answered" and "₹" in both["answer"], both
+    assert _vaani(client, both)["vaani"]["capability"]["account"] == "all"
 
     # the model never saw a value, a name or a full account number: only slot ids and yes/no facts
     seen = "\n".join(llm.seen)
@@ -352,6 +358,22 @@ def test_a_conversation_kb_then_an_action_then_a_new_topic_keeps_the_action_and_
     assert rec["header"]["department"] == "loans" and rec["tasks_after"] == []  # asked again: off the stack
     assert container.conversation.traces.pending(sid)["kind"] == "action"  # the block's yes/no is open again
     assert _ask(client, sid, "no")["outcome"] == "cancelled"  # the demo card is never changed
+
+
+def test_a_new_topic_at_temporarily_or_permanently_asks_that_question_again_word_for_word(client, container, llm):
+    """Office conversation C1, 22 Dec: the loan question came while "temporarily or permanently?" was open. The question
+    asked again was history's privacy placeholder ("(customer information was handled ...)"), and the block was lost:
+    "No, leave the card as it is" then went to the model instead of cancelling."""
+    sid = _session(client)
+    first = _ask(client, sid, "Please block my debit card")
+    code = re.search(r"\b(\d{6})\b", first["auth"]["simulated_sms"]).group(1)
+    which = client.post("/api/v1/auth/verify", json={"session_id": sid, "code": code}).json()["reply"]
+    assert which["outcome"] == "clarify" and "temporar" in which["answer"].lower(), which
+    switch = _ask(client, sid, "Actually, I want to take a personal loan instead")
+    assert "personal loan" in switch["answer"] and switch["answer"].endswith(which["answer"]), switch
+    assert "customer information" not in switch["answer"]
+    assert container.conversation.traces.pending(sid)["kind"] == "block_type"  # open again: the caller's reply goes to it
+    assert _ask(client, sid, "No, leave the card as it is")["outcome"] == "cancelled"
 
 
 def test_the_task_stack_shows_a_parked_request_and_its_arguments(client, container, llm):

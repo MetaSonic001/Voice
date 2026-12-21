@@ -140,6 +140,8 @@ class Agent:
         if not dept or read_reply(t.raw) == "no":
             return
         asked = str(left.get("question") or "") or (str(t.history[-1].get("answer") or "") if t.history else "")
+        if asked.startswith("("):  # history's privacy placeholder, not words to say again (C1.3, 22 Dec)
+            asked = ""
         if asked:
             mem.park(f"{dept} request", left, asked)
             t.data["vaani_parked"] = str(left.get("kind"))

@@ -118,9 +118,15 @@ def select_sources(question: str, context: list[Hit], today: date) -> tuple[list
         else:
             kept.append(h)
     if _RATE.search(question):  # the dated rate card outranks every overview that quotes "up to" figures
-        cards = [h for h in kept if hit_type(h) == "rate_card"]
+        # ... but only rate-card passages that state a rate (a minimum-balance row has none), and only when they name
+        # every product the caller named: the card's savings slabs sit in one merged cell under its first variant, so
+        # "AU Swadesh savings interest" kept a Swadesh row without a rate and dropped the guide's "up to 6.75%"
+        # (office B2, 22 Dec; both engines said they couldn't answer)
+        cards = [h for h in kept if hit_type(h) == "rate_card" and "%" in h.text]
+        named = {v.lower() for h in kept for v in [product_of(h.section_path)[1]] if v and v.lower() in question.lower()}
+        covered = all(any(v in c.text.lower() for c in cards) for v in named)
         top = max((h.rerank_score or 0 for h in kept), default=0)
-        if cards and (cards[0].rerank_score or 0) >= 0.5 * top and len(cards) < len(kept):
+        if cards and covered and (cards[0].rerank_score or 0) >= 0.5 * top and len(cards) < len(kept):
             notes.append("rate question: kept the rate card only (highest authority)")
             kept = cards
     return kept, notes

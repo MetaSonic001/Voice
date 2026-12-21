@@ -98,10 +98,19 @@ def code(sid: str, reply: dict, label: str) -> dict:
 
 
 def to_confirmation(sid: str, reply: dict, label: str) -> str:
-    """A card block reached its "Shall I ...?": picks the first card if code asks which one."""
-    if reply["outcome"] == "clarify" and re.findall(r"\b\d{4}\b", reply["answer"]):
-        reply = ask(sid, re.findall(r"\b\d{4}\b", reply["answer"])[0])
-        show(f"{label}+card", "[the first card's last four digits]", reply)
+    """A card block reached its "Shall I ...?": answers "temporarily or permanently?" (the bank's flow asks it first)
+    with "temporarily", and picks the first card if code asks which one."""
+    for _ in range(2):
+        if reply["outcome"] != "clarify":
+            break
+        if re.search(r"temporar|permanent|\u0905\u0938\u094d\u0925\u093e\u092f\u0940", reply["answer"], re.I):
+            reply = ask(sid, "Temporarily")
+            show(f"{label}+type", "Temporarily", reply)
+        elif re.findall(r"\b\d{4}\b", reply["answer"]):
+            reply = ask(sid, re.findall(r"\b\d{4}\b", reply["answer"])[0])
+            show(f"{label}+card", "[the first card's last four digits]", reply)
+        else:
+            break
     check(f"{label}: confirmation asked before anything changes", reply["outcome"] == "confirm"
           and reply["answer"].rstrip().endswith("?"))
     return reply["answer"]

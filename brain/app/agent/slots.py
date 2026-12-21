@@ -25,7 +25,7 @@ FIELDS = {
     "fd": "last4, amount, rate, tenure_months, maturity_date, maturity_amount, payout, status",
     "loan": "kind, last4, rate, rate_type, outstanding, emi, next_due, emis_left, emis_paid, sanctioned, status",
     "cc": "variant, last4, limit, outstanding, total_due, minimum_due, due_date, status",
-    "txn": "date, amount, kind, channel, status, desc (only after the transactions capability)",
+    "txn": "date, amount, kind, channel, status, desc, account (its last four; only after the transactions capability)",
 }
 
 

@@ -219,11 +219,13 @@ class Journeys:
             customer = self.auth.verified_customer(session_id) if block else None
             if customer:
                 return self.action(session_id, customer, req | {"block": block}, lang, then=p.get("then") or None)
-            if reply == "no" and len(raw.split()) <= 5:
+            if reply == "no" and (len(raw.split()) <= 5 or not new_request(raw, general=True)):
+                # "No, leave the card as it is" cancels too: only a "no" with a new request after it moves on
                 return Step([j("cancelled", lang)], "cancelled", data={"declined": kind})
             if not p.get("asked_again") and (digits or card or reply in ("unclear", "yes")) and len(raw.split()) <= 8:
                 # "the credit card ending 6712": the card is kept, the choice is asked once more
-                return Step([j("block_type_again", lang)], "clarify", pending={**p, "req": req, "asked_again": True})
+                return Step([j("block_type_again", lang)], "clarify", pending={**p, "req": req, "asked_again": True,
+                                                                                  "question": j("block_type_again", lang)})
             return None
         if kind == "action_target":  # the answer to "which card?": last digits, the card's name, or debit / credit
             digits = re.search(r"(?<!\d)(\d{4})(?!\d)", raw)
@@ -411,14 +413,16 @@ class Journeys:
         if req.get("type") == "block" and not req.get("block"):
             # "I want to block my card": temporary or permanent is the caller's choice, asked before anything is offered
             # (PM review, 17 Nov). A lost or stolen card goes through the fraud journey instead, which blocks for good.
-            return Step([j("block_type_q", lang)], "clarify", pending=pending("block_type", lang, req=req, then=then or {}))
+            # "question": its own words, so a side question can park it and code can ask it again word for word
+            return Step([j("block_type_q", lang)], "clarify", pending=pending("block_type", lang, req=req, then=then or {},
+                                                                              question=j("block_type_q", lang)))
         plan, text, needs_card = card_actions.plan(customer, req, lang)
         if plan:
             if plan.action == "unblock" and req.get("type") == "controls" and not then:
                 then = {"kind": "controls_after_unblock", "req": req}  # the settings change the caller asked for comes next
             return Step([text], "confirm", pending=pending("action", lang, plan=plan.to_dict(), question=text, then=then or {}))
         if needs_card and text:
-            return Step([text], "clarify", pending=pending("action_target", lang, req=req, then=then or {},
+            return Step([text], "clarify", pending=pending("action_target", lang, req=req, then=then or {}, question=text,
                                                            cards=card_actions.listed(customer, req)))
         if not text:  # never an empty reply: nothing to change was understood, so ask what to change
             return Step([j("which_setting", lang)], "clarify")

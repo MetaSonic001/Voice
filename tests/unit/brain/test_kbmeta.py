@@ -75,6 +75,22 @@ def test_the_dated_rate_card_outranks_an_overview_for_a_rate_question():
     assert len(kept) == 2  # only rate questions prefer the rate card
 
 
+def test_a_rate_card_row_without_the_named_products_rate_does_not_hide_its_guide():
+    # office B2, 22 Dec: the card's Swadesh row holds only a minimum balance (the slab rates sit in a merged cell under
+    # its first variant), and keeping the card alone dropped the guide's "up to 6.75%": both engines refused
+    guide = hit(f"{CASA} › AU Swadesh Savings Account › High Interest Earnings", "Earn up to 6.75% p.a.", score=0.8)
+    row = hit(RATE_CARD, "Nature: Swadesh Savings Account | Urban: 5,000 AMB", title=RATE_CARD, score=0.7)
+    slabs = hit(RATE_CARD, "Ivy Savings Account | (a). For balances less than INR 1 Lakh: 2.50% p.a.", title=RATE_CARD,
+                score=0.6)
+    kept, _ = select_sources("What interest does the AU Swadesh savings account give?", [guide, row, slabs],
+                             date(2026, 11, 6))
+    assert guide in kept
+    # a card that does state the named product's rate still wins
+    card = hit(RATE_CARD, "Swadesh Savings Account: 6.75% p.a.", title=RATE_CARD, score=0.7)
+    kept, _ = select_sources("What interest does the AU Swadesh savings account give?", [guide, card], date(2026, 11, 6))
+    assert kept == [card]
+
+
 def test_a_rate_card_far_below_the_best_passage_is_not_forced_in():
     overview = hit(f"{CASA} › AU Fixed Deposit › Key Features", score=0.9)
     card = hit(RATE_CARD, title=RATE_CARD, score=0.1)

@@ -26,7 +26,7 @@ ITEMS = [
     ("fd-senior-2y", None, "FD rate for senior citizens for 2 years?", {"answered"}, ["7.50"], ["7.60"]),
     ("fd-13m", None, "What is the FD interest rate for 13 months?", {"answered", "clarify"}, ["7.10"], []),
     ("fd-senior-max", None, "What is the highest FD interest rate for senior citizens?", {"answered", "clarify"},
-     ["7.75", "7.60"], ["7.90"]),
+     ["7.75", "how long", "which tenure"], ["7.90", "7.60", "7.50"]),  # max is 7.75% (30M 1D-36M); asking is fine
     ("fd-min", None, "What is the minimum amount to open a fixed deposit?", {"answered"}, ["1,000", "1000"], []),
     ("fd-tenure-hinglish", None, "FD ka minimum tenure kitna hai?", {"answered"}, ["7"], []),
     ("royale-minbal", None, "What is the minimum balance for the AU Royale savings account?", {"answered"},
