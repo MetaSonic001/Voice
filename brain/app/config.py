@@ -32,8 +32,10 @@ class Settings(BaseSettings):
     llm_fallback: str = ""  # JSON map {"primary model": "fallback model"}; only models that passed the smoke set (PHASE-4-PLAN §7.3)
     aws_region: str = "ap-south-1"  # Bedrock and S3; credentials come from the standard AWS chain
     aws_bearer_token_bedrock: SecretStr = SecretStr("")  # Bedrock API key (laptop / POC); empty = the AWS chain (IAM role on AWS). Never printed
-    # Bedrock streamed replies: "responses" = the Responses API with a cache breakpoint after the system message (the
-    # only way GPT-5.6 reuses a shared prefix across turns; falls back to Converse by itself if refused) | "converse"
+    # Bedrock streamed replies: "responses" (the Responses API with a cache breakpoint after the system message; falls
+    # back to Converse by itself if refused) | "converse" (ConverseStream). Office route test, 22 Dec, 14 turns each: both
+    # 13/14, first token median 944 vs 988 ms, whole reply 1,034 vs 1,022 ms: a tie. In a real call only Responses
+    # reuses the ~3,300 fixed tokens across turns (A2: 3,301 cached from turn 3; Converse 0), at a tenth of the price
     bedrock_stream_api: str = "responses"
     bedrock_cache_mode: str = "implicit"  # implicit = also reuse a turn's first call in its second | explicit = system only
     # How long the model thinks before it answers, per step: none | low | medium | high (GPT-5.6 Luna on Bedrock also

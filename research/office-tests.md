@@ -24,7 +24,10 @@ conversations, capped). Paste outputs back into the chat.
 
 | A2 v2 | 22 Dec | Route `responses` on every call; cached 3,301 on first calls from turn 3; first token 0.6–1.1 s. Wrong: 2-year senior FD refused (the rate row never reached the model), lounge access refused with passages, "Please block my debit card" taken as yes to a colleague offer. All three fixed the same day | — |
 
-## Next (22 Dec): the route test, then A2 v3
+| R1 route test | 22 Dec | Converse 13/14, first token median 944 ms (worst 3,986); Responses 13/14, 988 ms (worst 2,083); whole reply 1,034 vs 1,022 ms. A tie in speed and answers. Responses stays the default: only it reuses the fixed prompt across turns in a live call (cost) | — |
+| A2 v3 (first try) | 22 Dec | T1-T3 PASS (greeting in code; Rs 25,000; Rs 100), then the script stopped: "₹" arrived as "?" (Windows PowerShell pipes as ASCII). Scripts fixed | — |
+
+## Next (22 Dec): A2 v3 again (the route test is done)
 
 Since 22 Dec every product question in A1, the route test and A2 is one the knowledge base answers, with the answer it
 must contain (a refusal is a fault). A1's passage is the real rate card row (7.50%), not made-up test data.

@@ -29,7 +29,8 @@ from app.domain import Account, Customer, DebitCard, FixedDeposit, Hit  # noqa: 
 # The bank's own rate card (Sample Questions/Knowledge Base, 23 Apr 2026), as the brain stores it: since 22 Dec every
 # question asks about something the knowledge base really holds, so a refusal is always a fault.
 RATES = Hit(chunk_id="t1", document_id="t", document_title="Rates at a glance 23 Apr 2026", version_id="t", version_no=1,
-            section_path="Term Deposits › Domestic › Term Deposits (All Maturities) › Rate of Interest › Interest Rate",
+            section_path="Term Deposits \u203a Domestic \u203a Term Deposits (All Maturities) \u203a Rate of Interest "
+                         "\u203a Interest Rate",
             text="Tenure: 15 Months 1 Day to 18 Months | Less than 3 Crore (Callable) / Regular: 7.00% | "
                  "Less than 3 Crore (Callable) / Senior citizen: 7.50%\n"
                  "Tenure: 18 Months 1 Day to 24 Months | Less than 3 Crore (Callable) / Regular: 7.00% | "

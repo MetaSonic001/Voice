@@ -134,6 +134,14 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
   RD rate and home-loan documents: rightly refused (not in the KB);
 - the 2-year senior FD answer is 7.50% (domestic, under 3 crore, 18 months 1 day to 24 months), checked in the rate card;
 
+- office route test R1, 22 Dec (the 7 A1 turns, both routes, alternating, twice, no hedging): ConverseStream 13/14,
+  first token median 944 ms (worst 3,986); Responses 13/14, 988 ms (worst 2,083); whole reply 1,034 vs 1,022 ms. A tie in
+  speed and answers; the cache saved no time at ~3,400 tokens. Converse's round-2 hits came from repeating the exact same
+  request, which never happens in a live call (A2: Converse 0 cached across turns, Responses 3,301). **Responses stays
+  the default**: same speed and answers, ~$0.0007 less per LLM call; ConverseStream is the fallback and a setting. The one
+  fail, both routes: the model searched again instead of reading the rate rows it had (round 2 only; costs a second call);
+- A2 v3 stopped at T4: the script's "₹" arrived as "?" (Windows PowerShell pipes files as ASCII); scripts now ASCII-only;
+
 **Restart:** brain (new code and content).
 **Next:** office A2 v3 (same script) (`research/office-tests.md`): route, cache from turn 2, the 5 fixes; then the conversation
 set and B2; then fraud as a department.

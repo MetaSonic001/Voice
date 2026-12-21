@@ -343,8 +343,13 @@ Converse (what we used), not InvokeModel, not Chat Completions.
 ([Bedrock prompt caching](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html), the GPT-5.6 Luna
 model card.)
 
-**What is built (22 Dec):** streamed replies go through Bedrock's Responses API (`BEDROCK_STREAM_API=responses`, the
-default), same service, region, `in.` profile and key or IAM role, with a breakpoint right after the system message:
+**Measured, then decided (22 Dec):** an office route test sent the same 14 turns through ConverseStream and the Responses
+API, alternating. Both passed 13/14; median first token 944 vs 988 ms; whole reply 1,034 vs 1,022 ms. The cache saved
+no time at ~3,400 tokens. Converse hit the cache only when the exact same request was sent twice (round 2), which a
+live call never does; in the office A2 calls Converse reused 0 tokens across turns and Responses 3,301. Same speed and
+answers, lower cost: **the Responses route is the default**, with ConverseStream as its automatic fallback and a setting.
+
+**The Responses route (`BEDROCK_STREAM_API=responses`):** same service, region, `in.` profile and key or IAM role, with a breakpoint right after the system message:
 - `BEDROCK_CACHE_MODE=implicit` (default): the system message is reused across turns and callers, and a turn's second
   call still reuses its first (Bedrock's automatic breakpoint on the latest message);
 - `explicit`: only the system message is cached; the caller's masked words never are (a privacy option);

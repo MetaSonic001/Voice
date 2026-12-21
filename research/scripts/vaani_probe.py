@@ -11,6 +11,8 @@ was said. Needs AGENT_ENGINE=vaani in brain/.env and the brain restarted.
     Get-Content research\\scripts\\vaani_probe.py | docker compose exec -T brain python -
 """
 
+# Every character in the code is ASCII (others written as \u escapes): Windows PowerShell pipes this file as ASCII,
+# so a "₹" typed here would arrive as "?" (office A2 v3, 22 Dec: a broken pattern stopped the run at T4).
 import json
 import re
 import urllib.request
@@ -21,9 +23,9 @@ CALLER = "9000000101"  # mock bank demo caller (Ravi)
 TURNS = [
     ("Hello", None),  # code's greeting, no LLM call
     ("What is the minimum balance for the AU Platinum savings account?", r"25\s?K|25,000"),  # CASA+TD KB: Rs 25K AMB
-    ("What is the minimum amount to open a recurring deposit?", r"(₹|Rs\.?\s?)100\b"),  # CASA+TD KB: Rs 100
+    ("What is the minimum amount to open a recurring deposit?", "(\u20b9|Rs\\.?\\s?)100\\b"),  # CASA+TD KB: Rs 100
     ("FD rate for senior citizens for 2 years?", r"7\.50%"),  # rate card: 18 months 1 day to 24 months, senior 7.50%
-    ("What is my account balance?", r"₹"),  # -> keypad code, then the balances (mock bank)
+    ("What is my account balance?", "\u20b9"),  # -> keypad code, then the balances (mock bank)
     ("Show me my last three transactions", r"transaction"),  # -> which account? -> the list (mock bank)
     ("Do your credit cards come with airport lounge access?", r"lounge"),  # CC KB: Ananta, Zenith+, ... with visits
     ("Please block my debit card for now", None),  # -> confirmation -> side question -> asked again -> "no"
