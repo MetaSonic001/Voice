@@ -113,3 +113,42 @@ def test_converse_stays_the_default_when_asked():
                        http=httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("no Responses call"))))
     text, meta = asyncio.run(_read(model))
     assert text == "from converse" and meta["api"] == "converse"
+
+
+THOUGHT = sse({"type": "response.reasoning_summary_text.delta", "delta": "The caller asks a rate; "},
+              {"type": "response.reasoning_summary_text.delta", "delta": "the passage has it."},
+              {"type": "response.output_text.delta", "delta": "The rate is 7.60%."},
+              {"type": "response.completed", "response": {"usage": {"input_tokens": 10, "output_tokens": 30}}})
+
+
+def test_the_reasoning_summary_is_asked_for_kept_on_the_record_and_never_said():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, content=THOUGHT)
+
+    text, meta = asyncio.run(_read(llm(handler, reasoning_summary="auto")))
+    assert seen["body"]["reasoning"] == {"effort": "low", "summary": "auto"}
+    assert text == "The rate is 7.60%." and meta["reasoning"] == "The caller asks a rate; the passage has it."
+    assert meta["ttft_ms"] is not None  # the first word, not the first reasoning token
+
+
+def test_no_reasoning_summary_unless_switched_on():
+    assert "summary" not in responses_body(MODEL, MESSAGES, None, "low")["reasoning"]
+    assert llm(lambda r: httpx.Response(200, content=REPLY), reasoning_summary="bogus").reasoning_summary == ""
+
+
+def test_a_refused_summary_is_dropped_not_the_route():
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        if "summary" in bodies[-1].get("reasoning", {}):
+            return httpx.Response(400, json={"message": "reasoning.summary is not supported for this model"})
+        return httpx.Response(200, content=REPLY)
+
+    model = llm(handler, reasoning_summary="auto")
+    text, meta = asyncio.run(_read(model))
+    assert text == "The rate is 7.60%." and meta["api"] == "responses" and model.stream_api == "responses"
+    assert model.reasoning_summary == "" and len(bodies) == 2

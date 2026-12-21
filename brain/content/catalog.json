@@ -857,6 +857,7 @@
         "core.resume",
         "account.which",
         "account.ending",
+        "core.tools_off",
         "core.bare_yes"
        ]
       },
@@ -2493,6 +2494,10 @@
   },
   "account.ending": {
    "text": "your {kind} account ending {l4}"
+  },
+  "core.tools_off": {
+   "text": "I can't do that for you on this call.",
+   "note": "AGENT_TOOLS=off: a request that needs the caller's own data or an action; the colleague offer follows"
   },
   "core.already_verified": {
    "text": "You're already verified. Go ahead with your question."

@@ -36,12 +36,13 @@ class AgentMemory:
     turn: int = 0
     ledger: list[str] = field(default_factory=list)
     tasks: list[Task] = field(default_factory=list)
+    system_sha: str = ""  # the system message the last turn used (its text is kept on the record when it changes)
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "AgentMemory":
         d = d or {}
         tasks = [Task(**{k: t[k] for k in Task.__dataclass_fields__ if k in t}) for t in d.get("tasks", [])]
-        known = {k: d[k] for k in ("department", "language", "turn", "ledger") if k in d}
+        known = {k: d[k] for k in ("department", "language", "turn", "ledger", "system_sha") if k in d}
         return cls(**known, tasks=tasks)
 
     def to_dict(self) -> dict:
@@ -79,6 +80,15 @@ class AgentMemory:
             return None
         self.tasks.remove(parked[-1])
         return parked[-1]
+
+    def stack(self) -> list[dict]:
+        """The task stack as the record and the log show it: each unfinished or parked request, what it waits for and
+        the question code asks again. Values in `pending` are shortened (a card's last digits at most)."""
+        return [{"capability": t.capability, "status": t.status, "turn": t.turn, "args": t.args,
+                 "waiting_for": (t.pending or {}).get("kind"), "question": t.question[:160],
+                 "pending": {k: (str(v)[:40] if not isinstance(v, (int, float, bool)) else v)
+                             for k, v in (t.pending or {}).items() if k not in ("question", "at")}}
+                for t in self.tasks]
 
     def view(self) -> str:
         """What the model reads about the call so far (no values, no ids of the customer)."""

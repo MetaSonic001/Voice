@@ -85,3 +85,17 @@ def get_trace(trace_id: str, c: Container = Depends(container)):
     if not t:
         raise HTTPException(404, "trace not found")
     return t
+
+
+@router.get("/agent/system-prompt")
+def agent_system_prompt(c: Container = Depends(container)):
+    """The Vaani agent's system message as it is now (the same on every turn: rules, departments, capabilities,
+    playbooks; no caller data). Each answer's record keeps its fingerprint (`system_sha`), so a turn shows whether it
+    was made with this text or an earlier one."""
+    import hashlib
+
+    from app.agent import policy, prompt
+
+    text = prompt.static_system(policy.enabled(c.settings))
+    return {"sha": hashlib.sha256(text.encode()).hexdigest()[:12], "chars": len(text), "text": text,
+            "departments": policy.enabled(c.settings), "tools": getattr(c.settings, "agent_tools", "on")}

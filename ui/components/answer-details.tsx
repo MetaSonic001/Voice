@@ -5,6 +5,7 @@
 import { Check, ExternalLink, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { AgentTurn } from "@/components/agent-turn";
 import { GroundingBadge } from "@/components/labels";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -93,6 +94,11 @@ export function AnswerDetails({ traceId, timings }: { traceId: string; timings?:
           {u.standalone_question !== trace.question && <p className="mt-1">Rewritten: {u.standalone_question}</p>}
           {u.intent === "general" && <p className="mt-1 text-muted-foreground">Search keywords: {u.search_query_en}</p>}
         </Section>
+      )}
+
+      {d.vaani && <Section title="How the agent made this turn (Vaani)"><AgentTurn rec={d.vaani} /></Section>}
+      {!d.vaani && (d.vaani_to_v1 || d.tools_off) && (
+        <Section title="Engine"><p>Handled by v1{d.vaani_to_v1 ? `: ${d.vaani_to_v1}` : ""}{d.tools_off ? ` (tools off: ${d.tools_off} handed to a person)` : ""}</p></Section>
       )}
 
       <Section title="Where the time went (ms)"><LatencyBars t={t} /></Section>

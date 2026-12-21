@@ -8,6 +8,7 @@ import {
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { AgentTurnFromTrace } from "@/components/agent-turn";
 import { LatencyBars } from "@/components/answer-details";
 import { CallMetricsPanel } from "@/components/call-metrics";
 import { ReviewPanel } from "@/components/review-panel";
@@ -539,6 +540,10 @@ function Evidence({ t }: { t: Turn }) {
         </div>
       )}
       {t.bank && <p><span className="font-medium">Bank data read:</span> {t.bank.fields.join(", ") || "none"}</p>}
+      <div>
+        <p className="mb-1 font-medium">How the agent made this turn</p>
+        <AgentTurnFromTrace traceId={t.id} />
+      </div>
       <div>
         <p className="mb-1 font-medium">Where the time went (ms)</p>
         <LatencyBars t={t.timings} />

@@ -102,7 +102,31 @@ export type Trace = {
     phrases?: string[]; // ids of the catalogue sentences used in this reply ("Why this was said")
     journey?: { journey?: string; engine?: string; mode?: string; reason?: string; waiting_for?: string; capabilities?: string[];
       trace?: TraceStep[]; shadow?: { same: boolean; handed_back?: boolean; words?: boolean; outcome?: boolean; disclosed?: boolean } };
+    vaani?: VaaniRecord; // how the Vaani agent made this turn (absent on v1 turns)
+    vaani_to_v1?: string; // why Vaani handed this turn to v1
+    tools_off?: string; // AGENT_TOOLS=off: the step v1 handed to a person instead
   };
+};
+
+// ── Vaani: one turn as the agent made it (brain/app/agent/turn.py `trace`) ──
+export type VaaniTask = { capability: string; status: string; turn: number; args: Record<string, unknown>;
+  waiting_for?: string | null; question: string; pending: Record<string, unknown> };
+export type VaaniCall = {
+  call: number; // 1 = the turn's call; 2 = after a capability ran (call 1's messages + the ones listed)
+  system_sha: string; system_chars: number; system?: string; // the full system text only when it changed
+  sent: number; messages: { role: string; content: string }[]; output: string; reasoning: string | null;
+  usage: { api?: string; ttft_ms?: number; latency_ms?: number; prompt_tokens?: number; cache_read_tokens?: number;
+    completion_tokens?: number; hedged?: boolean; hedge_winner?: number | null };
+};
+export type VaaniRecord = {
+  engine: string; department: string; filed_as: string; decision: string; decision_reason: string; outcome: string;
+  language: string; turn: number; capability: Record<string, unknown> | string | null;
+  header?: { department: string; other: string | null; language: string | null; capability: string | null;
+    args: Record<string, unknown>; bad_args: boolean; cannot: boolean };
+  tasks_before?: VaaniTask[]; tasks_after?: VaaniTask[]; parked?: string | null; resumed?: string | null;
+  calls?: VaaniCall[]; second_header?: Record<string, unknown> | null;
+  passages_seen?: { from: string; doc: string; section: string; score: number | null; note: string }[];
+  dropped?: { why: string }[];
 };
 
 // ── Knowledge base ──
@@ -157,6 +181,7 @@ export const kb = {
 
 export const api = {
   trace: (id: string) => call<Trace>(`/v1/traces/${id}`),
+  systemPrompt: () => call<{ sha: string; chars: number; text: string; departments: string[]; tools: string }>("/v1/agent/system-prompt"),
   feedback: (id: string, verdict: "correct" | "wrong") => post<unknown>(`/v1/traces/${id}/feedback`, { verdict, note: "" }),
   callers: () => call<Caller[]>("/v1/demo/callers"),
   voiceEngine: () => call<{ engine: "pipecat" | "builtin"; fallback: "builtin" | null }>("/v1/voice/engine"),

@@ -504,7 +504,15 @@ injection words) goes to the v1 code before a word is said. `v1` (the default) i
 | `AGENT_REASONING_EFFORT` | `low` | sent to models that take it (GPT-5.x, gpt-oss) |
 | `AGENT_SEARCH_WAIT_MS` | `350` | how long the turn waits for the early search before the call goes without passages (the model can then ask `kb_search`) |
 | `AGENT_CAPABILITY_TIMEOUT_S` | `4.0` | a capability (search, transactions) slower than this is said as "unavailable" |
-| `AGENT_DISABLED` | empty | comma list of capabilities to switch off, e.g. `transactions` |
+| `AGENT_DISABLED` | empty | comma list of capabilities or departments to switch off, e.g. `transactions` |
+| `AGENT_TOOLS` | `on` | `off` = answers from the knowledge base only, in both engines: no bank data, keypad check, card action, ticket or journey. Such a request hears "I can't do that for you on this call" and is offered a colleague of the right team (fraud: the fraud team) |
+| `AGENT_TRACE_PROMPTS` | `true` | each answer's record keeps the messages sent to the model and what it wrote (the system message by its fingerprint after the call's first turn; `GET /api/v1/agent/system-prompt` serves it) |
+| `AGENT_LOG_TURNS` | `summary` | the brain's console: one block per Vaani turn (header, decision, task stack, LLM calls, reasoning, what was said); `full` adds the messages sent; `off` |
+| `LLM_REASONING_SUMMARY` | empty | `auto` / `concise` / `detailed`: the model's short account of its reasoning, on the record and in the log. OpenAI models never return their raw reasoning. Costs output tokens and may slow the first word: test runs only |
+
+Where to see a turn: the console's answer details and `/calls` (a turn's **Evidence and timings**) show "How the agent
+made this turn": badges, the header, the task stack before and after, each LLM call (prompt sent, what the model wrote,
+reasoning summary, tokens) and the passages read.
 
 A second stack beside the first (another folder, other ports, same images and models): `.env.example` (the Vaani
 block) and `research/vaani-office-setup.md`.

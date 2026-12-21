@@ -17,6 +17,9 @@ shared, not copied.
 """
 
 import asyncio
+import hashlib
+import json
+import logging
 import time
 from datetime import datetime
 from collections.abc import AsyncIterator, Callable
@@ -39,6 +42,8 @@ from app.services.numbers import speech_text
 from app.services.passages import usable_passages
 from app.services.sentences import SentenceSplitter
 from app.services.turns import Reply, TurnEvent
+
+logger = logging.getLogger("app.agent")
 
 
 def intent_of(dept: str, capability: str, verified_used: bool, passages: int) -> str:
@@ -96,6 +101,7 @@ class Agent:
             raise NotMine(why)
         mem = AgentMemory.from_dict(t.state.agent)
         mem.turn += 1
+        before = mem.stack()
         self._park(t, mem)
         customer = await asyncio.to_thread(self.auth.verified_customer, t.session_id) if (self.auth and t.session_id) else None
         verified = customer is not None
@@ -104,6 +110,7 @@ class Agent:
         msgs = prompt.messages(t.question, mem, verified, slots if verified else None, passages, t.history,
                                describe_facts(t.facts), policy.enabled(self.s))
         run = _Run(t, mem, slots, passages, self)
+        run.tasks_before = before
         async for event in run.first_call(msgs, verified):
             yield event
         decision = run.decision
@@ -168,6 +175,7 @@ class Agent:
         mem.note(dept, t.question, "security check")
         t.state.agent = mem.to_dict()
         t.data["vaani"] = run.trace("needs_verification")
+        run.log_turn("needs_verification", [])
         async for event in self.auth_step(t.tid, t.session_id, result, run.lang, "personal"):
             yield event
 
@@ -190,6 +198,8 @@ class _Run:
         self.action: Result | None = None  # an action capability's result: code's lines, the question it left open
         self.early_count = len(passages)  # passages from the early search; any after these came from a capability
         self.second_header: dict | None = None  # the second call's header, kept for the record
+        self.tasks_before: list[dict] = []  # the task stack when the turn started (before any request was parked)
+        self.calls: list[dict] = []  # each LLM call: the messages sent, what the model wrote, its reasoning summary
 
     @property
     def dept(self) -> str:
@@ -271,8 +281,10 @@ class _Run:
         reader, splitter = OutputReader(), SentenceSplitter()
         stream = self.agent.llm.stream(self.agent.model, msgs, meta, effort=self.s.agent_reasoning_effort or None)
         speak = True
+        raw: list[str] = []  # what the model wrote, header lines included, for the record
         try:
             async for delta in stream:
+                raw.append(delta)
                 for kind, value in reader.feed(delta):
                     for event in self._read(kind, value, first, verified, splitter):
                         if event.kind == "understood":
@@ -290,6 +302,27 @@ class _Run:
                         yield event
         finally:
             await stream.aclose()
+            self._record(msgs, "".join(raw), meta, first)
+
+    def _record(self, msgs: list[dict], output: str, meta: dict, first: bool) -> None:
+        """One LLM call on the record: the system message by its fingerprint (its full text on a call's first turn and
+        whenever it changes; GET /v1/agent/system-prompt serves the current one), the other messages in full (masked:
+        the caller's words went through the PII check, holdings have no values), the raw output and the reasoning
+        summary. AGENT_TRACE_PROMPTS=false keeps only the fingerprint and the output."""
+        system = "\n\n".join(m["content"] for m in msgs if m["role"] == "system")
+        sha = hashlib.sha256(system.encode()).hexdigest()[:12]
+        keep = bool(getattr(self.s, "agent_trace_prompts", True))
+        shown = self.calls[0]["sent"] if (not first and self.calls) else 0
+        rest = [m for m in msgs if m["role"] != "system"]
+        entry = {"call": 1 if first else 2, "system_sha": sha, "system_chars": len(system),
+                 "sent": len(rest),  # messages after the system one; call 2 = call 1's plus the ones listed
+                 "messages": [dict(m) for m in rest[shown:]] if keep else [],
+                 "output": output, "reasoning": meta.get("reasoning") or None, "usage": _usage(meta)}
+        if keep and first and self.mem.system_sha != sha:
+            entry["system"] = system
+        if first:
+            self.mem.system_sha = sha
+        self.calls.append(entry)
 
     def _read(self, kind: str, value, first: bool, verified: bool, splitter: SentenceSplitter) -> list[TurnEvent]:
         """One item from the reader: the header (decided in code at once) or words (checked sentence by sentence)."""
@@ -350,6 +383,11 @@ class _Run:
             await self._reopen(back)
             answered, reason = [text], None
             outcome = "confirm" if (back.pending or {}).get("kind") == "action" else "clarify"
+        elif self.decision.action == "handover":  # AGENT_TOOLS=off: code says it can't, and offers that team's colleague
+            answered = [phrase("core.tools_off", self.lang)] + await self._offer_person(dept, self.decision.reason)
+            for text in answered:
+                yield TurnEvent("sentence", self.lang, intent, text, speech_text(text, self.lang))
+            outcome, reason = ("confirm" if len(answered) > 1 else "refused"), self.decision.reason
         elif self.action is not None and answered:  # an action: code's lines were said; its question is pending
             outcome, reason = self.action.outcome or "answered", None
         elif not answered or bridge_only or self.decision.action == "refuse":
@@ -375,6 +413,7 @@ class _Run:
         self.mem.note(dept, self.t.question, outcome)
         self.t.state.agent = self.mem.to_dict()
         self.data["vaani"] = self.trace(outcome)
+        self.log_turn(outcome, answered)
         full = " ".join(answered)
         citations = [{"chunk_id": h.chunk_id, "document": h.document_title, "section": h.section_path}
                      for h in self.passages] if self.passages and outcome not in ("refused", "confirm") else []
@@ -390,15 +429,18 @@ class _Run:
             await asyncio.to_thread(traces.set_pending, self.t.session_id, again)
         self.data["vaani_resumed"] = str((task.pending or {}).get("kind"))
 
-    async def _offer_person(self, dept: str, reason: str) -> None:
-        """The refusal line offers a colleague: a "yes" next turn transfers, in code (v1's pending offer)."""
+    async def _offer_person(self, dept: str, reason: str) -> list[str]:
+        """A colleague is offered: a "yes" next turn transfers, in code (v1's pending offer). Returns the offer's own
+        sentence ("I can connect you to our deposits team. Shall I?"), which the refusal line doesn't need (it asks
+        already) and the tools-off line does."""
         journeys, traces = self.agent.journeys, self.agent.traces
         if not (journeys and traces and self.t.session_id):
-            return
+            return []
         found = departments.get(dept)
         team = found.team if found else "general"
         offer = journeys.offer_transfer(team, self.lang, f"the agent could not answer ({reason})")
         await asyncio.to_thread(traces.set_pending, self.t.session_id, offer.pending)
+        return list(offer.sentences)
 
     def trace(self, outcome: str) -> dict:
         return {"engine": "vaani", "department": self.dept, "filed_as": self.header.department, "other": self.header.other,
@@ -409,7 +451,65 @@ class _Run:
                 # what the model was given and what a second call wrote, so a refusal can be explained from the record
                 # (office A2 T4, 21 Dec: the FD senior rate was refused after a search and nothing showed why)
                 "passages_seen": passages_seen(self.passages, self.early_count, self.t.question),
-                "second_header": self.second_header}
+                "second_header": self.second_header,
+                # how the turn was made, step by step (the console's details and /calls show it)
+                "header": {"department": self.header.department, "other": self.header.other or None,
+                           "language": self.header.language or None, "capability": self.header.capability or None,
+                           "args": self.header.args, "bad_args": self.header.bad_args, "cannot": self.header.cannot},
+                "tasks_before": self.tasks_before, "tasks_after": self.mem.stack(),
+                "resumed": self.data.get("vaani_resumed"), "parked": self.data.get("vaani_parked"),
+                "calls": self.calls}
+
+    def log_turn(self, outcome: str, said: list[str]) -> None:
+        """One readable block per turn on the console (AGENT_LOG_TURNS: off | summary | full). Masked like every
+        log line; the system message only by its fingerprint (its text: /calls or GET /v1/agent/system-prompt)."""
+        mode = str(getattr(self.s, "agent_log_turns", "summary") or "off").lower()
+        if mode == "off":
+            return
+        h = self.header
+        do = f"@do {h.capability} {json.dumps(h.args, ensure_ascii=False)}" if h.capability else "(no @do)"
+        rows = [("caller", self.t.question),
+                ("header", f"@dept {h.department or '-'}{' ' + h.other if h.other else ''} . @lang {h.language or '-'}"
+                           f" . {do}{' . @cannot' if h.cannot else ''}"),
+                ("decision", f"{self.decision.action}{' (' + self.decision.reason + ')' if self.decision.reason else ''}"
+                             f" -> department {self.dept}"),
+                ("tasks", f"{_stack_line(self.tasks_before)}  ->  {_stack_line(self.mem.stack())}")]
+        if self.data.get("vaani_parked") or self.data.get("vaani_resumed"):
+            rows.append(("stack", (f"parked the open {self.data['vaani_parked']} question (caller asked something else)"
+                                   if self.data.get("vaani_parked") else "")
+                         + ("; " if self.data.get("vaani_parked") and self.data.get("vaani_resumed") else "")
+                         + (f"asked the {self.data['vaani_resumed']} question again" if self.data.get("vaani_resumed")
+                            else "")))
+        if self.capability_note:
+            rows.append(("capability", json.dumps(self.capability_note, ensure_ascii=False)[:300]))
+        if self.passages:
+            rows.append(("passages", "; ".join(f"[{i}] {h2.section_path[-50:]}" for i, h2 in enumerate(self.passages, 1))))
+        for c in self.calls:
+            u = c["usage"]
+            rows.append((f"llm {c['call']}", f"{u.get('api', '-')} . first token {u.get('ttft_ms')} ms . in "
+                         f"{u.get('prompt_tokens')} (cached {u.get('cache_read_tokens', 0)}) . out "
+                         f"{u.get('completion_tokens')}{' . hedged' if u.get('hedged') else ''} . system {c['system_sha']}"))
+            if c.get("reasoning"):
+                rows.append((f"reasoning {c['call']}", " ".join(c["reasoning"].split())[: 2000 if mode == "full" else 400]))
+            if mode == "full":
+                for m in c["messages"]:
+                    rows.append((f"sent {c['call']} {m['role']}", m["content"]))
+                rows.append((f"wrote {c['call']}", c["output"]))
+        if self.data.get("refused_because"):
+            rows.append(("refused", self.data["refused_because"]))
+        rows.append(("said", " ".join(said)))
+        rows.append(("outcome", outcome))
+        width = max(len(k) for k, _ in rows)
+        body = "\n".join(f"  {k:<{width}} | " + str(v).replace("\n", "\n  " + " " * width + " | ") for k, v in rows)
+        logger.info(f"Vaani turn {self.mem.turn} ({self.dept}, {self.lang})\n{body}")
+
+
+def _stack_line(stack: list[dict]) -> str:
+    if not stack:
+        return "[]"
+    return "[" + "; ".join(f"{x['capability']}{' ' + json.dumps(x['args'], ensure_ascii=False) if x.get('args') else ''}"
+                           f" {x['status']} T{x['turn']}"
+                           + (f" waits {x['waiting_for']}" if x.get("waiting_for") else "") for x in stack) + "]"
 
 
 def _usage(meta: dict) -> dict:

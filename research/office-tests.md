@@ -32,16 +32,18 @@ conversations, capped). Paste outputs back into the chat.
 | A2 v3 again | 22 Dec | 10/11: gold loan fixed; "which account?" asked as "the first or the second one?" (now asked by code) | — |
 | A2 v4 | 22 Dec | **11/11**. First words 1.7-4.5 s, 8 turns hedged (Bedrock slow at the time: the first copy won 7 times) | `vaani-office-findings.md` |
 
-## Next office session: one sitting, three tests, about 75 LLM calls (a few cents)
+## Next office session: one sitting, five tests, about 120 LLM calls (well under a dollar)
 
 | Step | Test | What it decides | LLM calls |
 |---|---|---|---|
-| 1 | **B2 on Vaani**: 15 questions, each its own call (rates, minimum balances, Hindi, Hinglish, gold loan, lounge, balance with the keypad code, transactions). Every expected answer is checked against the KB | Is Vaani right on a wider set than A2? Its median speed | ~30 |
-| 2 | **B2 on v1**, the same 15, on the same code (`AGENT_ENGINE=v1`, then back) | Is Vaani at least as good and as fast as v1? This is the merge decision, and it also checks v1 with the shared fixes (search, offers, greeting) | ~30 |
-| 3 | **V1 live voice calls** (below), Vaani back on | What text tests can't show: numbers and Hindi spoken aloud, interruptions, silence, the keypad in a real call | ~20 |
-| (only if slow) | Route test, right after a run whose median first words is over 1.5 s | Whether the Responses route is slower than ConverseStream when Bedrock is busy | 28 |
+| 1 | **B2 on Vaani** (`compare_probe.py`): 15 questions, each its own call | Is Vaani right on a wider set than A2? Its median speed | ~30 |
+| 2 | **Conversations** (`conversation_probe.py`): C1 KB -> card block -> "I want a personal loan" instead of yes/no -> block asked again -> no; C2 transactions -> which account -> KB -> balance -> block -> no; C3 Hinglish | Back and forth, topic switches, the task stack, memory across turns; every turn prints header, decision and stack | ~25 |
+| 3 | **B2 on v1** (`AGENT_ENGINE=v1`) | Is Vaani at least as good and as fast as v1? The merge decision; also v1 with the shared fixes | ~30 |
+| 4 | **Tools off + reasoning** (`AGENT_TOOLS=off`, `LLM_REASONING_SUMMARY=auto`, `conversation_probe.py` plays T) | KB answers still work; own data, a block and fraud each get "can't do that" + the right team; the reasoning summary shows up in the log and the UI | ~6 |
+| 5 | **Voice** (both back to normal): C40 automated (Edge TTS caller: KB, block, code, loan, no), then the 10 live lines below | Speech in and out on a whole conversation; what text tests can't show | ~30 |
+| (only if slow) | Route test right after a run whose median first words is over 1.5 s | Whether Responses is slower than ConverseStream when Bedrock is busy | 28 |
 
-Merge `vaani` into `main` after this session if B2 Vaani >= B2 v1 and the voice calls are fine.
+Merge `vaani` into `main` after this session if B2 Vaani >= B2 v1, C1-C3 pass and the voice calls are fine.
 
 ## V1 live voice calls through Vaani
 

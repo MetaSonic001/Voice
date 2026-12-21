@@ -10,7 +10,8 @@ After the model's header (`decide`):
 - the capability must exist, be switched on and have readable arguments;
 - a capability may hand the request to v1 from its arguments (cards: a block because the card is lost or stolen
   goes to v1's fraud journey, the same place the fraud words in `stays_with_v1` send it);
-- own data and actions need a verified caller.
+- own data and actions need a verified caller;
+- AGENT_TOOLS=off: only the knowledge search runs; any other capability (and the keypad check) is handed to a person.
 """
 
 from dataclasses import dataclass
@@ -26,7 +27,7 @@ from app.services.smalltalk import is_courtesy, is_fragment, is_plain_greeting, 
 
 @dataclass
 class Decision:
-    action: str  # answer | run | verify | v1 | refuse
+    action: str  # answer | run | verify | v1 | refuse | handover (AGENT_TOOLS=off)
     reason: str = ""
     department: str = ""  # the department the turn is filed under (may differ from the header: re-filed)
 
@@ -40,6 +41,14 @@ def stays_with_v1(question: str) -> str:
     if is_courtesy(question) or is_plain_greeting(question) or is_fragment(question) or is_repeat(question):
         return "small talk"  # v1 answers these in code with no LLM call: thanks, bye, hello, "hmm", "say that again"
     return ""
+
+
+KB_ONLY = {"kb_search", RESUME}  # what still runs with AGENT_TOOLS=off (resume only re-asks code's own question)
+
+
+def tools_off(settings) -> bool:
+    """AGENT_TOOLS=off: the agent answers from the knowledge base only (see config.py)."""
+    return str(getattr(settings, "agent_tools", "on") or "on").strip().lower() == "off"
 
 
 def disabled(settings) -> set[str]:
@@ -60,6 +69,10 @@ def decide(header: Header, verified: bool, settings) -> Decision:
     name = header.capability
     if not name:
         return Decision("refuse", "no source", dept) if header.cannot else Decision("answer", "", dept)
+    if tools_off(settings) and name not in KB_ONLY:  # before any access rule: nothing runs, not even the keypad
+        owners = [d for d in departments.owner_of(name) if d not in off] if name in REGISTRY else []
+        team_of = dept if (dept in owners or not owners) else owners[0]  # the colleague offered is that team's
+        return Decision("handover", f"tools switched off: {name}", team_of)
     if name == RESUME:  # the engine's own step, not a department's: code asks a parked request's question again
         return Decision("resume", "caller went back to a parked request", dept)
     cap = REGISTRY.get(name)

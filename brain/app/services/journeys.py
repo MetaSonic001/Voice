@@ -243,7 +243,10 @@ class Journeys:
                 return self.action(session_id, customer, req, lang, then=p.get("then") or None)
             return None
         if reply == "no":
-            if len(raw.split()) > 5:  # a "no" with a new request after it: drop the question, answer the request
+            # a "no" with a new request after it: drop the question, answer the request. Only when there IS one:
+            # "No, leave the card as it is" (7 words) went to the model and the block was neither cancelled nor
+            # done (conversation test C1, 22 Dec). Card words count here: "no, I just wanted the card charges" asks.
+            if len(raw.split()) > 5 and new_request(raw, general=True):
                 return None
             return Step([j("cancelled", lang)], "cancelled", data={"declined": kind})
         if reply == "question":

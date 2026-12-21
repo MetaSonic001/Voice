@@ -31,6 +31,7 @@ from app.adapters.http_bank import BANK_CALLS
 from app.adapters.llm import LLMError
 from app.ports import LLM, BankError
 from app.agent import departments
+from app.agent.policy import tools_off
 from app.agent.turn import NotMine, TurnInput
 from app.services.language import _carries_no_language, reply_language
 from app.services.passages import usable_passages
@@ -750,6 +751,8 @@ class Conversation:
                 return
             except NotMine as why:
                 data["vaani_to_v1"] = str(why)
+                if str(getattr(self.s, "agent_log_turns", "summary")).lower() != "off":
+                    logger.info(f"Vaani -> v1 takes this turn ({why}): {question}")
             finally:
                 if early is not None:
                     early.cancel()
@@ -1201,6 +1204,14 @@ class Conversation:
                         yield TurnEvent("sentence", lang, view.intent, sentence, speech_text(sentence, lang))
                     event.reply.answer = f"{event.reply.answer} {' '.join(step.sentences)}"
                     event.reply.speech_text = speech_text(event.reply.answer, lang)
+                yield event
+        elif task.handler not in ("handoff", "fixed") and tools_off(self.s) and journeys:
+            # AGENT_TOOLS=off: answers from the knowledge base only. Own data, actions, tickets, journeys and fraud
+            # steps go to a person of the right team (fraud to the fraud team), offered, never run.
+            step = self.journeys.offer_transfer(view.department, lang, f"tools switched off: {task.handler}")
+            step.sentences = [phrase("core.tools_off", lang), *step.sentences]
+            data["tools_off"] = task.handler
+            async for event in self._emit_step(tid, session_id, step, lang, view.intent, data):
                 yield event
         elif task.handler == "bank_read" and verified_world:
             async for event in self._personal(tid, session_id, question, view, lang, timings, data, state):

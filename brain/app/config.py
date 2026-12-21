@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     # what every eval so far ran with. "" = send nothing (the model's default). Compare levels on /calls (each call's Speed & cost tab).
     understand_reasoning_effort: str = "low"  # routing JSON: kinds, risk flags, several requests in one messy sentence
     answer_reasoning_effort: str = "low"  # the spoken KB answer (figure-checked); "none" is the first thing to try for speed
+    # The model's short account of its own reasoning, kept on each answer's record (/calls, the console's details) and
+    # in the log: "" = off (default) | auto | concise | detailed. OpenAI models never return the raw reasoning, only
+    # this summary. Costs output tokens and may delay the first word: for test runs, not live traffic. Bedrock only.
+    llm_reasoning_summary: str = ""
 
     # ── Vaani: the one-call agent (brain/app/agent/, ADR 0040) ──
     # AGENT_ENGINE=vaani: new requests in its departments (products, accounts, general) go to the one-call agent; any
@@ -54,6 +58,14 @@ class Settings(BaseSettings):
     # How long the call waits for the early search before it starts without passages (it can still ask for a search).
     agent_search_wait_ms: int = 350
     agent_capability_timeout_s: float = 4.0  # a capability slower than this: an honest "could not get that" (D12)
+    # What each turn records and logs (the console's details, /calls, the brain's console):
+    agent_trace_prompts: bool = True  # the messages sent and the model's raw output on each answer's record
+    agent_log_turns: str = "summary"  # console: off | summary (one block per turn) | full (also the messages sent)
+    # AGENT_TOOLS: the one switch for everything the agent can DO. on (default) | off = answers from the knowledge base
+    # only: no bank data, no keypad check, no card actions, tickets or journeys, in either engine. A request that needs
+    # one hears "I can't do that for you on this call" and is offered a colleague of the right team. AGENT_DISABLED
+    # (below) switches single capabilities or departments off; AGENT_ENGINE=v1 switches the whole Vaani engine off.
+    agent_tools: str = "on"
     agent_disabled: str = ""  # capabilities switched off, comma-separated (e.g. "transactions"): they can only restrict
 
     # ── Local models ──

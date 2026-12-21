@@ -347,5 +347,8 @@
  "dept.digital": "डिजिटल बैंकिंग",
  "dept.sales": "नए अकाउंट",
  "dept.priority": "प्रायोरिटी बैंकिंग",
- "dept.general": "कस्टमर केयर"
+ "dept.general": "कस्टमर केयर",
+ "account.which": "मैं कौन सा अकाउंट देखूँ: {list}?",
+ "account.ending": "आपका {kind} अकाउंट जिसके आख़िरी अंक {l4} हैं",
+ "core.tools_off": "माफ़ कीजिए, इस कॉल पर मैं यह आपके लिए नहीं कर सकती।"
 }

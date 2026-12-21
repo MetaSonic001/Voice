@@ -336,5 +336,8 @@
  "offer.unverified": "Kya main aapke apne {thing} ke liye yeh check kar doon? Uske liye pehle aapko jaldi se verify karna hoga.",
  "offer.verified": "Kya main aapke apne {thing} ke liye check kar doon?",
  "offer.own_question": "Mere apne {thing} ke liye: {q}",
- "answer.compare_missing": "{names} ki details abhi mere paas nahi hain, isliye uski theek se comparison nahi kar sakti."
+ "answer.compare_missing": "{names} ki details abhi mere paas nahi hain, isliye uski theek se comparison nahi kar sakti.",
+ "account.which": "Main kaun sa account check karoon: {list}?",
+ "account.ending": "aapka {kind} account ending {l4}",
+ "core.tools_off": "Sorry, is call par main yeh aapke liye nahi kar sakti."
 }

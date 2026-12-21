@@ -6,6 +6,11 @@ Credentials come from the standard AWS chain (env vars, profile, instance/task r
 model ID: the India geo inference profile (Mumbai + Hyderabad; allow both ap-south-1 and ap-south-2 in IAM). Never an
 `apac.` or global profile: those can process requests outside India. (23 Nov 2026: GPT-5.6 Luna and Terra have India
 profiles, `in.openai.gpt-5.6-luna` / `in.openai.gpt-5.6-terra`, Mumbai + Hyderabad only.)
+- reasoning summary (`LLM_REASONING_SUMMARY`, off by default): the model's own short account of its reasoning, kept in
+  `meta["reasoning"]` for the trace, never said. OpenAI models never return their raw reasoning, only this summary
+  (Bedrock since Oct 2026; streamed before the answer as `response.reasoning_summary_text.delta`). Streamed
+  replies on the Responses route only (the agent's calls); the structured JSON calls never ask for it. It costs output
+  tokens and may delay the first word: for test runs, not for live traffic. Refused by the model: dropped, once.
 - reasoning effort: per call (`UNDERSTAND_REASONING_EFFORT`, `ANSWER_REASONING_EFFORT`; default low) in
   `additionalModelRequestFields` for OpenAI models. Cached prompt tokens (`cacheReadInputTokens`) are kept in `meta`.
 Stateless on purpose: our own Postgres holds the conversation (docs/adr/0026-stateless-llm-calls.md).
@@ -79,7 +84,7 @@ _RETRY_STATUS = (429, 500, 502, 503, 504)
 
 
 def responses_body(model: str, messages: list[dict], max_tokens: int | None, effort: str | None,
-                   cache_mode: str = "implicit") -> dict:
+                   cache_mode: str = "implicit", summary: str = "") -> dict:
     """The Responses API request: the system message first with an explicit cache breakpoint after it, then the turn."""
     system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
     items: list[dict] = []
@@ -99,6 +104,8 @@ def responses_body(model: str, messages: list[dict], max_tokens: int | None, eff
         body["max_output_tokens"] = max_tokens
     if effort:
         body["reasoning"] = {"effort": effort}
+        if summary:  # LLM_REASONING_SUMMARY: the model's own short account of its reasoning (never the raw reasoning)
+            body["reasoning"]["summary"] = summary
     return body
 
 
@@ -114,6 +121,8 @@ def responses_events(lines) -> "Iterator[dict]":
         kind = event.get("type", "")
         if kind == "response.output_text.delta" and event.get("delta"):
             yield {"contentBlockDelta": {"delta": {"text": event["delta"]}}}
+        elif kind == "response.reasoning_summary_text.delta" and event.get("delta"):  # comes before the answer
+            yield {"contentBlockDelta": {"delta": {"reasoningContent": {"text": event["delta"]}}}}
         elif kind == "response.completed":
             usage = (event.get("response") or {}).get("usage") or {}
             details = usage.get("input_tokens_details") or {}
@@ -189,7 +198,7 @@ class BedrockLLM:
 
     def __init__(self, region: str, timeout_s: float = 20.0, client=None, api_key: str = "", reasoning_effort: str = "low",
                  idle_reset_s: float = 50.0, hedge_after_s: float = 0.0, stream_api: str = "converse",
-                 cache_mode: str = "implicit", http=None):
+                 cache_mode: str = "implicit", http=None, reasoning_summary: str = ""):
         self.region, self.timeout_s, self._api_key = region, timeout_s, api_key
         self.stream_api = "responses" if (stream_api or "").strip().lower() == "responses" else "converse"
         self.cache_mode = (cache_mode or "implicit").strip().lower()
@@ -197,6 +206,8 @@ class BedrockLLM:
         self._http_injected = http is not None
         self._credentials = None  # the AWS chain's credentials, for signing when there is no API key
         self.reasoning_effort = (reasoning_effort or "").strip().lower()
+        summary = (reasoning_summary or "").strip().lower()
+        self.reasoning_summary = summary if summary in ("auto", "concise", "detailed") else ""
         self.hedge_after_s = max(0.0, hedge_after_s)  # 0 = never send a second copy (see "Hedged requests" above)
         self._no_stream_json: set[str] = set()  # models whose streamed tool input did not parse: read whole instead
         # A proxy or NAT silently drops a connection that sat idle (AWS: 350 s; office proxies often sooner). The next
@@ -355,6 +366,12 @@ class BedrockLLM:
             cm.__exit__(None, None, None)
             if response.status_code in _RETRY_STATUS and attempt < 2 and not a.stop.is_set():
                 time.sleep(0.3 * (attempt + 1))
+                continue
+            if response.status_code in (400, 422) and "summary" in text.lower() and (body.get("reasoning") or {}).pop(
+                    "summary", None):  # the summary refused, not the route: once more without it, and never again
+                self.reasoning_summary = ""
+                logger.warning("bedrock refused the reasoning summary: sending none", extra={"data": {"error": text}})
+                data = jsonlib.dumps(body).encode()
                 continue
             if response.status_code in (400, 403, 404, 422):
                 raise ResponsesRefused(f"{response.status_code}: {text}")
@@ -523,12 +540,16 @@ class BedrockLLM:
         request: dict = dict(system=system, messages=convo)
         if self.stream_api == "responses" and "openai." in model:  # the explicit cache breakpoint (see the top)
             request["_responses"] = responses_body(model, messages, max_tokens, self._effort_sent(model, effort),
-                                                   self.cache_mode)
+                                                   self.cache_mode, self.reasoning_summary)
         events = self._race(model, max_tokens, effort, meta, request)
         try:
             async for event in events:
                 if "contentBlockDelta" in event:
-                    text = event["contentBlockDelta"]["delta"].get("text")
+                    delta = event["contentBlockDelta"]["delta"]
+                    thought = (delta.get("reasoningContent") or {}).get("text")
+                    if thought:  # the reasoning summary (LLM_REASONING_SUMMARY), kept for the trace, never said
+                        meta["reasoning"] = meta.get("reasoning", "") + thought
+                    text = delta.get("text")
                     if text:
                         if meta["ttft_ms"] is None:
                             meta["ttft_ms"] = round((time.perf_counter() - start) * 1000)

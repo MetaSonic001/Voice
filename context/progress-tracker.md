@@ -159,8 +159,26 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
   depth: `research/vaani-office-findings.md`;
 
 **Restart:** brain (new code and content).
-**Next:** V1 live voice calls through Vaani (`research/office-tests.md`), then B2 (conversation set, Vaani vs v1), then
-speed; merge `vaani` into `main` after those.
+- 22 Dec: **seeing how a turn is made, a tools switch, conversation tests.**
+  - Each Vaani turn's record keeps the model's header (department, language, `@do` and its arguments), code's decision,
+    the task stack before and after (parked and resumed requests), and each LLM call: the messages sent (the system
+    message by fingerprint after the call's first turn; `GET /api/v1/agent/system-prompt`), what the model wrote, and
+    the reasoning summary when `LLM_REASONING_SUMMARY` is set (OpenAI models return only a summary, never the raw
+    reasoning). Shown in the console's answer details and on `/calls` (Evidence and timings); the brain's console
+    prints one block per turn (`AGENT_LOG_TURNS`).
+  - `AGENT_TOOLS=off`: knowledge answers only, in both engines; own data, keypad, card actions, tickets, journeys and
+    fraud steps are "I can't do that for you on this call" plus a colleague of the right team.
+  - Found by the new conversation test: "No, leave the card as it is" (a "no" over five words) went to the model and
+    the block was neither cancelled nor done. A long "no" now cancels unless it carries a new request.
+  - Hindi and Hinglish for "which account?" and the tools-off line (the content test caught them missing). The list's
+    "or" is still English in Hindi, as v1's own lists are (`_or_list`).
+  - Tests: 4 Vaani conversation/record/switch tests, 1 long-no test, 3 Bedrock reasoning tests; **full offline suite
+    805 passed, 1 skipped**; UI build passes (the new panel not yet seen on screen: no brain on the owner's laptop).
+    Office scripts: `conversation_probe.py` (C1-C3, or T with tools off), voice call C40.
+
+**Restart:** brain (code and content).
+**Next:** the office session in `research/office-tests.md` (B2 Vaani, B2 v1, conversations, tools off with the
+reasoning summary, voice); merge `vaani` into `main` after it.
 **Was next:** office A2 v3 (same script) (`research/office-tests.md`): route, cache from turn 2, the 5 fixes; then the conversation
 set and B2; then fraud as a department.
 

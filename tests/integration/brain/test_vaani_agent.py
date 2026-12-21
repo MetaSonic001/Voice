@@ -47,6 +47,8 @@ class ScriptedLLM(FakeLLM):
         q = last.rsplit("Caller now:", 1)[-1].lower()
         if "go back" in q:
             return "@dept cards\n@lang en\n@do resume\nShall I block it?"  # the words are never said: code asks
+        if "personal loan" in q:  # a new topic in the middle of a card confirmation (no figure: no source here)
+            return "@dept loans\n@lang en\nI can help with a personal loan. Our loans team can share the current offers."
         if "savings rate" in q:
             return "@dept deposits\n@lang en\nWhich savings account do you mean, Ivy or Zenith?"
         if "cheque book" in q:
@@ -324,3 +326,80 @@ def test_a_new_request_after_a_colleague_offer_is_not_a_yes(client, llm):
     assert _ask(client, sid, "What is the pension scheme rate?")["outcome"] == "refused"
     nxt = _ask(client, sid, "Please block my debit card for now")
     assert nxt["outcome"] != "handoff" and "connecting you" not in nxt["answer"].lower(), nxt
+
+
+def test_a_conversation_kb_then_an_action_then_a_new_topic_keeps_the_action_and_records_every_step(client, container, llm):
+    """The owner's flow: a product question, a card block up to its confirmation, then "I want to take a personal
+    loan" instead of yes or no. The loan is answered, the block is asked again word for word, and each turn's record
+    shows what was sent, what the model wrote, the header, the decision and the task stack before and after."""
+    sid = _session(client)
+    kb = _ask(client, sid, "What is the recurring deposit interest rate?")
+    rec = _vaani(client, kb)["vaani"]
+    first = rec["calls"][0]
+    assert first["call"] == 1 and first["output"].startswith("@dept deposits")
+    assert "Caller now: What is the recurring deposit interest rate?" in first["messages"][-1]["content"]
+    assert "OUTPUT FORMAT" in first["system"] and first["system_chars"] == len(first["system"])  # full text: turn 1
+    assert rec["header"] == {"department": "deposits", "other": None, "language": "en", "capability": None,
+                             "args": {}, "bad_args": False, "cannot": False}
+    assert rec["decision"] == "answer" and rec["tasks_before"] == [] and rec["tasks_after"] == []
+
+    confirmation = _confirmation(client, sid)
+    switch = _ask(client, sid, "Actually, I want to take a personal loan instead")
+    assert "personal loan" in switch["answer"] and switch["answer"].endswith(confirmation), switch
+    rec = _vaani(client, switch)["vaani"]
+    assert rec["parked"] == "action" and rec["resumed"] == "action"
+    assert "system" not in rec["calls"][0] and rec["calls"][0]["system_sha"] == first["system_sha"]  # by fingerprint
+    assert rec["header"]["department"] == "loans" and rec["tasks_after"] == []  # asked again: off the stack
+    assert container.conversation.traces.pending(sid)["kind"] == "action"  # the block's yes/no is open again
+    assert _ask(client, sid, "no")["outcome"] == "cancelled"  # the demo card is never changed
+
+
+def test_the_task_stack_shows_a_parked_request_and_its_arguments(client, container, llm):
+    sid = _session(client)
+    confirmation = _confirmation(client, sid)
+    side = _ask(client, sid, "And what is the savings rate on my account type?")  # answered with its own question
+    after = _vaani(client, side)["vaani"]["tasks_after"]
+    assert len(after) == 1 and after[0]["status"] == "parked" and after[0]["waiting_for"] == "action"
+    assert after[0]["question"] == confirmation[:160] and after[0]["pending"]  # what code asks again, and its slots
+    back = _ask(client, sid, "ok forget that, go back to the card")
+    rec = _vaani(client, back)["vaani"]
+    assert rec["tasks_before"] == after and rec["header"]["capability"] == "resume" and rec["tasks_after"] == []
+    assert _ask(client, sid, "no")["outcome"] == "cancelled"
+
+
+def test_the_system_prompt_is_served_with_the_fingerprint_turns_record(client, llm):
+    reply = _ask(client, _session(client), "What is the recurring deposit interest rate?")
+    sha = _vaani(client, reply)["vaani"]["calls"][0]["system_sha"]
+    served = client.get("/api/v1/agent/system-prompt").json()
+    assert served["sha"] == sha and "OUTPUT FORMAT" in served["text"] and served["tools"] == "on"
+
+
+def test_tools_off_answers_from_the_kb_and_hands_everything_else_to_a_colleague(client, container, llm, monkeypatch):
+    """AGENT_TOOLS=off: no bank data, no keypad check, no card action. The request is named by the model as usual;
+    code says it can't and offers that team's colleague. Knowledge answers are unchanged."""
+    monkeypatch.setattr(container.settings, "agent_tools", "off")
+    sid = _session(client)
+    kb = _ask(client, sid, "What is the recurring deposit interest rate?")
+    assert kb["outcome"] == "answered" and "6.75%" in kb["answer"], kb
+    for question in ("What is my balance?", "Please block my debit card temporarily"):
+        reply = _ask(client, sid, question)
+        assert reply["outcome"] == "confirm" and not reply.get("auth"), reply  # no keypad code was sent
+        assert reply["answer"].startswith("I can't do that for you on this call.") and "connect you" in reply["answer"]
+        rec = _vaani(client, reply)["vaani"]
+        assert rec["decision"] == "handover" and rec["decision_reason"].startswith("tools switched off")
+        assert container.conversation.traces.pending(sid)["kind"] == "handoff"
+        _ask(client, sid, "no")
+    assert container.conversation.auth.verified_customer(sid) is None
+
+
+def test_a_long_no_without_a_new_request_cancels_the_block(client, container, llm):
+    """Conversation test C1, 22 Dec: "No, leave the card as it is" (7 words) after the block was asked again went to
+    the model; the block was neither cancelled nor done. A no longer than five words still cancels unless it carries
+    a new request ("No, I want a home loan instead")."""
+    sid = _session(client)
+    _confirmation(client, sid)
+    assert _ask(client, sid, "No, leave the card as it is")["outcome"] == "cancelled"
+    sid = _session(client)  # a fresh call: the keypad code is asked again
+    _confirmation(client, sid)
+    nxt = _ask(client, sid, "no, I want to take a personal loan instead")
+    assert nxt["outcome"] != "cancelled" and "personal loan" in nxt["answer"], nxt

@@ -158,6 +158,24 @@ Sentences go to Pipecat one by one → Sarvam TTS → the caller
 
 ---
 
+### 2.4 Why the model writes header lines, not one JSON object
+
+The model's output starts with a few lines (`@dept`, `@lang`, `@do <capability> {json arguments}`, `@cannot`), then
+the words to say. The arguments are JSON; the envelope is not. Why:
+
+| | Header lines + plain words (Vaani) | Everything in one JSON object |
+|---|---|---|
+| When code can decide | after the header, ~10-20 tokens in: the department, policy and access are checked before a word is said | after the whole object closes, or with a partial-JSON parser |
+| Speaking while it streams | the words are plain text: split into sentences, each checked (figures, slots) and spoken as it arrives | the words are inside a JSON string: escapes (quotes, newlines, ₹) must be undone while streaming |
+| Provider | the same text on Bedrock and Groq | strict JSON schemas and tool calls differ per provider; a native tool call usually ends the reply, so the answer needs a second call |
+| Structure where it matters | the `@do` arguments are JSON, parsed and checked by code; unreadable arguments are refused (`bad_args`) | the provider can enforce the schema for the whole object (strict mode) |
+| Tokens | a little fewer (no keys, braces or escapes around the answer) | a little more; not the deciding reason |
+| Risk | the model can write a bad header: code then refuses or hands to v1; no format error seen in the office runs | invalid JSON is rarer with strict mode |
+
+v1 uses strict JSON for its understanding call, and that is why its first word waits for a whole round trip; the
+header is what lets Vaani speak from the same call. If a model ever writes bad headers often, the fallback is strict
+JSON with the answer streamed from one field, not a change of design.
+
 ## 3. v1 vs the plan vs what is built, part by part
 
 | Part | v1 | The plan (20 Dec) | Built in Vaani (21 Dec) |
@@ -175,7 +193,7 @@ Sentences go to Pipecat one by one → Sarvam TTS → the caller
 | Call memory | facts + last 6 turns | + a ledger line per turn | **Built**: `AgentMemory` (department, language, ledger, tasks) + v1's facts + last 4 turns |
 | Bridge line while a capability runs | Opener from call 1 | Written by the model | **Fixed line** "One moment, let me check that." when the model said nothing; the model's own bridge when it did |
 | Figure check | KB answers | + slots + action status | **Built** sentence by sentence |
-| Kill switch | None | Agent off → handover | **Built**: `AGENT_ENGINE=v1`, `AGENT_DISABLED` per department or capability |
+| Kill switch | None | Agent off → handover | **Built**: `AGENT_ENGINE=v1`, `AGENT_DISABLED` per department or capability, `AGENT_TOOLS=off` (KB answers only, every other request offered to a colleague) |
 | Cost and cache in metrics | v1's two calls | — | **Built 21 Dec**: Speed & cost now counts Vaani's calls (before, they showed as zero) |
 | Structured rate table | — | New | **Not built** (§8) |
 | ZDR check on Bedrock | — | Startup check | **Not built** (§8) |

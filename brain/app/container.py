@@ -125,7 +125,8 @@ def _build_provider(s: Settings, hedge: bool = True) -> LLM:
         # "low" for the calls that pass no effort (hand-over summary, judge); understanding and answers pass their own
         return BedrockLLM(s.aws_region, s.llm_timeout_s, api_key=s.aws_bearer_token_bedrock.get_secret_value(),
                           idle_reset_s=s.llm_idle_reset_s, hedge_after_s=s.llm_hedge_after_ms / 1000 if hedge else 0.0,
-                          stream_api=s.bedrock_stream_api, cache_mode=s.bedrock_cache_mode)
+                          stream_api=s.bedrock_stream_api, cache_mode=s.bedrock_cache_mode,
+                          reasoning_summary=s.llm_reasoning_summary)
     if s.llm_provider == "openai":
         from app.adapters.llm import OpenAICompatibleLLM
 
