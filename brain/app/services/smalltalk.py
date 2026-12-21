@@ -43,6 +43,17 @@ def is_greeting(text: str) -> bool:
     return bool(_HELLO.search(text.strip())) and len(words(text)) <= 4
 
 
+_GREETING_WORDS = {"hi", "hello", "hey", "hii", "helo", "namaste", "namaskar", "namaskaar", "good", "morning", "afternoon",
+                   "evening", "ji", "there", "sir", "madam", "maam", "ma'am", "नमस्ते", "नमस्कार", "हेलो", "हैलो", "जी"}
+
+
+def is_plain_greeting(text: str) -> bool:
+    """Only a greeting, nothing asked ("Hello", "hi there", "namaste ji"): a fixed reply in code, no LLM call
+    (office A2, 21 Dec: "Hello" took a 1.5 s LLM call). "Hi, FD rate?" is not one: it asks something."""
+    w = [x.strip(".,!?").lower() for x in words(text)]
+    return 0 < len(w) <= 4 and all(x in _GREETING_WORDS for x in w) and bool(_HELLO.search(text.strip()))
+
+
 def is_courtesy(text: str) -> bool:
     """A short thanks or goodbye with nothing else in it ("thanks", "धन्यवाद", "ok bye"): no request to understand."""
     w = words(text)

@@ -110,9 +110,25 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
   confirmation for a side question and asks it again; Speed & cost now counts Vaani's tokens and cache;
 - offline tests after the fixes: **777 pass**, 1 skipped (unit, integration incl. Pipecat, security, resilience).
 
+- office 21 Dec: A1 7/7; A2 found 5 problems, fixed 22 Dec:
+  1. prompt cache 0 on every turn's first call: ConverseStream can't reuse a shared prefix for GPT-5.6 (explicit
+     breakpoints are "Responses API only", Luna model card). Streamed replies now go through Bedrock's Responses API
+     with a breakpoint after the system message (`BEDROCK_STREAM_API=responses` default, `BEDROCK_CACHE_MODE=implicit`,
+     `store` false); refused = Converse from then on, logged. IAM on EKS also needs `bedrock:InvokeModel` on
+     `project/default` (deploy/README.md). Not yet measured on Bedrock;
+  2. a short new question during an open offer or card confirmation ("What is my account balance?") got the offer
+     again (v1's 6-word rule); now a question naming another topic is a new request;
+  3. a refused turn now records the passages the model saw and the second call's header;
+  4. a plain greeting is answered in code (no LLM call);
+  5. `@do resume`: the caller goes back to a parked request, code asks its exact question again;
+- docs corrected: architecture-explained §6.2 (the cache was never reused across turns on Converse);
+- offline tests: **794 pass**, 1 skipped.
+
 **Restart:** brain (new code and content).
-**Next:** office A1 + A2 departments (A2 now checks the task stack); then B2 when the owner is happy; then fraud and
-complaints as departments.
+**Next:** office A2 v2 (`research/office-tests.md`): route, cache from turn 2, the 5 fixes; then the conversation
+set and B2; then fraud as a department.
+**Open question:** the 2-year senior FD rate: A2 third (21 Dec) said 7.50%, A1 (21 Dec) said 7.60%. Check which row
+the rate card has (the next refused or answered turn prints its passages).
 
 ## Earlier: 20 Dec, Vaani: the one-call agent for products and accounts (ADR 0040; `vaani` branch only)
 

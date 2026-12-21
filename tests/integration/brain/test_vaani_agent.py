@@ -45,6 +45,10 @@ class ScriptedLLM(FakeLLM):
         if "Result of transactions" in last:
             return "@dept deposits\n@lang en\nYour latest one is a {txn.1.kind} of {txn.1.amount} on {txn.1.date}."
         q = last.rsplit("Caller now:", 1)[-1].lower()
+        if "go back" in q:
+            return "@dept cards\n@lang en\n@do resume\nShall I block it?"  # the words are never said: code asks
+        if "savings rate" in q:
+            return "@dept deposits\n@lang en\nWhich savings account do you mean, Ivy or Zenith?"
         if "cheque book" in q:
             return "@dept other handover\n"
         if "block" in q:
@@ -259,3 +263,51 @@ def test_saying_no_with_a_side_question_drops_the_block(client, container, llm):
     left = _ask(client, sid, "no, leave it")
     assert "back to your earlier request" not in left["answer"]
     assert not container.conversation.traces.pending(sid) or container.conversation.traces.pending(sid)["kind"] != "action"
+
+
+
+def _confirmation(client, sid):
+    first = _ask(client, sid, "Please block my debit card temporarily")
+    code = re.search(r"\b(\d{6})\b", first["auth"]["simulated_sms"]).group(1)
+    ask = client.post("/api/v1/auth/verify", json={"session_id": sid, "code": code}).json()["reply"]
+    if ask["outcome"] == "clarify":
+        ask = _ask(client, sid, re.findall(r"\b\d{4}\b", ask["answer"])[0])
+    assert ask["outcome"] == "confirm", ask
+    return ask["answer"]
+
+
+def test_a_short_side_question_is_answered_not_swallowed_by_the_confirmation(client, container, llm):
+    """Office A2, 21 Dec: v1 took a question of 6 words or fewer as being about the open question. "What is the RD
+    rate?" (5 words) during a card confirmation is a new request: answered, then the confirmation is asked again."""
+    sid = _session(client)
+    confirmation = _confirmation(client, sid)
+    side = _ask(client, sid, "What is the RD rate?")
+    assert "6.75%" in side["answer"] and side["answer"].endswith(confirmation), side
+    assert _ask(client, sid, "no")["outcome"] == "cancelled"
+
+
+def test_a_clarifying_side_answer_keeps_the_request_parked_until_the_caller_goes_back(client, container, llm):
+    sid = _session(client)
+    confirmation = _confirmation(client, sid)
+    side = _ask(client, sid, "And what is the savings rate on my account type?")
+    assert side["answer"].endswith("?") and confirmation not in side["answer"]  # its own question first
+    back = _ask(client, sid, "ok forget that, go back to the card")
+    assert back["answer"] == confirmation and back["outcome"] == "confirm", back
+    assert _vaani(client, back)["vaani_resumed"] == "action"
+    assert _ask(client, sid, "no")["outcome"] == "cancelled"  # the demo card is never changed
+
+
+def test_a_new_question_after_a_colleague_offer_is_answered(client, llm):
+    """Office A2 T5, 21 Dec: after "shall I connect you?", "What is my account balance?" got the offer again."""
+    sid = _session(client)
+    offer = _ask(client, sid, "What is the pension scheme rate?")
+    assert offer["outcome"] == "refused"
+    nxt = _ask(client, sid, "What is my balance?")
+    assert nxt["outcome"] == "auth_required" and "connect you" not in nxt["answer"].lower(), nxt
+
+
+def test_a_plain_greeting_needs_no_llm_call(client, llm):
+    sid = _session(client)
+    before = len(llm.seen)
+    reply = _ask(client, sid, "Hello")
+    assert reply["outcome"] == "smalltalk" and len(llm.seen) == before, reply

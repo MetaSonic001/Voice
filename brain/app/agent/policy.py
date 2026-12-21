@@ -17,9 +17,11 @@ from dataclasses import dataclass
 
 from app.agent import departments
 from app.agent.capabilities import REGISTRY
+
+RESUME = "resume"  # task stack (agent/memory.py): go back to a parked request
 from app.agent.protocol import Header
 from app.services.guard import injection, risk_flags
-from app.services.smalltalk import is_courtesy, is_fragment, is_repeat
+from app.services.smalltalk import is_courtesy, is_fragment, is_plain_greeting, is_repeat
 
 
 @dataclass
@@ -35,8 +37,8 @@ def stays_with_v1(question: str) -> str:
         return "risk"
     if injection(question):
         return "injection"
-    if is_courtesy(question) or is_fragment(question) or is_repeat(question):
-        return "small talk"  # v1 answers these in code with no LLM call: thanks, bye, "hmm", "say that again"
+    if is_courtesy(question) or is_plain_greeting(question) or is_fragment(question) or is_repeat(question):
+        return "small talk"  # v1 answers these in code with no LLM call: thanks, bye, hello, "hmm", "say that again"
     return ""
 
 
@@ -58,6 +60,8 @@ def decide(header: Header, verified: bool, settings) -> Decision:
     name = header.capability
     if not name:
         return Decision("refuse", "no source", dept) if header.cannot else Decision("answer", "", dept)
+    if name == RESUME:  # the engine's own step, not a department's: code asks a parked request's question again
+        return Decision("resume", "caller went back to a parked request", dept)
     cap = REGISTRY.get(name)
     if cap is None:
         return Decision("refuse", f"unknown capability {name}", dept)

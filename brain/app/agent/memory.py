@@ -85,7 +85,11 @@ class AgentMemory:
         lines = [f"Department so far: {self.department}. Turn {self.turn}."]
         if self.ledger:
             lines.append("Earlier turns:\n" + "\n".join(self.ledger[-12:]))
-        waiting = self.open_tasks()
+        waiting = [t for t in self.open_tasks() if t.status != "parked"]
         if waiting:
             lines.append("Not finished: " + "; ".join(f"{t.capability} ({t.status})" for t in waiting[-3:]))
+        parked = [t for t in self.tasks if t.status == "parked"]
+        if parked:  # what it was, never its words (they name the caller's card)
+            lines.append("Parked (code asks again after your answer; @do resume if the caller goes back to it): "
+                         + "; ".join(t.capability for t in parked[-3:]))
         return "\n".join(lines)

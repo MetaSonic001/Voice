@@ -44,7 +44,7 @@ from app.services.turns import Reply, TurnEvent
 def intent_of(dept: str, capability: str, verified_used: bool, passages: int) -> str:
     """v1's intent label for the trace, audit and metrics (a label only: code decided the turn already)."""
     cap = REGISTRY.get(capability)
-    if cap is not None and cap.kind == "action":
+    if (cap is not None and cap.kind == "action") or capability == policy.RESUME:
         return "action"
     if verified_used or (cap is not None and cap.access == "verified"):
         return "personal"
@@ -183,6 +183,8 @@ class _Run:
         self.second_from: int | None = None  # where the second call's sentences start in self.spoken
         self.checker = self._checker()
         self.action: Result | None = None  # an action capability's result: code's lines, the question it left open
+        self.early_count = len(passages)  # passages from the early search; any after these came from a capability
+        self.second_header: dict | None = None  # the second call's header, kept for the record
 
     @property
     def dept(self) -> str:
@@ -295,6 +297,8 @@ class _Run:
         self.checker.lang = self.lang
         if not first:  # the second call only answers: any @do in it is ignored
             ran = self.capability_note.get("name", "capability")
+            self.second_header = {"department": header.department, "cannot": bool(header.cannot),
+                                  "capability": header.capability or None}
             if header.cannot or header.capability:  # no answer in the result (a second @do = "let me check" again,
                 self.mute = True                    # office A2 T3, 21 Dec): code says the refusal line (finish)
                 self.data["refused_because"] = (f"no source after {ran}" if header.cannot
@@ -320,14 +324,22 @@ class _Run:
         dept, intent = self.dept, self.intent
         # the task stack: a request parked earlier is asked again after this answer, unless this turn left a question
         # of its own open (an action's confirmation) or is a security check
-        resume = None if (self.action is not None and self.action.pending) else self.mem.unpark()
+        # "@do resume": the caller went back to it now; else it is asked again after this answer (see below)
+        back = self.mem.unpark() if self.decision.action == "resume" else None
+        resume = None if (back is not None or (self.action is not None and self.action.pending)) else self.mem.unpark()
         answered = [s for s in self.spoken if s]
         second = answered[self.second_from:] if self.second_from is not None else None
         if second == [] and not self.data.get("refused_because"):
             self.data["refused_because"] = "no answer after the result"  # nothing, or only "let me check" (held back)
         bridge_only = self.decision.action == "run" and self.data.get("refused_because") and (
             len(answered) <= 1 or second is not None)
-        if self.action is not None and answered:  # an action: code's lines were said; its question is pending
+        if back is not None:  # code says the parked question word for word and opens it again
+            text = back.question
+            yield TurnEvent("sentence", self.lang, intent, text, speech_text(text, self.lang))
+            await self._reopen(back)
+            answered, reason = [text], None
+            outcome = "confirm" if (back.pending or {}).get("kind") == "action" else "clarify"
+        elif self.action is not None and answered:  # an action: code's lines were said; its question is pending
             outcome, reason = self.action.outcome or "answered", None
         elif not answered or bridge_only or self.decision.action == "refuse":
             reason = (self.data.get("refused_because") or (self.decision.reason if self.decision.action == "refuse" else "")
@@ -345,11 +357,7 @@ class _Run:
             for text in (phrase("core.resume", self.lang), resume.question):
                 yield TurnEvent("sentence", self.lang, intent, text, speech_text(text, self.lang))
                 answered.append(text)
-            traces = self.agent.traces
-            if traces and self.t.session_id:
-                again = {**resume.pending, "at": datetime.now().astimezone().isoformat()}
-                await asyncio.to_thread(traces.set_pending, self.t.session_id, again)
-            self.data["vaani_resumed"] = str((resume.pending or {}).get("kind"))
+            await self._reopen(resume)
         elif resume is not None:  # this turn asked something itself: the parked request waits one more turn
             self.mem.tasks.append(resume)
         self.mem.department, self.mem.language = dept, self.lang
@@ -362,6 +370,14 @@ class _Run:
         yield TurnEvent("done", self.lang, intent, reply=Reply(
             self.t.tid, self.t.session_id, outcome, intent, self.lang, full, speech_text(full, self.lang),
             reason=reason, citations=citations))
+
+    async def _reopen(self, task) -> None:
+        """A parked request's question is open again (v1's pending holder, a fresh timer): the caller's yes runs it."""
+        traces = self.agent.traces
+        if traces and self.t.session_id and task.pending:
+            again = {**task.pending, "at": datetime.now().astimezone().isoformat()}
+            await asyncio.to_thread(traces.set_pending, self.t.session_id, again)
+        self.data["vaani_resumed"] = str((task.pending or {}).get("kind"))
 
     async def _offer_person(self, dept: str, reason: str) -> None:
         """The refusal line offers a colleague: a "yes" next turn transfers, in code (v1's pending offer)."""
@@ -378,9 +394,28 @@ class _Run:
                 "capability": self.capability_note or (self.header.capability or None),
                 "decision": self.decision.action, "decision_reason": self.decision.reason, "outcome": outcome,
                 "slots_used": sorted(set(self.checker.used)), "dropped": self.checker.dropped,
-                "passages": len(self.passages), "language": self.lang, "turn": self.mem.turn}
+                "passages": len(self.passages), "language": self.lang, "turn": self.mem.turn,
+                # what the model was given and what a second call wrote, so a refusal can be explained from the record
+                # (office A2 T4, 21 Dec: the FD senior rate was refused after a search and nothing showed why)
+                "passages_seen": passages_seen(self.passages, self.early_count, self.t.question),
+                "second_header": self.second_header}
 
 
 def _usage(meta: dict) -> dict:
-    return {k: meta.get(k) for k in ("model", "ttft_ms", "latency_ms", "prompt_tokens", "cache_read_tokens",
-                                      "completion_tokens", "hedged", "hedge_winner") if meta.get(k) is not None}
+    return {k: meta.get(k) for k in ("model", "api", "ttft_ms", "latency_ms", "prompt_tokens", "cache_read_tokens",
+                                      "cache_write_tokens", "completion_tokens", "hedged", "hedge_winner")
+            if meta.get(k) is not None}
+
+
+def passages_seen(passages: list[Hit], early: int, question: str) -> list[dict]:
+    """Each passage the model read: where it came from (the early search or a capability), its document and section,
+    its search score, and the note code added under it (deposits: the rate row for the tenure asked). No caller data:
+    passages are the bank's own documents."""
+    seen = []
+    for i, h in enumerate(passages):
+        note = departments.passage_notes(question, h.text) if question else ""
+        seen.append({"from": "early" if i < early else "search", "doc": (h.document_title or "")[:60],
+                     "section": (h.section_path or "")[:80],
+                     "score": round(h.dense_score, 3) if isinstance(h.dense_score, (int, float)) else None,
+                     "note": note[:160]})
+    return seen

@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     llm_fallback: str = ""  # JSON map {"primary model": "fallback model"}; only models that passed the smoke set (PHASE-4-PLAN §7.3)
     aws_region: str = "ap-south-1"  # Bedrock and S3; credentials come from the standard AWS chain
     aws_bearer_token_bedrock: SecretStr = SecretStr("")  # Bedrock API key (laptop / POC); empty = the AWS chain (IAM role on AWS). Never printed
+    # Bedrock streamed replies: "responses" = the Responses API with a cache breakpoint after the system message (the
+    # only way GPT-5.6 reuses a shared prefix across turns; falls back to Converse by itself if refused) | "converse"
+    bedrock_stream_api: str = "responses"
+    bedrock_cache_mode: str = "implicit"  # implicit = also reuse a turn's first call in its second | explicit = system only
     # How long the model thinks before it answers, per step: none | low | medium | high (GPT-5.6 Luna on Bedrock also
     # xhigh, max; its own default is medium; Groq's gpt-oss takes low / medium / high, "none" is sent as low). "low" is
     # what every eval so far ran with. "" = send nothing (the model's default). Compare levels on /calls (each call's Speed & cost tab).

@@ -34,6 +34,7 @@ Cost: about ₹32,000 a month before GST, ₹37,800 with it (Google Sheet "AU vo
 | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` | `arn:aws:s3:::<bucket>/brain/*` | KB files, encrypted recordings, call records |
 | `s3:ListBucket` (prefix `brain/`) | `arn:aws:s3:::<bucket>` | Delete by prefix (retention, deleting a call) |
 | `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream` | the inference profile `in.openai.gpt-5.6-luna` and the Luna foundation model behind it (Mumbai and Hyderabad) | The LLM |
+| `bedrock:InvokeModel` | the account's default project, `arn:aws:bedrock:<region>:<account-id>:project/default` | Streamed replies through the Responses API (prompt cache across turns; GPT-5.6 Luna model card). Without it the brain falls back to Converse by itself and logs it |
 | `secretsmanager:GetSecretValue` | `au/brain` | Secrets at pod start (CSI driver, as the pod) |
 | `kms:Decrypt`, `kms:GenerateDataKey` | the bucket's / secret's key | Only if they use a customer-managed KMS key |
 

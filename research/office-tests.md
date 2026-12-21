@@ -19,7 +19,17 @@ conversations, capped). Paste outputs back into the chat.
 | A2 again | 21 Dec | T2 (RD rate) refused by Vaani with the colleague offer: right, the RD rate is not in the KB (SQL check). T3-T6 went to v1: the pending colleague offer sent every later turn to v1 (fixed). v1 also refused the 2-year senior FD | — |
 | A2 third | 21 Dec | All turns on Vaani. 2-year senior FD 7.50% (right row; code now names the row, agent/tenure.py). Home loan documents: a second "let me check" counted as an answer (fixed: held back, refusal). Search missed 350 ms on 4 turns and PII took 1.4 s: CPU contention on the laptop; own-data turns no longer wait for search | — |
 
-## Next: departments (ADR 0041, 21 Dec): A1 and A2 again, then B2
+| A1 departments | 21 Dec | 7/7; first token 0.6–1.2 s | — |
+| A2 departments | 21 Dec | Cache: **0 on every turn's first call** (fixed 22 Dec: Responses API). "Hello" took an LLM call; after a colleague offer, "What is my account balance?" got the offer again; the 2-year senior FD refused (A1 said 7.60%) with no record of why; the side question's answer asked a question of its own, so the block wasn't re-asked (by design). All fixed or recorded 22 Dec | — |
+
+## Next: A2 again (22 Dec fixes)
+
+| Id | What | Cost | Command (Vaani folder) |
+|---|---|---|---|
+| **A2 v2** | The same call. Check: every line says `Bedrock route: responses`; "cached" above 0 on the first call from turn 2; T1 "Hello" no LLM call; T5 balance asks for the keypad code (not the colleague offer); a refused turn prints the passages it saw; after the lounge side question, the block is asked again, then "no" | about 12 LLM calls | `Get-Content research\scripts\vaani_probe.py \| docker compose exec -T brain python -` |
+| If the route says `converse` | The Responses API was refused: `docker compose logs brain \| Select-String "Responses API refused"` shows why | free | — |
+
+## Earlier: departments (ADR 0041, 21 Dec): A1 and A2 again, then B2
 
 The departments are now deposits, cards, loans, digital, investments and general (no more products / accounts), and
 cards can block, unblock and switch channels (confirmed in code). The format changed, so the model must be checked

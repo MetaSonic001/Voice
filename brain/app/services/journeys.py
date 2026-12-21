@@ -19,7 +19,7 @@ from app.services.audit import mask_number
 from app.services.capabilities import RunContext
 from app.services.content import current
 from app.services.flows import Engine, FlowError, needs_verification
-from app.services.says import topics_named
+from app.services.says import new_request, topics_named
 from app.services.state import CallState
 from app.services.confirm import block_preference, read_reply
 from app.services.content import Setting, Table
@@ -148,6 +148,7 @@ _ORDINALS = ((0, r"\b(first|1st|pehla|pehli|pahla|pahli|pehle wal[aei])\b|पह
 
 # Topics that belong to a fraud follow-up ("will the money come back to my card?", "is there a charge for the new card?")
 _FRAUD_TOPICS = {"credit_card", "debit_card", "transactions", "charges"}
+_CARD_TOPICS = ("credit_card", "debit_card", "charges")
 
 
 def _other_topic(raw: str) -> bool:
@@ -250,6 +251,11 @@ class Journeys:
                 said = "fraud_context" if _REPEAT_ASKED.search(raw) else "fraud_side_q"  # "do I need to explain it all again?"
                 return Step([j(said, lang), j(again, lang)], "confirm", pending=p)
             if len(raw.split()) > 6:  # a new question, not "which card?": answer it instead
+                return None
+            # A short question about something else ("What is my account balance?", "What's the FD rate?") is a new
+            # request too, not a question about the offer (office A2, 21 Dec: the colleague offer was said again
+            # instead of the balance). Card words and charges belong to a card confirmation ("will I get a new card?").
+            if new_request(raw, keep=_CARD_TOPICS if kind == "action" else (), general=True):
                 return None
             if kind == "handoff":
                 dept = p["department"]

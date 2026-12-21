@@ -51,6 +51,13 @@ def show(n: int, question: str, reply: dict) -> None:
         print(f"    dept {v.get('department')}, capability {v.get('capability')}, slots {v.get('slots_used')}, "
               f"dropped {v.get('dropped')}")
     print(f"    said: {reply['answer'][:220]}")
+    apis = {x.get("api") for x in llm if x.get("api")}
+    if apis:
+        print(f"    Bedrock route: {', '.join(sorted(apis))}")
+    if v and (reply["outcome"] == "refused" or v.get("second_header")):  # why a refusal happened, from the record
+        print(f"    second call header: {v.get('second_header')}")
+        for p in v.get("passages_seen") or []:
+            print(f"      [{p['from']}] {p['doc']} > {p['section']} (score {p['score']}) {p['note']}")
 
 
 def main() -> None:
@@ -73,7 +80,7 @@ def main() -> None:
             reply = call("POST", "/ask", {"question": digits[0], "session_id": sid})  # "which card?": read in code
             show(n, f"(card {digits[0]})", reply)
         if reply["outcome"] == "confirm" and "block" in q:  # the task stack: a side question, then the block again
-            side = call("POST", "/ask", {"question": "Before that, what is the savings account interest rate?",
+            side = call("POST", "/ask", {"question": "Before that, do your credit cards come with airport lounge access?",
                                          "session_id": sid})
             show(n, "(side question while the block waits)", side)
             print(f"    block asked again after the answer: {'back to your earlier request' in side['answer']}")

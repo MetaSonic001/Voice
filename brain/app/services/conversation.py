@@ -59,7 +59,8 @@ from app.services.registry import task_for
 from app.services.retrieval import Retriever, _ms, family_variants
 from app.services.sentences import SentenceSplitter
 from app.services import agenda
-from app.services.smalltalk import REPLIES as SMALLTALK, is_courtesy, is_fragment, is_goodbye, is_repeat, reply_for
+from app.services.smalltalk import (REPLIES as SMALLTALK, is_courtesy, is_fragment, is_goodbye, is_plain_greeting,
+                                    is_repeat, reply_for)
 from app.services.state import CallState, StateStore
 from app.services.store import TraceStore
 from app.services.understanding import repair
@@ -762,7 +763,7 @@ class Conversation:
         if not history and session_id:
             chosen = ((await asyncio.to_thread(self.traces.session, session_id)) or {}).get("language") or "en"
         lang0 = (history[-1]["language"] if history else None) or reply_language(raw, None, chosen)
-        if is_courtesy(raw):  # "thanks", "धन्यवाद", "bye": a short reply in code, no LLM call
+        if is_courtesy(raw) or is_plain_greeting(raw):  # "thanks", "धन्यवाद", "bye", "hello": a short reply in code, no LLM
             data["courtesy"] = True
             u = Understanding(lang0 if lang0 in LANGUAGE_INSTRUCTIONS else "en", "smalltalk", question, "")
             yield TurnEvent("understood", u.language, "smalltalk")

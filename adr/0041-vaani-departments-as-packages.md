@@ -115,7 +115,9 @@ The first version of this ADR said "past ~8 departments". That was a guess made 
 triggers that can be measured.
 
 **Today: every enabled playbook is in the system message.** Reasons:
-- it is small (table above) and cached, so it costs little time after the first call;
+- it is small (table above) and cached, so it costs little time after the first call (on Bedrock only through the
+  Responses API with a breakpoint, 22 Dec: ConverseStream never reused it across turns, see
+  research/architecture-explained.md §6.2);
 - on a topic switch (deposits -> cards) the model already has the new department's rules. With only the current
   playbook, a switch turn would either answer without the new rules or need a second LLM call with them (about half a
   second more), and bank callers switch topics often;

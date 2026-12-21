@@ -97,7 +97,7 @@ agent/turn.py (Vaani)
   5. Verified caller? → read their holdings once (an index of slot names, no values)
   6. Wait up to 350 ms for the early search (0 ms if the question is about their own balance or transactions)
   7. ONE streamed LLM call:
-        system message (cached, the same for every caller): persona, rules, output format, department list,
+        system message (the same for every caller; cached through the Responses API, §6.2): persona, rules, format, department list,
                        capability list, every enabled department's playbook
         user message (this turn): call memory, verified or not, holdings index, passages, last 4 turns, the words
      The answer starts with a short text header, then the words:
@@ -325,15 +325,38 @@ estimated at 4.4 characters each, calibrated on Groq's cached count of 3,072):
 Without passages it is about 80–200 tokens. The second call (only after a read capability) adds the first answer's
 header and what the capability found.
 
-### 6.2 Caching
+### 6.2 Caching (corrected 22 Dec)
 
-- Caching is a **prefix** match: the system message comes first and is identical for everyone, so it is cached after
-  the first call. A test checks it is byte-identical across callers, languages and turns.
-- The cache is shared by **all callers**, not kept per call. OpenAI's docs: at least 1,024 tokens, cached for about
-  30 minutes ([OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)). Bedrock's
-  behaviour for GPT-5.6 is measured in the office A2 run ("cached" column).
-- Until 21 Dec, Speed & cost on `/calls` didn't count Vaani's calls, so Vaani turns showed no tokens and no cache
-  share. Fixed.
+**What this section said before, and why it was wrong.** It said the system message "is cached after the first call",
+as on OpenAI's own API. That was never checked against Bedrock. Office A2, 21 Dec, measured it:
+
+| Call | Cached tokens |
+|---|---|
+| First LLM call of every turn | **0**, every turn |
+| Second call within a turn | ~4,300–5,400 (nearly all of the first call's prompt) |
+
+Bedrock's page for GPT-5.6 explains it: in the automatic (implicit) mode, "a request reads the cache only if it
+starts with an entire earlier request". A turn's second call starts with the whole first call, so it hits. The next
+turn shares only the system message with the last request, so it never does. Reusing a shared part needs an
+**explicit breakpoint**, and for GPT-5.6 Luna the model card says explicit caching is "Responses API only": not
+Converse (what we used), not InvokeModel, not Chat Completions.
+([Bedrock prompt caching](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html), the GPT-5.6 Luna
+model card.)
+
+**What is built (22 Dec):** streamed replies go through Bedrock's Responses API (`BEDROCK_STREAM_API=responses`, the
+default), same service, region, `in.` profile and key or IAM role, with a breakpoint right after the system message:
+- `BEDROCK_CACHE_MODE=implicit` (default): the system message is reused across turns and callers, and a turn's second
+  call still reuses its first (Bedrock's automatic breakpoint on the latest message);
+- `explicit`: only the system message is cached; the caller's masked words never are (a privacy option);
+- `store` is false: the API keeps nothing;
+- if Bedrock refuses the Responses request (400/403/404, before any word), the brain logs it once and streams through
+  Converse from then on, so a call never fails because of this. `BEDROCK_STREAM_API=converse` forces the old route.
+
+Prices (model card, India profile, per million tokens): input $0.22, cache write $0.275 (1.25×), cache read $0.022
+(a tenth), output $1.32. A cached prefix lasts at least 30 minutes and is shared by all callers that reach the same
+server. Expected after the fix: the first call of turn 2 onwards shows ~3,000 cached tokens. Not yet measured.
+- A test checks the system message is byte-identical across callers, languages and turns.
+- Speed & cost on `/calls` counts Vaani's calls (since 21 Dec) and which route each used (`api`).
 
 ### 6.3 Should only the current department's playbook be sent ("two-tier")?
 
@@ -342,7 +365,7 @@ department's playbook (~200–500 tokens), swapped when the caller changes topic
 
 | Argument heard | Correct? | Why |
 |---|---|---|
-| "All six together costs nothing extra after turn 1 because of caching" | Mostly | Cached tokens are fast and cheap; the first call of each ~30 minutes pays for all of them |
+| "All six together costs nothing extra after turn 1 because of caching" | Mostly, **once the Responses route is live** | Cached tokens are fast and a tenth of the price; on Converse they were never reused across turns (§6.2) |
 | "All six together means a topic switch is handled in one pass" | **Yes, and it is the main reason** | With only one playbook, a switch turn either answers without the new rules or needs a second LLM call (about half a second) |
 | "Two-tier would lose the cache on every topic switch" | **No** | The cache is shared across callers: each department's version would stay cached while calls keep coming |
 | "Two-tier loses cross-department rules on the switch turn" | Partly | Lost card → fraud is caught in code anyway; "no investment advice" would be missed on the switch turn |
@@ -426,8 +449,8 @@ what a human agent does.
 | Before | After |
 |---|---|
 | Assumed | A test checks the system message is identical for every caller and turn (so it can be cached) |
-| Speed & cost didn't count Vaani's calls at all | It does: tokens, cached tokens, hedged copies |
-| — | The real Bedrock share is measured in office A2 ("cached" column, from turn 2) |
+| Speed & cost didn't count Vaani's calls at all | It does: tokens, cached tokens, hedged copies, the route used |
+| Office A2, 21 Dec: **0 cached on every turn's first call** (Converse can't reuse a shared part for GPT-5.6) | 22 Dec: the Responses API with a breakpoint after the system message (§6.2); to be measured in the next A2 |
 
 ---
 

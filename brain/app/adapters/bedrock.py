@@ -10,6 +10,19 @@ profiles, `in.openai.gpt-5.6-luna` / `in.openai.gpt-5.6-terra`, Mumbai + Hyderab
   `additionalModelRequestFields` for OpenAI models. Cached prompt tokens (`cacheReadInputTokens`) are kept in `meta`.
 Stateless on purpose: our own Postgres holds the conversation (docs/adr/0026-stateless-llm-calls.md).
 
+Streamed replies through the Responses API (22 Dec 2026, `BEDROCK_STREAM_API=responses`). Office A2, 21 Dec: the first
+call of every turn had 0 cached tokens. Bedrock's GPT-5.6 page: in its automatic (implicit) mode "a request reads the
+cache only if it starts with an entire earlier request", and reusing a shared part (our ~3,100-token system message)
+needs an explicit breakpoint, which for GPT-5.6 Luna is "Responses API only" (the model card); Converse and InvokeModel
+can't set one. So `stream` posts to `https://bedrock-runtime.<region>.amazonaws.com/openai/v1/responses` (same service,
+region, `in.` profile and key or IAM role as Converse), with a breakpoint after the system message, and turns its
+server-sent events into the same event shapes as ConverseStream, so the hedging, the reader and the metrics are shared.
+`store` is false (nothing kept by the API). `BEDROCK_CACHE_MODE`: "implicit" (default) = the system message's
+breakpoint plus Bedrock's automatic one on the latest message (a turn's second call still reuses its first); "explicit"
+= only the system message is cached, never the caller's (masked) words. If Bedrock refuses the Responses request
+(400/403/404, before any word), this process logs it once and uses ConverseStream from then on: a call never fails
+because of this route. `json` (the forced tool call) always uses Converse.
+
 Hedged requests (18 Dec 2026). Most of a slow reply is Bedrock's wait before the first word: 0.7-2 s usually, 4-9 s at
 times, for the very same request (office laptop: Bedrock's own latencyMs within 50-600 ms of ours, no retries, writing a
 steady ~350 tokens/s). So both calls are streamed, and if no word has come `hedge_after_s` after sending, the same request
@@ -20,12 +33,13 @@ streaming from then on (the whole reply, hedged on time instead: `hedge_after_s`
 """
 
 import asyncio
+import hashlib
 import json as jsonlib
 import logging
 import os
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 
 from app.adapters.llm import LLMError
 
@@ -55,6 +69,64 @@ def _split(messages: list[dict]) -> tuple[list[dict], list[dict]]:
     system = [{"text": m["content"]} for m in messages if m["role"] == "system"]
     convo = [{"role": m["role"], "content": [{"text": m["content"]}]} for m in messages if m["role"] != "system"]
     return system, convo
+
+
+class ResponsesRefused(Exception):
+    """Bedrock refused a Responses API request outright (bad request, no permission, not found): use Converse."""
+
+
+_RETRY_STATUS = (429, 500, 502, 503, 504)
+
+
+def responses_body(model: str, messages: list[dict], max_tokens: int | None, effort: str | None,
+                   cache_mode: str = "implicit") -> dict:
+    """The Responses API request: the system message first with an explicit cache breakpoint after it, then the turn."""
+    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+    items: list[dict] = []
+    if system:
+        items.append({"type": "message", "role": "developer", "content": [
+            {"type": "input_text", "text": system, "prompt_cache_breakpoint": {"mode": "explicit"}}]})
+    for m in messages:
+        if m["role"] == "system":
+            continue
+        kind = "output_text" if m["role"] == "assistant" else "input_text"
+        items.append({"type": "message", "role": m["role"], "content": [{"type": kind, "text": m["content"]}]})
+    body: dict = {"model": model, "input": items, "stream": True, "store": False,
+                  "prompt_cache_options": {"mode": "explicit" if cache_mode == "explicit" else "implicit"}}
+    if system:  # the same key for the same instructions: requests that share them can land on the same cache
+        body["prompt_cache_key"] = "au-voice-" + hashlib.sha256(system.encode()).hexdigest()[:16]
+    if max_tokens:
+        body["max_output_tokens"] = max_tokens
+    if effort:
+        body["reasoning"] = {"effort": effort}
+    return body
+
+
+def responses_events(lines) -> "Iterator[dict]":
+    """Server-sent events of a streamed Responses reply -> ConverseStream-shaped events (text deltas, then usage)."""
+    for line in lines:
+        if not line or not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if not data or data == "[DONE]":
+            continue
+        event = jsonlib.loads(data)
+        kind = event.get("type", "")
+        if kind == "response.output_text.delta" and event.get("delta"):
+            yield {"contentBlockDelta": {"delta": {"text": event["delta"]}}}
+        elif kind == "response.completed":
+            usage = (event.get("response") or {}).get("usage") or {}
+            details = usage.get("input_tokens_details") or {}
+            cached, written = int(details.get("cached_tokens") or 0), int(details.get("cache_write_tokens") or 0)
+            # Responses' input_tokens includes the cache reads and writes; Converse reports them apart (see _all_input)
+            yield {"metadata": {"usage": {"inputTokens": max(0, int(usage.get("input_tokens") or 0) - cached - written),
+                                          "outputTokens": int(usage.get("output_tokens") or 0),
+                                          "cacheReadInputTokens": cached, "cacheWriteInputTokens": written}}}
+        elif kind in ("response.failed", "response.incomplete", "error"):
+            detail = (event.get("response") or {}).get("error") or event.get("error") or event.get("message") or kind
+            if kind == "response.incomplete":  # e.g. max_output_tokens reached: what was written stands
+                continue
+            raise LLMError(f"Bedrock Responses stream: {str(detail)[:200]}")
 
 
 def _rejects(error: Exception, field: str) -> bool:
@@ -116,7 +188,14 @@ class BedrockLLM:
         return response
 
     def __init__(self, region: str, timeout_s: float = 20.0, client=None, api_key: str = "", reasoning_effort: str = "low",
-                 idle_reset_s: float = 50.0, hedge_after_s: float = 0.0):
+                 idle_reset_s: float = 50.0, hedge_after_s: float = 0.0, stream_api: str = "converse",
+                 cache_mode: str = "implicit", http=None):
+        self.region, self.timeout_s, self._api_key = region, timeout_s, api_key
+        self.stream_api = "responses" if (stream_api or "").strip().lower() == "responses" else "converse"
+        self.cache_mode = (cache_mode or "implicit").strip().lower()
+        self._http = http  # an httpx.Client for the Responses API (made on first use; tests pass a fake transport)
+        self._http_injected = http is not None
+        self._credentials = None  # the AWS chain's credentials, for signing when there is no API key
         self.reasoning_effort = (reasoning_effort or "").strip().lower()
         self.hedge_after_s = max(0.0, hedge_after_s)  # 0 = never send a second copy (see "Hedged requests" above)
         self._no_stream_json: set[str] = set()  # models whose streamed tool input did not parse: read whole instead
@@ -150,6 +229,10 @@ class BedrockLLM:
                     session.close()  # urllib3 pools cleared; the next request connects again
                 else:
                     reset = False
+                if self._http is not None and self._http_owned:  # the Responses client's pool too
+                    self._http.close()
+                    self._http = None
+                    reset = True
             self._in_flight += 1
         return reset
 
@@ -188,7 +271,27 @@ class BedrockLLM:
 
         def worker() -> None:
             try:
-                response = self._call(self._client.converse_stream, model, max_tokens, effort, **request)
+                if request.get("_responses") is not None and self.stream_api == "responses":
+                    try:
+                        stream = self._responses_stream(request["_responses"], a)
+                    except ResponsesRefused as e:
+                        if self.stream_api == "responses":
+                            self.stream_api = "converse"
+                            logger.warning("bedrock Responses API refused: streaming through Converse from now on",
+                                           extra={"data": {"model": model, "error": str(e)[:300]}})
+                        stream = None
+                    if stream is not None:
+                        a.stream = stream
+                        if a.stop.is_set():  # the other copy won while this one waited for Bedrock
+                            a.halt()
+                            return
+                        for event in stream.events:
+                            if a.stop.is_set():
+                                break
+                            put((a.n, "event", event))
+                        return
+                converse = {k: v for k, v in request.items() if k != "_responses"}
+                response = self._call(self._client.converse_stream, model, max_tokens, effort, **converse)
                 a.adapter_retries = response.get("_adapter_retries", 0)
                 a.sdk_retries = response.get("ResponseMetadata", {}).get("RetryAttempts", 0)
                 a.stream = response["stream"]
@@ -208,6 +311,55 @@ class BedrockLLM:
                 put((a.n, "end", None))
 
         threading.Thread(target=worker, daemon=True, name="bedrock-stream").start()
+
+    # ── the Responses API (streamed replies, explicit cache breakpoint) ──
+
+    @property
+    def _http_owned(self) -> bool:
+        return not getattr(self, "_http_injected", False)
+
+    def _client_http(self):
+        if self._http is None:
+            import httpx
+
+            self._http = httpx.Client(timeout=httpx.Timeout(self.timeout_s, connect=5.0))
+        return self._http
+
+    def _headers(self, url: str, data: bytes) -> dict:
+        headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+            return headers
+        from botocore.auth import SigV4Auth  # an IAM role (EKS): signed like any Bedrock call
+        from botocore.awsrequest import AWSRequest
+
+        if self._credentials is None:
+            import boto3
+
+            self._credentials = boto3.Session().get_credentials()
+        request = AWSRequest(method="POST", url=url, data=data, headers=headers)
+        SigV4Auth(self._credentials.get_frozen_credentials(), "bedrock", self.region).add_auth(request)
+        return dict(request.headers)
+
+    def _responses_stream(self, body: dict, a: "_Attempt") -> "_ResponsesStream":
+        """Open one streamed Responses request. Retries 429/5xx twice before any word; ResponsesRefused on 400/403/404."""
+        url = f"https://bedrock-runtime.{self.region}.amazonaws.com/openai/v1/responses"
+        data = jsonlib.dumps(body).encode()
+        for attempt in range(3):
+            cm = self._client_http().stream("POST", url, content=data, headers=self._headers(url, data))
+            response = cm.__enter__()
+            if response.status_code < 400:
+                a.adapter_retries = attempt
+                return _ResponsesStream(cm, response)
+            text = response.read().decode(errors="replace")[:300]
+            cm.__exit__(None, None, None)
+            if response.status_code in _RETRY_STATUS and attempt < 2 and not a.stop.is_set():
+                time.sleep(0.3 * (attempt + 1))
+                continue
+            if response.status_code in (400, 403, 404, 422):
+                raise ResponsesRefused(f"{response.status_code}: {text}")
+            raise LLMError(f"Bedrock Responses API {response.status_code}: {text}")
+        raise LLMError("Bedrock Responses API: no answer after retries")
 
     async def _race(self, model: str, max_tokens: int | None, effort: str | None, meta: dict,
                     request: dict) -> AsyncIterator[dict]:
@@ -368,7 +520,11 @@ class BedrockLLM:
         start = time.perf_counter()
         meta.update(model=model, ttft_ms=None, prompt_tokens=0, completion_tokens=0, cache_read_tokens=0, retries=0,
                     effort=self._effort_sent(model, effort))
-        events = self._race(model, max_tokens, effort, meta, dict(system=system, messages=convo))
+        request: dict = dict(system=system, messages=convo)
+        if self.stream_api == "responses" and "openai." in model:  # the explicit cache breakpoint (see the top)
+            request["_responses"] = responses_body(model, messages, max_tokens, self._effort_sent(model, effort),
+                                                   self.cache_mode)
+        events = self._race(model, max_tokens, effort, meta, request)
         try:
             async for event in events:
                 if "contentBlockDelta" in event:
@@ -382,6 +538,7 @@ class BedrockLLM:
                     meta["prompt_tokens"] = _all_input(usage)
                     meta["completion_tokens"] = usage.get("outputTokens", 0)
                     meta["cache_read_tokens"] = usage.get("cacheReadInputTokens", 0)
+                    meta["cache_write_tokens"] = usage.get("cacheWriteInputTokens", 0)
                     if meta.get("hedged"):
                         meta["hedge_prompt_tokens"] = meta["prompt_tokens"]
         except LLMError:
@@ -391,9 +548,24 @@ class BedrockLLM:
         finally:
             await events.aclose()  # consumer stopped early (e.g. caller interrupted): every copy is closed
             meta["latency_ms"] = round((time.perf_counter() - start) * 1000)
+            meta["api"] = self.stream_api if "_responses" in request else "converse"
 
     async def close(self) -> None:
         pass
+
+
+class _ResponsesStream:
+    """An open Responses reply: its events (ConverseStream-shaped) and a close() that ends the connection."""
+
+    def __init__(self, cm, response):
+        self._cm, self._response = cm, response
+        self.events = responses_events(response.iter_lines())
+
+    def close(self) -> None:
+        try:
+            self._cm.__exit__(None, None, None)
+        except Exception:  # noqa: BLE001 - already closed
+            pass
 
 
 def _all_input(usage: dict) -> int:

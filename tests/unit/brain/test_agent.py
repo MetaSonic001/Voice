@@ -377,3 +377,23 @@ def test_the_turn_adopts_the_search_and_pii_check_started_during_the_end_of_turn
         other.cancel()
 
     asyncio.run(run())
+
+
+
+def test_resume_is_the_engines_own_step_and_parked_requests_show_without_their_words():
+    from app.agent import policy
+    from app.agent.protocol import Header
+
+    d = policy.decide(Header(department="deposits", capability="resume"), True, Settings())
+    assert d.action == "resume" and d.department == "deposits"
+    m = AgentMemory(turn=2)
+    m.park("cards request", {"kind": "action"}, "Shall I block your debit card ending 4455?")
+    assert "Parked" in m.view() and "4455" not in m.view()
+
+
+@pytest.mark.parametrize("words,greeting", [("Hello", True), ("hi there", True), ("namaste ji", True),
+                                            ("Hi, FD rate?", False), ("hello what is the fd rate", False)])
+def test_only_a_plain_greeting_stays_with_code(words, greeting):
+    from app.agent import policy
+
+    assert (policy.stays_with_v1(words) == "small talk") is greeting

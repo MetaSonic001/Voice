@@ -1,0 +1,115 @@
+"""Streamed replies through Bedrock's Responses API (adapters/bedrock.py, 22 Dec 2026). Office A2, 21 Dec: the first call
+of every turn had 0 cached tokens on ConverseStream; for GPT-5.6 a shared prefix is reused only with an explicit
+breakpoint, which only the Responses API accepts. Bedrock is faked with httpx's MockTransport: no network, no cost."""
+
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from app.adapters.bedrock import BedrockLLM, responses_body, responses_events
+
+pytestmark = [pytest.mark.unit, pytest.mark.brain]
+
+MODEL = "in.openai.gpt-5.6-luna"
+MESSAGES = [{"role": "system", "content": "You are Vaani."}, {"role": "user", "content": "FD rate?"},
+            {"role": "assistant", "content": "@dept deposits\n@do kb_search"}, {"role": "user", "content": "Result: 7.6%"}]
+
+
+def sse(*events: dict) -> bytes:
+    return b"".join(b"data: " + json.dumps(e).encode() + b"\n\n" for e in events)
+
+
+REPLY = sse({"type": "response.created", "response": {}},
+            {"type": "response.output_text.delta", "delta": "The rate "},
+            {"type": "response.output_text.delta", "delta": "is 7.60%."},
+            {"type": "response.completed", "response": {"usage": {
+                "input_tokens": 3400, "output_tokens": 20,
+                "input_tokens_details": {"cached_tokens": 3072, "cache_write_tokens": 0}}}})
+
+
+class Converse:
+    def __init__(self):
+        self.calls = 0
+
+    def converse_stream(self, **kw):
+        self.calls += 1
+        return {"stream": iter([{"contentBlockDelta": {"delta": {"text": "from converse"}}},
+                                {"metadata": {"usage": {"inputTokens": 3000, "outputTokens": 3}}}])}
+
+
+def llm(handler, converse=None, **kw) -> BedrockLLM:
+    return BedrockLLM("ap-south-1", client=converse or Converse(), api_key="test-key", stream_api="responses",
+                      http=httpx.Client(transport=httpx.MockTransport(handler)), **kw)
+
+
+async def _read(model: BedrockLLM, messages=MESSAGES) -> tuple[str, dict]:
+    meta: dict = {}
+    text = "".join([t async for t in model.stream(MODEL, messages, meta, effort="low")])
+    return text, meta
+
+
+def test_the_system_message_carries_the_cache_breakpoint_and_nothing_is_stored():
+    body = responses_body(MODEL, MESSAGES, 200, "low")
+    first = body["input"][0]
+    assert first["role"] == "developer" and first["content"][0]["prompt_cache_breakpoint"] == {"mode": "explicit"}
+    assert [m["role"] for m in body["input"]] == ["developer", "user", "assistant", "user"]
+    assert body["input"][2]["content"][0]["type"] == "output_text"
+    assert body["store"] is False and body["stream"] is True and body["reasoning"] == {"effort": "low"}
+    assert body["prompt_cache_options"] == {"mode": "implicit"} and body["max_output_tokens"] == 200
+    other = responses_body(MODEL, [MESSAGES[0], {"role": "user", "content": "something else"}], None, None)
+    assert other["prompt_cache_key"] == body["prompt_cache_key"]  # same instructions, same key
+    assert responses_body(MODEL, MESSAGES, None, None, "explicit")["prompt_cache_options"] == {"mode": "explicit"}
+
+
+def test_events_become_text_and_usage_with_the_cache_split_out():
+    events = list(responses_events(REPLY.decode().splitlines()))
+    assert [e["contentBlockDelta"]["delta"]["text"] for e in events[:2]] == ["The rate ", "is 7.60%."]
+    assert events[2]["metadata"]["usage"] == {"inputTokens": 328, "outputTokens": 20, "cacheReadInputTokens": 3072,
+                                              "cacheWriteInputTokens": 0}
+
+
+def test_a_streamed_reply_reports_its_cached_tokens():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"], seen["auth"] = str(request.url), request.headers.get("authorization")
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, content=REPLY, headers={"content-type": "text/event-stream"})
+
+    text, meta = asyncio.run(_read(llm(handler)))
+    assert text == "The rate is 7.60%."
+    assert seen["url"] == "https://bedrock-runtime.ap-south-1.amazonaws.com/openai/v1/responses"
+    assert seen["auth"] == "Bearer test-key" and seen["body"]["model"] == MODEL
+    assert meta["prompt_tokens"] == 3400 and meta["cache_read_tokens"] == 3072 and meta["api"] == "responses"
+
+
+def test_a_refused_request_falls_back_to_converse_for_good():
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        return httpx.Response(400, json={"message": "unsupported field"})
+
+    converse = Converse()
+    model = llm(handler, converse)
+    text, meta = asyncio.run(_read(model))
+    assert text == "from converse" and model.stream_api == "converse" and meta["api"] == "converse"
+    asyncio.run(_read(model))
+    assert calls["n"] == 1 and converse.calls == 2  # not tried again in this process
+
+
+def test_a_busy_service_is_retried_before_any_word():
+    answers = [httpx.Response(503, text="busy"), httpx.Response(200, content=REPLY)]
+
+    text, meta = asyncio.run(_read(llm(lambda request: answers.pop(0))))
+    assert text == "The rate is 7.60%." and meta["retries"] == 1
+
+
+def test_converse_stays_the_default_when_asked():
+    converse = Converse()
+    model = BedrockLLM("ap-south-1", client=converse, api_key="k", stream_api="converse",
+                       http=httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("no Responses call"))))
+    text, meta = asyncio.run(_read(model))
+    assert text == "from converse" and meta["api"] == "converse"
