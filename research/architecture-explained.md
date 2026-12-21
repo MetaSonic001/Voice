@@ -1,12 +1,38 @@
-# How it works today, how it will work, and what is really new
+# How it works: v1, the plan, and Vaani as built
 
-Written for the tech team's questions (20 Dec 2026). This is the **target** design; what is built so far is in ADR 0040
-and ADR 0041 (not yet built from §2: the task stack across topic switches, the structured rate table, the report of
-which sentences the caller actually heard). Short answer: **most building blocks exist; what changes is who
-decides and how many steps a turn takes.** About 85–90% of the repository stays. The part that decides each turn
-(about 8,000 lines) is rebuilt as about 3,000–4,000 lines, much of it moved from existing code.
+Updated 21 Dec 2026. First written 20 Dec for the tech team's questions, as a **target** design. It now covers three
+things side by side:
 
-## 1. One turn today (v1)
+| Name | What it is | Where |
+|---|---|---|
+| **v1** | The engine that runs today: two LLM calls on most turns, templates and journeys in code | `main` branch, `brain/app/services/` |
+| **The plan (20 Dec)** | The target design written for the tech team (§3, §9) | This document, first version |
+| **Vaani (built)** | The new engine: one LLM call per turn, departments as packages, code-owned policy | `vaani` branch, `brain/app/agent/` and `brain/app/departments/`; ADR 0040 and ADR 0041 |
+
+Vaani is switched on with `AGENT_ENGINE=vaani`. With `AGENT_ENGINE=v1`, nothing of it runs (the kill switch). Even
+with Vaani on, v1 still handles everything Vaani does not own (§2.2), so v1 is not removed: it is the fallback and
+the owner of the risky flows.
+
+**Short answer to "what is it?"**: a **scoped single agent**. One LLM call per turn, which can work as any of six
+departments. Each department is built, tested and switched on or off like a specialist, but it is not a separate LLM
+hop. Code decides what is allowed; the model only understands and phrases. §5 explains why it is this and not a
+multi-agent design.
+
+Contents:
+1. One turn in v1
+2. One turn in Vaani, as built (the full flow)
+3. v1 vs the plan vs what is built, part by part
+4. Departments: what one is, and how to add one
+5. Multi-agent vs scoped single agent (and the "one hat at a time" proposal)
+6. The prompt: what goes in, measured sizes, caching, and when to split it
+7. The review of 21 Dec: four issues, before and after
+8. What is still skipped, and why
+9. The tech team's first questions (20 Dec), with what was built
+10. The Vaani folder (git worktree)
+
+---
+
+## 1. One turn in v1
 
 ```
 Caller speaks → Pipecat (Silero + pre-roll + Sarvam STT, Smart Turn) → brain link → conversation.py
@@ -35,215 +61,476 @@ Why it became like this (not mistakes one by one, a chain):
 Each step was reasonable alone. Together they give three reply engines, a closed list of 37 own-data details (a
 question outside it cannot be answered), and two LLM calls in a row on most product questions.
 
-## 2. One turn in the new design (v2)
+---
+
+## 2. One turn in Vaani, as built
+
+### 2.1 The flow, step by step
 
 ```
-Caller speaks → Pipecat (unchanged)
-   while the caller talks or Smart Turn holds:
-     - early understanding (exists) and, if the search gate says so, an early search (new)
- 1. Fast paths in code (exists, kept): keypad, bare yes/no/number to the open question, greeting, silence
- 2. PII masking of the words (exists)
- 3. ONE LLM call, streamed (replaces calls 1 and 2 on most turns). It gets:
-       [cached] persona, rules, output format, department index, capability list
-       [cached per department] the current department's rules
-       [dynamic] call memory, task stack, open question, the caller's holdings index, early search passages, last turns
-    It returns, as a stream of typed pieces:
-       a) the answer, as text + slots ({fd.2.maturity_date}), and/or
-       b) a capability request (args) with a short bridge line ("Let me check your last five transactions")
- 4. Policy in code (exists partly, made general): verified? consent? people-only? fraud first? task state allows it?
- 5. Capability runs (bank read, search, card action, ticket, handover). The bridge line is being spoken meanwhile.
- 6. If the result needs explaining: a second, smaller call with only that department's rules. Simple results
-    (card blocked) use a fixed line, no second call.
- 7. Render: code fills slots from trusted data; checks (figures, PII, action status) → Pipecat → TTS
- 8. Update the task stack and call memory with what was actually spoken
+Caller speaks
+  │
+  ▼
+Pipecat (unchanged): Silero hears speech, pre-roll keeps the first syllables, Sarvam STT streams the words
+  │
+  │  The caller pauses. If the words are in but the turn is held open (Smart Turn says "not finished", or the
+  │  silence timeout is still running: the "hold"):
+  │    Pipecat sends the words so far to the brain ("prepare")             ← NEW 21 Dec (§7, issue 2)
+  │    the brain starts, on those words:
+  │       - the early search (embedding + pgvector + full-text), if the words could be a product question
+  │       - the PII check (masking names, numbers, etc.)
+  │    no LLM call here (v1 made one; Vaani doesn't need it)
+  │
+  ▼  End of turn. The final words arrive.
+conversation.py (v1's entry point, shared)
+  0. Same words as prepared? → adopt the search and the PII result already running. Different? → start them now.
+  1. v1 fast paths in code: keypad code, a bare yes/no/number to v1's open question → v1 answers, no LLM
+  2. Open question the caller left?
+       - a colleague offer, or a question a Vaani department guards (cards: "Shall I block…?") → Vaani takes it
+       - any other v1 question → v1 takes it
+  │
+  ▼
+agent/turn.py (Vaani)
+  3. Before the model, in code (policy.stays_with_v1): fraud and risk words ("card kho gaya", "OTP share kiya"),
+     instruction-injection attempts, small talk → handed back to v1 (NotMine). Nothing has been said yet.
+  4. Task stack: if the caller left a guarded question with a side question, park it (§7, issue 3)
+  5. Verified caller? → read their holdings once (an index of slot names, no values)
+  6. Wait up to 350 ms for the early search (0 ms if the question is about their own balance or transactions)
+  7. ONE streamed LLM call:
+        system message (cached, the same for every caller): persona, rules, output format, department list,
+                       capability list, every enabled department's playbook
+        user message (this turn): call memory, verified or not, holdings index, passages, last 4 turns, the words
+     The answer starts with a short text header, then the words:
+        @dept cards            which department this is
+        @lang hinglish         reply language (code has the last word: Latin letters are never Hindi)
+        @do card_action {...}  a capability and its arguments (optional)
+        @cannot                "the passages don't answer this" (optional)
+        Your card…             the words to say, with slots like {acct.1.balance} for the caller's own figures
+  │
+  ▼  The header is read as soon as it arrives, before any word is spoken:
+  8. policy.decide (code):
+       department not Vaani's or switched off           → v1 takes the turn (NotMine)
+       no capability                                    → answer (or refuse if @cannot)
+       capability in another department's list          → re-filed to that department (traced)
+       capability switched off / arguments unreadable   → refuse
+       capability says "this belongs to v1"             → v1 (cards: a block because the card is lost → fraud)
+       needs a verified caller and the caller isn't     → keypad security check first
+       otherwise                                         → run
+  9. Words, sentence by sentence, each one checked before it is said:
+       unsafe output, the figure check (every number must be in a passage or the caller's data), slot names valid;
+       code fills each slot from the bank data. A sentence that fails is dropped, never "fixed".
+ 10. If a capability runs:
+       read (transactions, kb_search): "One moment, let me check that." if nothing was said yet; then the
+         capability; then a SECOND, smaller LLM call that reuses the cached prefix and adds the result.
+       action (card_action): the model's words are muted. Code runs v1's card journey: which card? temporary or
+         permanent? then the fixed confirmation line. The caller's "yes" next turn is read by v1's code, which
+         blocks the card (idempotency key), reads it back, writes the audit event and says the reference.
+         No second LLM call.
+ 11. Finish: refusal line if nothing safe was said ("I'm sorry, I don't have the details on that one…"), and a
+     colleague offer; or, if a request was parked, "Now, back to your earlier request." + its question again.
+ 12. Call memory saved: department, language, one ledger line for this turn, open tasks, parked requests.
+  │
+  ▼
+Sentences go to Pipecat one by one → Sarvam TTS → the caller
 ```
 
-## 3. Today vs new, part by part
+### 2.2 Who owns what
 
-| Part | Today | New | Status |
+| Owned by Vaani (one LLM call) | Owned by v1 (unchanged code paths) |
+|---|---|
+| Product questions for deposits, cards, loans, digital banking, investments, general | Fraud and risk: lost or stolen card, unknown payment, shared OTP/PIN (fraud first, in code) |
+| The caller's own balance and transactions (deposits) | Complaints, payments, sales leads, priority banking, handover to people |
+| Card block, unblock and channel controls (v1's card journey does the change) | The keypad code itself, the "yes" to an action's confirmation |
+| Asking for the keypad security check when own data is needed | Small talk, injection attempts |
+| Parking and resuming a guarded question (task stack) | Every turn when `AGENT_ENGINE=v1` |
+
+### 2.3 What decides, in one table
+
+| Decision | Made by | Why not the model |
+|---|---|---|
+| Is this fraud or risk? | Code word lists before the model; a capability's `hands_over` after it | A missed fraud call is the worst outcome; code is predictable and tested |
+| Which department? | The model writes `@dept`; code checks it exists, is on, and owns the capability (else re-files) | The model is good at reading Hinglish; code keeps it inside the rules |
+| Is the caller allowed this? | Code (`policy.decide`): verified, capability switched on | Permissions never depend on wording |
+| Which card, block type, confirmation | Code (v1's card journey) | A bank change needs exact, auditable steps |
+| The figures said | Code fills slots; the figure check drops any number with no source | Answers never invent figures |
+| Reply language | Code (from the caller's letters), the model breaks ties | Groq once answered a Roman-letter question in Devanagari |
+| Wording of the answer | The model | This is what it is good at |
+
+---
+
+## 3. v1 vs the plan vs what is built, part by part
+
+| Part | v1 | The plan (20 Dec) | Built in Vaani (21 Dec) |
 |---|---|---|---|
-| Voice (Pipecat, Silero, pre-roll, Smart Turn, Sarvam, barge-in, keypad) | Works | Same | **Exists** |
-| Fast paths without LLM | smalltalk.py, confirm.py, yes/no reader | Same, tidied | **Exists** |
-| Early work while the caller pauses | Early understanding | + early search with a gate | **Exists**, extended |
-| Filler while waiting | Opener written by call 1, only for KB answers | Bridge line for any capability call | **Exists** (narrow), generalised |
-| Understanding | 57-line form, 37-value detail list, 50 regex fixes | Capability + arguments + dialogue act; no form, no regex patches | **Rewrite** |
-| Answer for product questions | Call 2 after call 1 | Same call when early passages fit | **Changed** |
-| Own-data answers | 148 templates | LLM text + slots; code fills values | **New** (renderer); computations **move** from personal.py |
-| Actions (block card, controls) | journeys.py + flows.py + capabilities.py (3 entries) | Capability registry (~12 entries, schemas) | **Exists partly** (3 → 12) |
-| Policy (verified, consent, people-only) | Inside the routing code | One policy module checked before every capability | **Exists**, moved into one place |
-| Several requests, topic switch | agenda.py + pending holders + regexes | Task stack owned by code | **Rewrite** (agenda logic reused) |
-| Memory of the call | facts (whole call) + last 6 turns | + a one-line ledger per past turn, task outcomes | **Exists**, extended |
-| Figure check | KB answers | KB answers + slots for own data + action status check | **Exists**, extended |
-| Search | bge-m3 + pgvector + FTS + RRF | Same + structured rate table | **Exists** + rate table **new** |
-| Audit, call record, metrics, judge, red team, test framework, /testing | Works | Same + new trace fields (D13) | **Exists** |
-| PM: releases, canary, sentence editing | Works | Kept, untouched; playbooks later | **Exists** |
-| Kill switch | None found | Agent-off switch → handover / callback | **New** (small) |
-| ZDR check on Bedrock | None | Startup check of the account's retention mode | **New** (small) |
+| LLM calls on a product question | 2 in a row (understanding, then answer) | 1 | **1** (2 only after a read capability ran) |
+| Understanding | 57-line form, 37 detail values, 50 regex fixes | A capability + arguments, no form | **Built**: the 4-line header (`@dept`, `@lang`, `@do`, `@cannot`) |
+| Departments | One "department" field in the form | Department scopes with their own rules | **Built** as packages (ADR 0041): 6 departments, each a folder of code + a playbook |
+| Department rules in the prompt | — | Only the current department's block, cached per department | **All** enabled playbooks in one cached block (§6 says why, and when to change) |
+| Early work while the caller pauses | v1's understanding LLM call | Early understanding + early search | **Early search + PII check**; no LLM call (§7, issue 2) |
+| Search gate | — | Code decides when to search early | **Built**: ≥ 3 words, not yes/no, not keypad; no wait for own-data questions |
+| Own-data answers | 148 templates | LLM words + slots; code fills values | **Built** for balances and transactions (deposits) |
+| Actions | journeys.py, flows.py | A registry of ~12 capabilities | **4 capabilities** (`kb_search`, `verify`, `transactions`, `card_action`); the action reuses v1's tested card journey |
+| Policy | Spread over routing code | One module before every capability | **Built**: `agent/policy.py` |
+| Several requests, topic switch | agenda.py + pending holders | A general task stack owned by code | **Built for guarded questions only**: park and resume (§7, issue 3); v1's agenda still handles the rest |
+| Call memory | facts + last 6 turns | + a ledger line per turn | **Built**: `AgentMemory` (department, language, ledger, tasks) + v1's facts + last 4 turns |
+| Bridge line while a capability runs | Opener from call 1 | Written by the model | **Fixed line** "One moment, let me check that." when the model said nothing; the model's own bridge when it did |
+| Figure check | KB answers | + slots + action status | **Built** sentence by sentence |
+| Kill switch | None | Agent off → handover | **Built**: `AGENT_ENGINE=v1`, `AGENT_DISABLED` per department or capability |
+| Cost and cache in metrics | v1's two calls | — | **Built 21 Dec**: Speed & cost now counts Vaani's calls (before, they showed as zero) |
+| Structured rate table | — | New | **Not built** (§8) |
+| ZDR check on Bedrock | — | Startup check | **Not built** (§8) |
+| Barge-in: only what was heard | Interrupted turns stored | Report which sentence was playing | **Not built** (§8) |
 
-**Rough size of new work:** agent turn + output parser (~600 lines), slot renderer + checks (~500), task stack + call
-memory (~500), capability registry wrapping existing reads (~800, mostly moved), policy module (~300, mostly moved),
-search gate + early search (~200), prompts per department (text), the ~150-conversation set (data), tests for each.
+---
 
-## 4. The tech team's questions
+## 4. Departments: what one is, and how to add one
 
-### 4.1 "Not every question needs a KB search. Let the agent decide."
+### 4.1 Before and after
+
+| | Before (1194dd2–3264791) | Now (ADR 0041, 21 Dec) |
+|---|---|---|
+| Department names | `products`, `accounts`, `general`: made up, not the bank's | The bank's own, from `research/domain-map.md`: deposits, cards, loans, digital, investments, general |
+| Where the code lives | `app/capabilities/` (one flat folder) | `app/departments/<name>/` (one package each) + `app/departments/common.py` (shared) |
+| Where the rules live | `content/prompts/dept_products.md` etc. | `content/departments/<name>/playbook.md` |
+| What the engine knows | Hard-coded department names | **Nothing about any department**: it reads the manifests |
+| Card actions | v1 only (second LLM call) | `card_action` in the cards department (one call) |
+| Turning one off | — | `AGENT_DISABLED=cards` (its turns go to v1) |
+
+Text and code are in two folders mirrored by name, not one folder, because the PM edits and releases text on
+`/journeys` (ADR 0032), while code goes through review and deployment.
+
+### 4.2 A department's manifest
+
+```python
+register(Department(
+    name="cards",
+    about="debit and credit cards: variants, fees, …; blocking, unblocking and switching channels (with the caller's yes)",
+    capabilities=("kb_search", "verify", "card_action"),   # what the model may ask for in this department
+    team="debit_cards",                                     # who the colleague offer goes to
+    passage_note=None,                                      # optional: a note from code under a passage
+    guarded=("action", "action_target", "block_type"),      # open questions parked, not lost, on a side question
+))
+```
+
+A capability (in `agent/capabilities.py`) has: a name, who may use it (`public` or `verified`), one line the model
+reads, its arguments, the function that runs it, its kind (`read` or `action`), and optionally `hands_over`: a check
+on its arguments that sends the request to v1 (cards: a block because the card is lost goes to fraud).
+
+### 4.3 Today's departments
+
+| Department | Capabilities | Special |
+|---|---|---|
+| deposits | kb_search, verify, transactions | Picks the rate-table row for the tenure asked, in code |
+| cards | kb_search, verify, card_action | Block, unblock, controls; lost → fraud; guarded confirmation |
+| loans | kb_search, verify | Product questions; own loan data later |
+| digital | kb_search | App, net banking, UPI questions |
+| investments | kb_search | No advice (playbook rule) |
+| general | kb_search | A security check asked here is re-filed to deposits |
+
+Still on v1: fraud, complaints, payments, sales, priority, handover.
+
+### 4.4 Adding a department
+
+1. `brain/app/departments/<name>/__init__.py`: the manifest (and its own capabilities, if any).
+2. `brain/content/departments/<name>/playbook.md`: its rules, in plain words.
+3. Add the name in `app/departments/__init__.py`.
+4. Its tests in `tests/unit/brain/departments/`. The shared tests (`test_departments.py`) check it automatically:
+   manifest complete, playbook present, capabilities exist, prompt includes it once, switching it off removes it,
+   and the prompt stays under its size budget (§6).
+
+The engine, the policy and the prompt builder do not change.
+
+---
+
+## 5. Multi-agent vs scoped single agent
+
+### 5.1 The two shapes
+
+| | Orchestrator → specialist agents | Scoped single agent (Vaani) |
+|---|---|---|
+| Specialisation | Each specialist: own prompt, tools, rules | Each department: own playbook, capabilities, team, tests |
+| LLM calls per normal turn | **2**: orchestrator picks, specialist answers | **1**: the call already has every department's rules |
+| Switching department mid-call | The orchestrator picks another (same 2 calls) | Free: the next sentence is already in scope |
+| Shared state on a switch | Passed between agents | One call memory, always there |
+| Latency at our Bedrock numbers | 2 × ~0.4–1 s to first token, every turn | 1 × ~0.4–1 s on most turns |
+
+v1 already **is** the two-call design (understanding = orchestrator, answer/templates = specialist). Going to an
+orchestrator + specialists would keep v1's latency.
+
+### 5.2 The "one department hat at a time" proposal (shared on 21 Dec)
+
+The proposal: a scoped single agent that wears one department "hat" at a time. Block 1 of the prompt (persona,
+rules, department list) is always there; Block 2 is the current department's rules, swapped by code in `state.py`
+and `turn.py` when the topic changes.
+
+| | The proposal | Vaani as built | Which is better now |
+|---|---|---|---|
+| Calls per turn | 1 | 1 | Same |
+| Department rules in the prompt | Only the current one (Block 2 swapped) | All enabled ones | Vaani: no switch cost (§6) |
+| Who picks the department | The model, then code swaps Block 2 | The model writes `@dept`; code checks and re-files | Vaani: code can correct a wrong pick |
+| Folders | Not specified | Code and text mirrored per department | Vaani |
+| Actions | Model calls a tool | Code's journey asks, confirms, executes, audits | Vaani |
+| Task stack | Yes, general | Guarded questions only (park and resume) | Proposal is wider; ours covers the risky case (§7) |
+| Per-department fixed lines | Yes | Shared fixed lines (`core.*`, `card.*`) | Proposal; not needed yet (§8) |
+| Departments | ~10 | 6 (+ 6 on v1) | Proposal is wider; ours grows by folder |
+
+So the proposal and Vaani are the same family. Vaani differs on purpose in one place: it keeps every playbook in the
+prompt while they fit (§6).
+
+### 5.3 What production systems do
+
+LiveKit Agents, the OpenAI Agents SDK, ElevenLabs workflows and Pipecat Flows all swap instructions per agent or
+node. A handoff is a tool call that returns a new agent, which then makes its own LLM call. They do this because their
+agents' instructions are large or owned by different teams. LiveKit's own advice: start with one agent and tools; a
+handoff is worth it when a step needs different instructions, tools or access rules. Our playbooks are small (§6), so
+we are on the "one agent" side of that line for now.
+
+Sources: [LiveKit agents and handoffs](https://docs.livekit.io/agents/logic-structure/agents-handoffs/),
+[LiveKit handoff pattern](https://livekit.com/blog/handoff-pattern-voice-agents). Also Decagon AOPs (procedures loaded
+per task), ElevenLabs "selective specialization", τ-bench (Yao et al., ICLR 2025: agents under 50% task success,
+pass^8 under 25%, which is why policy stays in code).
+
+---
+
+## 6. The prompt: what goes in, sizes, caching, and when to split it
+
+### 6.1 What is sent on every call
+
+**System message**: the same for every caller and every turn, so Bedrock caches it. Measured 21 Dec (tokens
+estimated at 4.4 characters each, calibrated on Groq's cached count of 3,072):
+
+| Piece | File | Tokens |
+|---|---|---|
+| Persona and voice rules | `content/prompts/answer_style.md` | ~370 |
+| Core rules and output format | `content/prompts/agent.md` | ~1,050 |
+| The 4 capabilities and their arguments | `agent/capabilities.py` (`what`, `args`) | ~320 |
+| Department list, one line each | each manifest's `about` | ~220 |
+| Account field names for slots | `agent/slots.py` | ~140 |
+| Cards playbook | `content/departments/cards/playbook.md` | ~295 |
+| Deposits playbook | `content/departments/deposits/playbook.md` | ~225 |
+| Loans playbook | | ~160 |
+| General playbook | | ~115 |
+| Digital playbook | | ~105 |
+| Investments playbook | | ~100 |
+| **Total** | | **~3,100** (playbooks: ~1,000, 32%) |
+
+**User message**: this turn only, never cached:
+- call memory: the department so far, one ledger line per earlier turn, open tasks;
+- caller details (senior citizen, tenure asked, …);
+- verified or not; if verified, the holdings index (slot names, no values);
+- the search passages, whole, with source and date (the largest and most variable part; a rate card is long);
+- the last 4 turns, word for word;
+- the caller's words.
+
+Without passages it is about 80–200 tokens. The second call (only after a read capability) adds the first answer's
+header and what the capability found.
+
+### 6.2 Caching
+
+- Caching is a **prefix** match: the system message comes first and is identical for everyone, so it is cached after
+  the first call. A test checks it is byte-identical across callers, languages and turns.
+- The cache is shared by **all callers**, not kept per call. OpenAI's docs: at least 1,024 tokens, cached for about
+  30 minutes ([OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)). Bedrock's
+  behaviour for GPT-5.6 is measured in the office A2 run ("cached" column).
+- Until 21 Dec, Speed & cost on `/calls` didn't count Vaani's calls, so Vaani turns showed no tokens and no cache
+  share. Fixed.
+
+### 6.3 Should only the current department's playbook be sent ("two-tier")?
+
+The idea: Tier 1 always (persona, rules, capabilities, department list, ~1,800 tokens); Tier 2 only the current
+department's playbook (~200–500 tokens), swapped when the caller changes topic.
+
+| Argument heard | Correct? | Why |
+|---|---|---|
+| "All six together costs nothing extra after turn 1 because of caching" | Mostly | Cached tokens are fast and cheap; the first call of each ~30 minutes pays for all of them |
+| "All six together means a topic switch is handled in one pass" | **Yes, and it is the main reason** | With only one playbook, a switch turn either answers without the new rules or needs a second LLM call (about half a second) |
+| "Two-tier would lose the cache on every topic switch" | **No** | The cache is shared across callers: each department's version would stay cached while calls keep coming |
+| "Two-tier loses cross-department rules on the switch turn" | Partly | Lost card → fraud is caught in code anyway; "no investment advice" would be missed on the switch turn |
+| "Past ~8 departments, the prompt hurts first-token time" | Unproven | All 15 departments of the domain map ≈ 5,000–6,000 tokens, still cached; measure, don't guess |
+
+**Decision (ADR 0041, "Prompt size")**: keep every playbook in the prompt for now, and split when **any** of these
+happens:
+
+| Trigger | How it is noticed |
+|---|---|
+| The system message passes ~6,000 tokens | `test_the_system_message_stays_within_its_budget` fails |
+| Turns whose prompt is cached get slower on Bedrock | Speed & cost on `/calls`, the office A2 run |
+| One department's rules show up in another's answers | Conversation packs, real-call reviews |
+
+When it is done, only `agent/prompt.py` (how the prompt is put together) and the switch turn in `agent/turn.py`
+change. The playbook files and packages stay as they are.
+
+Bigger savings than splitting, for later: the passages (uncached, larger than all playbooks together) and the core
+rules file (~1,050 tokens, bigger than any playbook).
+
+---
+
+## 7. The review of 21 Dec: four issues, before and after
+
+### Issue 1: a lost card said in Hinglish could reach the cards department
+
+| Before | After |
+|---|---|
+| The fraud word list caught "my card is lost", "chori ho gaya", "कार्ड खो गया", but not "mera card kho gaya", "kahin gir gaya", "gum ho gaya", "card mil nahi raha", "I can't find my card" | Those are in the list now (`services/guard.py`), for v1 too |
+| Those sentences reached the model; the cards playbook said "lost = fraud", so they still ended in v1's fraud flow, but one LLM call later, and the model could pick `card_action` instead | Two nets: **(1)** the word list, before the model; **(2)** `card_action` carries a `reason`; code sends lost, stolen or "not with me" to v1's fraud journey (`Capability.hands_over`) |
+| — | Kept out on purpose: "card mila nahi" (not delivered), "OTP nahi mil raha", "what happens if I lose my card", "block my card" |
+
+```
+"mera card kahin gir gaya hai"
+   → fraud words match → v1 fraud journey (no LLM call)
+"please block my card, I think I left it at the restaurant"   (no fraud word)
+   → model: @dept cards @do card_action {"type":"block","reason":"not_with_me"}
+   → policy: hands_over says "risk (card not_with_me)" → v1 fraud journey (nothing said yet)
+```
+
+### Issue 2: the early search started only after the caller had finished
+
+| Before | After |
+|---|---|
+| Pipecat already sent the words so far while Smart Turn decided ("prepare") | Same |
+| The brain used them for v1's understanding LLM call, **even with Vaani on**: a paid Bedrock call Vaani never used | With Vaani on, that call is gone |
+| Vaani's search and PII check started at the end of the turn | On a held turn they start during the hold; the turn adopts them if the final words are the same, and restarts them if not |
+
+```
+Before:  caller stops ── hold (Smart Turn) ──┤ turn: PII + search ── wait ≤350 ms ── LLM
+After:   caller stops ── hold: PII + search ─┤ turn: (already done or nearly) ────── LLM
+```
+
+It helps only on held turns (Smart Turn said "not finished", or the silence timeout ran). When Smart Turn says
+"finished" at once there is no hold, and the search starts at turn start beside the PII check, as before. On a held
+turn, the time saved is the length of the hold, up to the length of the search. How often turns are held, and the
+real saving, show in the trace: `prepared: true` and `search_head_start_ms`. Not yet measured on the office laptop.
+
+### Issue 3: a side question during a card confirmation lost the confirmation
+
+| Before | After |
+|---|---|
+| "Shall I block your debit card ending 4455?" → "Wait, what is the FD rate?" | Same |
+| The whole turn went to **v1**; v1 re-asked the confirmation only in some cases | Vaani takes it: the cards department lists the questions it guards (`guarded`) |
+| — | The confirmation is **parked** in call memory; the FD rate is answered; then code says "Now, back to your earlier request." and the same question, word for word; "yes" then blocks the card |
+| — | "No, leave it" with the side question drops it; a parked request goes stale after 4 turns; at most 3 parked |
+
+```
+T5 Caller: Please block my debit card temporarily      → keypad check → "Shall I block your debit card ending 4455?"
+T6 Caller: What is the RD rate first?                  → parked: the confirmation
+   Agent:  "Our recurring deposit pays 6.75% …  Now, back to your earlier request. Shall I block your debit card
+            ending 4455?"                               → the confirmation is open again (fresh timer)
+T7 Caller: yes                                          → v1's code blocks it, reads it back, audit, reference number
+```
+
+Why not ask "Shall I stop blocking your card first?": it costs the caller a turn. Answering, then coming back, is
+what a human agent does.
+
+### Issue 4: is the ~3,100-token prefix really cached on Bedrock?
+
+| Before | After |
+|---|---|
+| Assumed | A test checks the system message is identical for every caller and turn (so it can be cached) |
+| Speed & cost didn't count Vaani's calls at all | It does: tokens, cached tokens, hedged copies |
+| — | The real Bedrock share is measured in office A2 ("cached" column, from turn 2) |
+
+---
+
+## 8. What is still skipped, and why
+
+| Skipped | Why | When |
+|---|---|---|
+| Fraud, complaints, payments, sales, priority as Vaani departments | v1's fraud flow is tested and starts in code with no LLM call: moving it saves no time | Next department to move; the structure is ready |
+| A general task stack (any request, any topic) | The risky case (a guarded bank change) is covered; v1's agenda handles several requests | When packs show requests being lost |
+| Two-tier prompt | §6: small, cached, and switches are free today | When a trigger in §6.3 fires |
+| Searching on partial words while the caller still speaks | Each pause already starts it; more searches would queue on the office CPU (what broke the third A2 run) | With a GPU or a faster embedder |
+| Per-department fixed lines and conversation packs | The format exists; writing them is B2 work | B2 |
+| Reporting which sentences were heard before a barge-in | Needs wiring in the voice layer | Separate piece |
+| Structured rate table | The RD rate isn't in the KB anyway; the passage-note picks the right row for FDs | When the bank sends rate tables |
+| ZDR (data retention) check on Bedrock | Needs AU's AWS admin | Before UAT |
+| A credit card refusal offers the debit card team | Small: `team` is one per department | With per-department teams |
+
+---
+
+## 9. The tech team's first questions (20 Dec), with what was built
+
+### 9.1 "Not every question needs a KB search. Let the agent decide."
 
 Agree that not every turn needs a search. But **if the LLM is the only one that can start a search, every product
-question pays a second Bedrock round trip** (~1–2 s, the very thing we are removing): call → "search" → wait →
-call again. Product questions are the most common calls.
+question pays a second Bedrock round trip** (~1–2 s): call → "search" → wait → call again. Product questions are the
+most common calls. So both decide, at different times:
 
-So both decide, at different times:
-
-| Who | When | Rule |
+| Who | When | Rule (as built) |
 |---|---|---|
-| Code (search gate, cheap, no LLM) | While the caller is still speaking, once | Search early only if: ≥ 4 words; not an answer to an open yes/no/number question; not keypad, greeting or small talk; not purely own-data ("my balance", "mera FD") unless the scope is products. At most 2 early searches per turn; the second only if the words changed a lot. Cancel if the final words differ |
-| The LLM | In its one call | If early passages are there and fit: answer. If not there or not fitting: call `kb_search` with its own query (English rewrite) → second call |
+| Code (search gate, no LLM) | During the end-of-turn hold, or at turn start | Search early if ≥ 3 words, not a plain yes/no, not a keypad entry, not fraud words. Own-data questions don't wait for it |
+| The LLM | In its one call | Early passages there and fitting: answer. Not fitting: `@do kb_search` with its own query → second call. Same words as the early search: its result is reused |
 
-Measured on real calls afterwards: how often early passages were used (target ≥ 70% of product turns) and how often
-the LLM searched again. If the gate wastes CPU, tighten it.
+Caveat from our own logs: **search itself was the bottleneck** on the office laptop (embedding 5–27 s when two
+brains shared the CPU). Early search hides a few hundred ms; it cannot hide 20 s.
 
-Caveat from our own logs: **search itself is the current bottleneck** on the office laptop (embedding 5–27 s in the
-smoke run, `baseline.md`). Early search hides about 0.3 s when search is healthy; it cannot hide 20 s. Fix search first.
+### 9.2 "How does one streamed call work? What is static, what is dynamic? Won't the prompt overflow?"
 
-### 4.2 "How does one streamed call work? What is static, what is dynamic? Won't the prompt overflow?"
+See §6. The plan estimated ~4,500–5,000 tokens per call with ~2,500–3,000 cached. Built: ~3,100 cached + ~100–2,000
+per turn (mostly passages). If capabilities grow past ~50, keep full schemas only for the current department.
 
-| Part | What | Size (est.) | Cached? |
-|---|---|---|---|
-| Static | Persona, language rules, slot rule, output format, safety rules | ~1,500 tokens | Yes, always the same |
-| Static | Department index: one line each (10 departments) | ~200 | Yes |
-| Static | Capability list: name, one-line purpose, argument schema (~12 now) | ~800 | Yes |
-| Per department | Rules and playbook of the current department | ~300–600 | Yes, one cache entry per department |
-| Dynamic | Call memory: language, verified, caller facts (senior citizen, tenure asked), open question, task stack top 3 | ~200 | No |
-| Dynamic | Holdings index after verification: names and slot ids, **no values** ("acct.1 savings ••1234; fd.1; fd.2; card.dc1 debit active") | ~150–300 | No |
-| Dynamic | Ledger: one line per earlier turn ("T1 FD rate 2y senior → answered") | ~15 per turn | No |
-| Dynamic | Last 4 turns word for word | ~400 | No |
-| Dynamic | Early search passages (top 4, trimmed) | ~800 | No |
-| **Total** | | **~4,500–5,000** | ~2,500–3,000 cached |
+**The holdings index is not the customer's whole data.** It is a list of what they hold, with slot ids and no values
+(D2). Values stay in code. Transactions are never in it: they are a capability with filters.
 
-Today's understanding call is ~3,500 tokens and the answer call 1,200–3,000; the smoke run already got 43% from the
-cache. Bedrock caches a stable prefix of 1,024+ tokens automatically for GPT-5.6, so the order must be: static first,
-then department, then dynamic.
+### 9.3 "A long call: turn 12 refers to turn 1. How does the agent know?"
 
-**If tools grow** (say 50+): keep in the static list only the current department's full schemas plus a one-line index
-of the rest and a `switch_department` capability. Not needed at 12.
+Three layers, as built:
+1. **Caller facts** (v1, kept): senior citizen, preferred language, the tenure asked, sent every turn.
+2. **Ledger** (`AgentMemory.ledger`): one line per earlier turn, department and outcome, the caller's masked words
+   shortened, never a figure we said. Last 12 lines sent.
+3. **Last 4 turns word for word.**
 
-**The fact sheet is not the customer's whole data.** It is an index of what they hold, with slot ids, no values (D2).
-Values stay in code. Transactions are never in it: they are a capability with filters (period, amount, keyword).
-For the mock bank the whole customer is read once after verification (~0.15 s) and kept in code; a real bank adapter
-would read the summary first and details on demand.
+### 9.4 "Bridge line + parallel tool call, then a second LLM call?"
 
-### 4.3 "A long call: turn 12 refers to turn 1. How does the agent know?"
+Built, with one change: when the model writes nothing before `@do`, code says "One moment, let me check that." so
+the caller is never left in silence. A capability has 4 s (`AGENT_CAPABILITY_TIMEOUT_S`); after that the caller hears
+an honest "I'm having trouble getting that right now". Actions don't use a second call: code's confirmation line is
+said instead.
 
-Three layers, none of which needs the whole history:
+### 9.5 "What is the call state? A class? What is stored and what is sent?"
 
-1. **Caller facts** (exists): things that stay true all call (senior citizen, NRI, preferred language, the FD tenure
-   they asked about) are kept as structured facts and sent every turn.
-2. **Ledger** (new): one short line per past turn, topic and outcome, with slot ids of figures said
-   ("T1 FD rate, 2 years, senior → told {rate.fd.2y.senior}"). 50 turns ≈ 750 tokens.
-3. **Last 4 turns word for word** (exists as 6 turns today).
-
-So at turn 12, "and what was that rate again?" finds T1 in the ledger, and the slot re-renders the same figure.
-Calls rarely pass 20 turns; if one does, older ledger lines are merged by topic.
-
-### 4.4 "Bridge line + parallel tool call, then a second LLM call?"
-
-Yes, and the bridge is written by the LLM in the same call (it already writes the opener today), so it fits the
-question ("Let me check your FD maturity date"). As soon as the capability request appears in the stream:
-
-```
-t=0      call streams: bridge text → spoken at once (TTS ~250 ms)
-t=0      code: policy check → capability runs (bank read ~0.15 s, search ~0.3 s)
-t≈1.5 s  bridge finishes playing; the result is ready
-         simple result → fixed or slot line, no LLM
-         result needing explanation → second call (department scope, small, cached) → speaks
-```
-
-The caller hears speech within ~1 s and the answer follows without a gap. If the capability is slow, a second short
-line ("still checking") at 3 s; at a hard timeout, an honest "I could not get that just now" (D12).
-
-### 4.5 Multi-agent (orchestrator + specialist agents) vs scoped single agent
-
-**We are describing the same structure with different words.** Department = specialist. The difference is only how
-many LLM calls a turn takes, and that is what decides latency:
-
-| | Orchestrator → specialist agents | Scoped single agent (this plan) |
-|---|---|---|
-| Specialisation | Each specialist: own prompt, tools, rules | Each department scope: own rules, tools, locked lines |
-| Calls per normal turn | **2 always**: orchestrator, then specialist | **1**: the call already runs with the current scope loaded |
-| Switching department | Orchestrator picks another specialist (same cost) | The call sees the department index and the capability list; it can answer, call a tool, or switch (switch turns cost a second call) |
-| Latency at our Bedrock numbers | 2 × ~0.8–1.2 s first token, every turn | 1 × ~0.8–1.2 s on most turns |
-| Shared state on switch | Must be passed between agents | One call memory, one task stack, always there |
-
-Note: **v1 already is the two-call design** (understanding = orchestrator, answer/templates = executor). Moving to an
-orchestrator + specialists keeps today's latency. What LiveKit (a voice-agent framework) documents: start with one agent and tools; a
-"handoff" (switch of agent) is worth its overhead only when a step needs different instructions, tools or access
-controls, and it can be done **in the same session by swapping instructions and tools**, which is exactly a scope
-switch. OpenAI's Agents SDK handoffs work the same way.
-
-What we take from the team's idea: **each department is built, tested and versioned like its own specialist**. Built
-on 21 Dec (ADR 0041): a package `brain/app/departments/<name>/` (manifest and its own capabilities), its playbook
-`brain/content/departments/<name>/playbook.md` (text stays in content, approved apart from code), and its tests in
-`tests/unit/brain/departments/`. Pilot: deposits, cards (with block, unblock and controls), loans, digital,
-investments, general. Fraud, payments, sales, priority and complaints are still v1's. We can call them "specialist
-agents" in documents; in code they are scopes, not separate LLM hops.
-
-(Correction, 21 Dec: this section first described an `agent/departments/fraud/` folder holding code and text together.
-That was never built: text and code are approved and released differently, so they are two folders mirrored by name.)
-
-### 4.6 "What is the call state? A class? What is stored and what is sent?"
-
-A Python dataclass in `agent/state.py`, saved to Postgres after every turn (today: `sessions.state` JSON plus columns
-for auth, pending, facts, which stay):
+The plan had one `CallState` class. Built: Vaani's part is a dataclass `AgentMemory` (`agent/memory.py`), saved in
+`sessions.state` with v1's columns, which stay (auth, pending question, facts):
 
 ```python
 @dataclass
-class CallState:
+class AgentMemory:
+    department: str          # last department
     language: str
-    verified: bool
-    customer_ref: str | None        # never sent to the LLM
-    facts: dict                     # caller facts, whole call (exists)
-    tasks: list[Task]               # stack; top = current (new; replaces pending holders + agenda)
-    open_question: OpenQuestion | None   # what we last asked, for code fast paths (exists as "pending")
-    ledger: list[str]               # one line per past turn (new)
-    holdings: Holdings | None       # index for the LLM; values kept in code only (new)
-    department: str                 # current scope (new)
+    turn: int
+    ledger: list[str]        # one line per turn
+    tasks: list[Task]        # unfinished requests: waiting for the keypad code, failed, unknown, or parked
 
 @dataclass
 class Task:
     capability: str; args: dict
-    status: str                     # open | waiting_answer | waiting_consent | waiting_code | done | failed | unknown
-    guarded: bool                   # leaving needs the caller's OK
-    result_ref: str | None          # where the trusted result is kept
+    status: str              # open | waiting_code | parked | done | failed | unknown
+    turn: int
+    pending: dict | None     # parked: v1's open question, restored on resume
+    question: str            # parked: its words, said again
 ```
 
-Sent to the LLM: a rendered text view of language, facts, open question, the top 3 tasks, the ledger, the holdings
-index. Never sent: customer ids, values (unless an approved exception, D2), OTP/PIN, raw bank responses.
+Sent to the model: department, turn, the ledger, open tasks (names and status only), caller facts, the holdings
+index. Never sent: customer ids, values, OTP/PIN, raw bank responses.
 
-### 4.7 "Barge-in: what is remembered?"
+### 9.6 "Barge-in: what is remembered?"
 
-The record already stores interrupted turns. New rule: the ledger and history keep **only the sentences that were
-actually played**. Pipecat speaks sentence by sentence, so it can tell the brain which sentence was playing when the
-caller cut in; that report is new wiring (to check how much of it the barge-in code already has). A question or disclosure that
-was never heard is not counted as said.
+Not built yet (§8). The record stores interrupted turns; the plan is that history keeps only sentences actually
+played, reported by Pipecat sentence by sentence.
 
-## 5. "Copy the code base into a new folder" (Vaani)
+---
 
-The aim is right: the current stack keeps running untouched as the fallback, while the new one is built and compared.
-A plain copy has a cost: two code bases drift, and a fix in one is forgotten in the other ("no double code").
+## 10. The Vaani folder (git worktree)
 
-**Recommended: a git worktree.** It is a separate folder on its own branch (`vaani`), with the same history, made in
-one command. The old folder stays on `main`; nothing there changes. When v2 wins, the branch is merged and the old
-paths are deleted.
+The current stack keeps running untouched as the fallback while Vaani is built and compared. A plain copy would
+drift, so Vaani is a **git worktree**: a separate folder on its own branch (`vaani`), same history.
 
 | Need | How |
 |---|---|
-| Separate folder | `git worktree add ..\Voice-vaani -b vaani` |
-| Separate containers and database | `docker compose -p vaani ...` (Docker prefixes containers and volumes with the project name) and ports from `.env` (8100/3100 instead of 8000/3000; one small compose change on the branch) |
-| Reorganised folders | `brain/app/agent/` (the engine), `brain/app/departments/` and `brain/content/departments/` (ADR 0041, 21 Dec; until then this row wrongly said the content folder existed) |
-| Same tests | The `tests/` folder comes along; the conversation set runs against either stack |
+| Separate folder | `git worktree add ..\Voice-vaani -b vaani` (office: `D:\Projects\Voice-vaani`) |
+| Separate containers and database | `docker compose -p vaani …`, ports 8100 / 3100 / 5434 |
+| Code and content | `brain/app` and `brain/content` are mounted read-only into the brain container: copy files, then `docker compose restart brain` |
+| Same tests | `tests/` comes along; the conversation set runs against either stack |
 | Fallback | `main` folder, its containers, untouched |
 
 **Office laptop caution:** Docker there has ~7.4 GB of memory, and each brain loads bge-m3 and the PII model. Two
-brains at once is exactly what the smoke run did (a second brain inside the test container), and embedding went to
-5–27 s. **Run one stack at a time** (stop one, start the other: one command each). EKS UAT gets its own pod per stack
-when needed.
+brains at once made embedding take 5–27 s. **Run one stack at a time.**
