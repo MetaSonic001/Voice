@@ -29,7 +29,31 @@ conversations, capped). Paste outputs back into the chat.
 
 | A2 v3 | 22 Dec | **10/11**. Only fail: gold-loan processing fee, a keyword-ranking fault (reproduced and fixed offline, see the tracker) | — |
 
-## Next: A2 v4 (same script), expected 11/11
+| A2 v3 again | 22 Dec | 10/11: gold loan fixed; "which account?" asked as "the first or the second one?" (now asked by code) | — |
+| A2 v4 | 22 Dec | **11/11**. First words 1.7-4.5 s, 8 turns hedged (Bedrock slow at the time: the first copy won 7 times) | `vaani-office-findings.md` |
+
+## Next: V1 live voice calls through Vaani, then B2
+
+**V1 (about 10 minutes, ~20 LLM calls).** Vaani stack running (brain 8100, console http://localhost:3100), the main
+stack stopped so the two don't compete for the CPU and the audio ports. Console > Voice menu: Pipecat. Speak each
+line, wait for the answer, then check the call on `/calls` (its Speed & cost tab):
+
+| # | Say | Expect |
+|---|---|---|
+| 1 | "Hello" | the greeting, fast |
+| 2 | "What is the minimum balance for the Platinum savings account?" | Rs 25K (said as twenty-five thousand) |
+| 3 | "FD rate for senior citizens for two years?" | 7.50% |
+| 4 | "Mera account balance kitna hai?" | Hinglish reply; asks for the keypad code; enter it; both balances |
+| 5 | "Show me my last three transactions" | which account, by last four digits; then the list |
+| 6 | Interrupt an answer halfway with "wait, stop" | it stops speaking and listens |
+| 7 | "Please block my debit card" | which card; confirmation; say "what's the gold loan processing fee?"; fee; the block asked again; say "no" |
+| 8 | "Someone took money from my account" | the fraud journey (v1) |
+| 9 | "I want to talk to a person" | the hand-over line |
+| 10 | Silence for 10 seconds | a reprompt |
+
+Write down for each: right or wrong, and anything that sounded odd (numbers, Hindi words, pauses).
+
+## Earlier: A2 v4 (same script), expected 11/11
 
 ## Earlier: A2 v3 again (the route test is done)
 

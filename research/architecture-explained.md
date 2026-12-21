@@ -395,6 +395,9 @@ rules file (~1,050 tokens, bigger than any playbook).
 
 ## 7. The review of 21 Dec: four issues, before and after
 
+(What the office runs found afterwards, 21-22 Dec, and the fixes, including the search change: see
+[`vaani-office-findings.md`](vaani-office-findings.md).)
+
 ### Issue 1: a lost card said in Hinglish could reach the cards department
 
 | Before | After |

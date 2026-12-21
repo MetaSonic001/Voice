@@ -11,6 +11,7 @@ Started 18 Dec 2026. Planning stage: **no code changes have been made from this 
 |---|---|---|
 | [`plan.md`](plan.md) | **The plan.** Goal, working rules (no double code, no stale files), target design, phases with exit conditions, and what we keep, change, move or delete | Always, first |
 | [`architecture-explained.md`](architecture-explained.md) | **For the tech team:** a turn today vs in v2, what exists vs what is new, answers on search, context, memory, multi-agent, the Vaani folder | Before discussing the design |
+| [`vaani-office-findings.md`](vaani-office-findings.md) | **What the office runs found (21-22 Dec) and what was changed:** each problem with its cause, fix and evidence; the Bedrock route decision; the search (retrieval) change in depth; speed | Before changing Vaani, search or the Bedrock route |
 | [`baseline.md`](baseline.md) | Measured: vendor recordings, L1 hedging, smoke on Bedrock, AU's files | Before any target or speed claim |
 | [`compliance.md`](compliance.md) | ZDR on Bedrock, existing controls, what v2 adds (kill switch, trace), RBI / DPDP mapping | Before UAT and any data-flow change |
 | [`current-state.md`](current-state.md) | Where the code base stands on 18 Dec: sizes, engines, the last commits, the problems | Before changing a part |

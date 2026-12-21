@@ -153,8 +153,15 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
   51.9 -> 65.8%, hit@3 77.2 -> 84.8%, MRR 0.676 -> 0.769, keyword alone hit@6 70.9 -> 91.1%, hit@6 unchanged 92.4%;
   gold loan 7th -> 1st; keyword query ~2 ms slower (213 chunks). Helps v1 too (same search);
 
+- 22 Dec: "which account?" now asked by code with last four digits (the model asked "the first or the second
+  one?"); office **A2 v4 11/11**. Slow first tokens in the last two runs (1.7-5.7 s, hedged, both copies slow: Bedrock at
+  the time; route test at a slow moment still to do). Everything found and changed 21-22 Dec, with the search change in
+  depth: `research/vaani-office-findings.md`;
+
 **Restart:** brain (new code and content).
-**Next:** office A2 v3 (same script) (`research/office-tests.md`): route, cache from turn 2, the 5 fixes; then the conversation
+**Next:** V1 live voice calls through Vaani (`research/office-tests.md`), then B2 (conversation set, Vaani vs v1), then
+speed; merge `vaani` into `main` after those.
+**Was next:** office A2 v3 (same script) (`research/office-tests.md`): route, cache from turn 2, the 5 fixes; then the conversation
 set and B2; then fraud as a department.
 
 
