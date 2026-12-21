@@ -32,7 +32,18 @@ conversations, capped). Paste outputs back into the chat.
 | A2 v3 again | 22 Dec | 10/11: gold loan fixed; "which account?" asked as "the first or the second one?" (now asked by code) | — |
 | A2 v4 | 22 Dec | **11/11**. First words 1.7-4.5 s, 8 turns hedged (Bedrock slow at the time: the first copy won 7 times) | `vaani-office-findings.md` |
 
-## Next: V1 live voice calls through Vaani, then B2
+## Next office session: one sitting, three tests, about 75 LLM calls (a few cents)
+
+| Step | Test | What it decides | LLM calls |
+|---|---|---|---|
+| 1 | **B2 on Vaani**: 15 questions, each its own call (rates, minimum balances, Hindi, Hinglish, gold loan, lounge, balance with the keypad code, transactions). Every expected answer is checked against the KB | Is Vaani right on a wider set than A2? Its median speed | ~30 |
+| 2 | **B2 on v1**, the same 15, on the same code (`AGENT_ENGINE=v1`, then back) | Is Vaani at least as good and as fast as v1? This is the merge decision, and it also checks v1 with the shared fixes (search, offers, greeting) | ~30 |
+| 3 | **V1 live voice calls** (below), Vaani back on | What text tests can't show: numbers and Hindi spoken aloud, interruptions, silence, the keypad in a real call | ~20 |
+| (only if slow) | Route test, right after a run whose median first words is over 1.5 s | Whether the Responses route is slower than ConverseStream when Bedrock is busy | 28 |
+
+Merge `vaani` into `main` after this session if B2 Vaani >= B2 v1 and the voice calls are fine.
+
+## V1 live voice calls through Vaani
 
 **V1 (about 10 minutes, ~20 LLM calls).** Vaani stack running (brain 8100, console http://localhost:3100), the main
 stack stopped so the two don't compete for the CPU and the audio ports. Console > Voice menu: Pipecat. Speak each

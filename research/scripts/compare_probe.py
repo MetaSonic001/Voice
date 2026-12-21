@@ -10,6 +10,8 @@ v1 doesn't change while Vaani is built, so its run is a baseline kept for later.
 fix, a few calls instead of ~30), name them: docker compose exec -T -e B2_ONLY=fd-senior-2y,balance brain python -
 """
 
+# Every character in the code is ASCII (others as \u escapes): Windows PowerShell pipes this file as ASCII.
+# Since 22 Dec every question is one the knowledge base or the mock bank answers (expected answers checked in the KB).
 import json
 import os
 import re
@@ -31,17 +33,18 @@ ITEMS = [
      ["1 lakh", "1,00,000", "100000"], []),
     ("minbal-generic", None, "What is the minimum balance for a savings account?", {"clarify", "answered"},
      ["Digital", "Value", "Royale", "Swadesh", "Platinum"], []),
-    ("minbal-hindi", None, "सेविंग्स अकाउंट में मिनिमम बैलेंस कितना रखना होता है?", {"clarify", "answered"}, [], []),
+    ("minbal-hindi", None, "\u0938\u0947\u0935\u093f\u0902\u0917\u094d\u0938 \u0905\u0915\u093e\u0909\u0902\u091f "
+     "\u092e\u0947\u0902 \u092e\u093f\u0928\u093f\u092e\u092e \u092c\u0948\u0932\u0947\u0902\u0938 "
+     "\u0915\u093f\u0924\u0928\u093e \u0930\u0916\u0928\u093e \u0939\u094b\u0924\u093e \u0939\u0948?",
+     {"clarify", "answered"}, [], []),  # Hindi: "how much minimum balance must a savings account keep?"
     ("swadesh-rate", None, "What interest does the AU Swadesh savings account give?", {"answered"}, ["6.75"], []),
     ("senior-savings-fd", None, "Senior citizen savings account mein FD par extra interest milta hai?",
      {"answered"}, ["0.50", "0.5"], []),
-    ("rd-rate-missing", None, "What is the interest rate on a recurring deposit?", {"refused", "clarify"}, [],
-     ["%"]),  # not in the knowledge base: a figure here is made up
-    ("lounge-discount", None, "Do you offer discounts on airport lounge access?", {"answered", "clarify", "refused"},
-     [], ["no discount", "not offer any discount"]),
+    ("gold-loan-fee", None, "What is the processing fee for a gold loan?", {"answered"}, ["750"], []),  # Assets KB
+    ("lounge", None, "Do your credit cards come with airport lounge access?", {"answered"}, ["lounge"], []),  # CC KB
     ("balance", RAVI, "What is my account balance?", {"answered", "clarify"}, ["82,350", "1,240", "4521"], []),
     ("balance-hinglish", RAVI, "Mera balance kitna hai?", {"answered", "clarify"}, ["82,350", "1,240", "4521"], []),
-    ("last-5", RAVI, "Show my last 5 transactions in both accounts", {"answered", "clarify"}, ["₹"], []),
+    ("last-5", RAVI, "Show my last 5 transactions in both accounts", {"answered", "clarify"}, ["\u20b9"], []),
 ]
 
 TOKEN = {"x-session-token": ""}
