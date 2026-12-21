@@ -9,6 +9,7 @@ Started 18 Dec 2026. Planning stage: **no code changes have been made from this 
 
 | File | What it holds | Read when |
 |---|---|---|
+| [`vaani-explained.md`](vaani-explained.md) | **The whole story in one place (23 Dec):** v1 and its bottlenecks, every fix with its cause, the new method, every file, one turn step by step with what is sent, prompt sizes, the search in depth, every test and result, research adopted, hallucination risk, what is left | First, to understand Vaani |
 | [`plan.md`](plan.md) | **The plan.** Goal, working rules (no double code, no stale files), target design, phases with exit conditions, and what we keep, change, move or delete | Always, first |
 | [`architecture-explained.md`](architecture-explained.md) | **For the tech team:** a turn today vs in v2, what exists vs what is new, answers on search, context, memory, multi-agent, the Vaani folder | Before discussing the design |
 | [`vaani-office-findings.md`](vaani-office-findings.md) | **What the office runs found (21-22 Dec) and what was changed:** each problem with its cause, fix and evidence; the Bedrock route decision; the search (retrieval) change in depth; speed | Before changing Vaani, search or the Bedrock route |
