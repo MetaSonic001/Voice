@@ -6,6 +6,7 @@ Balances, deposits, loans and card statuses need no capability: they are already
 
 from app.agent.slots import Slots
 from app.agent.capabilities import Capability, Context, Result, register
+from app.services.content import phrase
 
 MAX_ROWS = 10
 _CHANNELS = {"upi", "imps", "neft", "pos", "ecom", "atm", "nach", "cash", "interest", "charge"}
@@ -17,6 +18,12 @@ async def transactions(ctx: Context, args: dict) -> Result:
     customer = ctx.customer
     if customer is None or not customer.accounts:
         return Result(status="not_found", note={"why": "no_account"})
+    if not args.get("account") and len(customer.accounts) > 1:
+        # Which account is asked by code, naming each by its last four digits, as cards ask which card (office A2,
+        # 22 Dec: the model asked "the first or the second one?", which a caller can't answer by ear)
+        names = [phrase("account.ending", ctx.lang).format(kind=a.type, l4=a.number[-4:]) for a in customer.accounts]
+        text = phrase("account.which", ctx.lang).format(list=", or ".join(names[:4]))
+        return Result(say=[text], outcome="clarify", note={"why": "which_account", "accounts": len(names)})
     ref = str(args.get("account") or "acct.1")
     try:
         account = customer.accounts[int(ref.rsplit(".", 1)[-1]) - 1]
@@ -46,5 +53,6 @@ async def transactions(ctx: Context, args: dict) -> Result:
 register(Capability(
     name="transactions", access="verified",
     what="The caller's latest transactions on one account, optionally only credits or debits, or one channel.",
-    args='{"account": "acct.1", "count": 5, "kind": "credit|debit|any", "channel": "upi|atm|neft|...|"}',
+    args='{"account": "acct.N only if the caller named it", "count": 5, "kind": "credit|debit|any", '
+         '"channel": "upi|atm|neft|...|"}',
     run=transactions))

@@ -236,6 +236,12 @@ class _Run:
         if result.status == "unavailable" or (result.status == "not_found" and cap.name == "kb_search"):
             self.data["refused_because"] = f"{cap.name} {result.status}"
             return
+        if cap.kind == "read" and result.say:  # code asks first (which account?): its own line, no second call
+            self.action = result
+            for text in result.say:
+                self.spoken.append(text)
+                yield TurnEvent("sentence", self.lang, self.intent, text, speech_text(text, self.lang))
+            return
         if cap.kind == "action":  # code's own lines (v1's card journey): said as they are, no second call
             self.action = result
             for text in result.say:

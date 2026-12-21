@@ -58,6 +58,8 @@ class ScriptedLLM(FakeLLM):
                     "Done, your card is blocked.")  # never said: code's confirmation line is
         if "lounge" in q:
             return "@dept cards\n@lang en\n@cannot"
+        if "ending 0001" in q:
+            return '@dept deposits\n@lang en\n@do transactions {"account": "acct.1", "count": 3}\nLet me pull those up.'
         if "transactions" in q:
             return '@dept deposits\n@lang en\n@do transactions {"count": 3}\nLet me pull those up.'
         if "my balance" in q:
@@ -166,7 +168,9 @@ def test_own_data_needs_the_keypad_then_slots_are_filled_by_code(client, llm):
     data = _vaani(client, ok["reply"])
     assert "acct.1.balance" in data["vaani"]["slots_used"] and data["grounding"]["level"] == "high"
 
-    tx = _ask(client, sid, "Show me my last transactions")
+    which = _ask(client, sid, "Show me my last transactions")  # two accounts, none named: code asks, by last four
+    assert which["outcome"] == "clarify" and "0001" in which["answer"] and "0002" in which["answer"], which
+    tx = _ask(client, sid, "The one ending 0001")
     assert tx["outcome"] == "answered" and "₹" in tx["answer"], tx
     assert _vaani(client, tx)["vaani"]["capability"]["rows"] >= 1
 

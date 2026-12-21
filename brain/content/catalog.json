@@ -855,6 +855,8 @@
         "core.one_moment",
         "core.refuse_plain",
         "core.resume",
+        "account.which",
+        "account.ending",
         "core.bare_yes"
        ]
       },
@@ -2484,6 +2486,13 @@
   "core.resume": {
    "text": "Now, back to your earlier request.",
    "note": "Vaani: said before the question of a request the caller left for a side question (task stack, ADR 0041)"
+  },
+  "account.which": {
+   "text": "Which account should I check: {list}?",
+   "note": "Vaani: code asks which account when the caller has more than one and didn't say (transactions)"
+  },
+  "account.ending": {
+   "text": "your {kind} account ending {l4}"
   },
   "core.already_verified": {
    "text": "You're already verified. Go ahead with your question."
