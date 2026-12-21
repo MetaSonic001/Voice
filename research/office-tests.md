@@ -27,7 +27,11 @@ conversations, capped). Paste outputs back into the chat.
 | R1 route test | 22 Dec | Converse 13/14, first token median 944 ms (worst 3,986); Responses 13/14, 988 ms (worst 2,083); whole reply 1,034 vs 1,022 ms. A tie in speed and answers. Responses stays the default: only it reuses the fixed prompt across turns in a live call (cost) | — |
 | A2 v3 (first try) | 22 Dec | T1-T3 PASS (greeting in code; Rs 25,000; Rs 100), then the script stopped: "₹" arrived as "?" (Windows PowerShell pipes as ASCII). Scripts fixed | — |
 
-## Next (22 Dec): A2 v3 again (the route test is done)
+| A2 v3 | 22 Dec | **10/11**. Only fail: gold-loan processing fee, a keyword-ranking fault (reproduced and fixed offline, see the tracker) | — |
+
+## Next: A2 v4 (same script), expected 11/11
+
+## Earlier: A2 v3 again (the route test is done)
 
 Since 22 Dec every product question in A1, the route test and A2 is one the knowledge base answers, with the answer it
 must contain (a refusal is a fault). A1's passage is the real rate card row (7.50%), not made-up test data.

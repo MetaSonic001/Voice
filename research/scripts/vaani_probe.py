@@ -59,6 +59,8 @@ def show(n: int, question: str, reply: dict) -> None:
           f"{t.get('search_wait_ms')} ms (ready={ (data.get('vaani_search') or {}).get('ready') }) | "
           f"LLM first token {[x.get('ttft_ms') for x in llm]} ms, cached {[x.get('cache_read_tokens') for x in llm]} "
           f"of {[x.get('prompt_tokens') for x in llm]} | PII {t.get('pii_ms')} ms")
+    if any(x.get("hedged") for x in llm):  # a second copy was sent because the first word was slow (LLM_HEDGE_AFTER_MS)
+        print(f"    hedged: second copy sent, winner {[x.get('hedge_winner') for x in llm]} (0 = the first copy)")
     if v:
         print(f"    dept {v.get('department')}, capability {v.get('capability')}, slots {v.get('slots_used')}, "
               f"dropped {v.get('dropped')}")

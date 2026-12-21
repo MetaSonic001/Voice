@@ -212,12 +212,20 @@ class Retriever:
         if not query.strip():
             return []
         with self.db.connection() as conn:
-            # OR-of-terms query: any matching word counts, ts_rank_cd rewards more and closer matches.
+            # OR-of-terms query: any matching word counts. Ranked first by how many DIFFERENT words of the question a
+            # passage holds, then by ts_rank_cd (more and closer matches). ts_rank_cd alone counts repeats and has no
+            # idea which words are rare: "gold loan processing fee" ranked the gold-loan table that holds all four
+            # words 23rd, below passages saying "loan" ten times (office A2, 22 Dec). Measured on the real KB, reranker
+            # off, 79 golden questions: hit@1 51.9 -> 65.8%, hit@3 77.2 -> 84.8%, MRR 0.676 -> 0.769, keyword alone
+            # hit@6 70.9 -> 91.1%; hit@6 after fusion unchanged (92.4%).
             rows = conn.execute(
-                f"WITH q AS (SELECT to_tsquery('english', (SELECT string_agg(quote_literal(lex), ' | ') "
-                f"FROM unnest(tsvector_to_array(to_tsvector('english', %s))) AS lex)) AS query) "
-                f"SELECT {_HIT_COLUMNS}, ts_rank_cd(c.tsv, q.query) AS score {_JOIN}, q "
-                f"WHERE c.active AND q.query IS NOT NULL AND c.tsv @@ q.query ORDER BY score DESC LIMIT %s",
+                f"WITH q AS (SELECT array_agg(lex) AS lexes, "
+                f"to_tsquery('english', string_agg(quote_literal(lex), ' | ')) AS query "
+                f"FROM unnest(tsvector_to_array(to_tsvector('english', %s))) AS lex) "
+                f"SELECT {_HIT_COLUMNS}, ts_rank_cd(c.tsv, q.query) AS score, "
+                f"(SELECT count(*) FROM unnest(q.lexes) AS l WHERE c.tsv @@ to_tsquery('english', quote_literal(l))) "
+                f"AS matched {_JOIN}, q "
+                f"WHERE c.active AND q.query IS NOT NULL AND c.tsv @@ q.query ORDER BY matched DESC, score DESC LIMIT %s",
                 (query, k)).fetchall()
         return [Hit(**_hit(r), keyword_score=float(r["score"])) for r in rows]
 

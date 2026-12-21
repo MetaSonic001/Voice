@@ -159,3 +159,27 @@ def test_the_opener_is_said_only_when_an_answer_can_follow(client, container, do
     assert refused["outcome"] == "refused" and "look that up" not in refused["answer"]
     answered = client.post("/api/v1/ask", json={"question": "What is the minimum balance requirement for the savings account?"}).json()
     assert answered["outcome"] == "answered" and answered["answer"].startswith("Sure, let me look that up for you."), answered
+
+
+def test_keyword_search_ranks_a_passage_with_every_word_above_one_repeating_a_common_word(client, container):
+    """Office A2, 22 Dec: "gold loan processing fee" ranked the gold-loan table holding all four words 23rd, below
+    passages that say "gold loan" many times. Distinct words matched now come first."""
+    overview = (b"# Kw Probe Gold Overview\nGold loan, gold loan, gold loan: quick processing of your gold loan. "
+                b"Gold loan at home, gold loan top-up, gold loan renewal, gold loan in minutes.\n")
+    table = (b"# Kw Probe Gold Features\nFeature: Gold purity accepted | Details: 18 to 22 carat\nFeature: Age | Details: "
+             b"18 to 70 years\nFeature: Income proof | Details: not needed up to Rs 10 lakh\nFeature: Storage | Details: "
+             b"bank custody\nFeature: Processing fee | Details: up to Rs 750\nFeature: Minimum loan amount | Details: "
+             b"Rs 20,000\n")
+    ids = []
+    for name, body in (("kw-overview.md", overview), ("kw-table.md", table)):
+        r = client.post("/api/v1/documents", files={"file": (name, body)}, data={"category": "loans"})
+        assert r.status_code == 201, r.text
+        ids.append(r.json()["id"])
+    container.worker.run_pending()
+    try:
+        hits = [h for h in container.retriever.keyword("gold loan processing fee", 30)
+                if "Rs 750" in h.text or "gold loan in minutes" in h.text]  # this test's two passages
+        assert len(hits) == 2 and "Rs 750" in hits[0].text, [h.text[:40] for h in hits]
+    finally:
+        for i in ids:
+            client.delete(f"/api/v1/documents/{i}", params={"purge": "true"})

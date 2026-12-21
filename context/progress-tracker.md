@@ -142,6 +142,17 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
   fail, both routes: the model searched again instead of reading the rate rows it had (round 2 only; costs a second call);
 - A2 v3 stopped at T4: the script's "₹" arrived as "?" (Windows PowerShell pipes files as ASCII); scripts now ASCII-only;
 
+- office A2 v3, 22 Dec: **10/11**. Greeting in code; Platinum ₹25,000; RD ₹100; 2-year senior FD 7.50% (the table
+  fix works); balance; transactions; lounge access names cards; block confirmed, asked again after the side question,
+  cancelled. Failed: the gold-loan processing fee (Rs 750, in the KB). Cache 3,351 tokens from turn 3. Two first tokens
+  of 2.5-2.8 s (A2 now prints when a call was hedged);
+- RCA, reproduced on this laptop with the real KB in a scratch database (reranker off, as at the office): keyword search
+  ranked by `ts_rank_cd` over an OR of the words, which counts repeats and ignores how rare a word is: the gold-loan
+  table holding all four words came 23rd, below passages saying "gold loan" again and again; fused 7th, 6 go to the
+  model. Fixed: passages holding more DIFFERENT words of the question come first. Real KB, 79 golden questions: hit@1
+  51.9 -> 65.8%, hit@3 77.2 -> 84.8%, MRR 0.676 -> 0.769, keyword alone hit@6 70.9 -> 91.1%, hit@6 unchanged 92.4%;
+  gold loan 7th -> 1st; keyword query ~2 ms slower (213 chunks). Helps v1 too (same search);
+
 **Restart:** brain (new code and content).
 **Next:** office A2 v3 (same script) (`research/office-tests.md`): route, cache from turn 2, the 5 fixes; then the conversation
 set and B2; then fraud as a department.
