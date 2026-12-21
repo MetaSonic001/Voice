@@ -74,10 +74,14 @@ def messages(question: str, memory: AgentMemory, verified: bool, slots: Slots | 
     return [{"role": "system", "content": static_system(names)}, {"role": "user", "content": user}]
 
 
-def result_text(capability: str, facts: list[str], passages: list[Hit], question: str = "") -> str:
-    """The second call's extra user message: what the capability found (facts and slot ids; passages for kb_search)."""
+def result_text(capability: str, facts: list[str], passages: list[Hit], question: str = "", repeated: int = 0) -> str:
+    """The second call's extra user message: what the capability found (facts and slot ids; passages for kb_search).
+    `passages` are only the new ones; `repeated` counts those already shown in the first message (not shown twice)."""
     body = [f"Result of {capability}:"] + facts
     if passages:
         body.append(passages_text(passages, question))
+    if repeated:
+        body.append(("It also found " if passages else "It found only ") + f"{repeated} passage(s) already shown above. "
+                    "Answer from all the passages if any of them answers the question; write @cannot only if none does.")
     body.append("Now answer the caller. Header lines first (no @do this time), then the answer.")
     return "\n".join(body)

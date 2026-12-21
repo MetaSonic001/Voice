@@ -266,12 +266,17 @@ class _Run:
             return
         follow = list(msgs)  # the first call's messages (cached prefix), then what it said and what code found
         self.slots.add(result.slots)
-        self.passages = self.passages + result.passages
+        # Only passages the model has not seen yet (office 22-23 Dec: a re-search for nearly the caller's own words gave the
+        # same chunks again, shown twice; the model then wrote @cannot even with the answer in passage [1])
+        seen = {h.chunk_id for h in self.passages}
+        new = [h for h in result.passages if h.chunk_id not in seen]
+        repeated = len(result.passages) - len(new)
+        self.passages = self.passages + new
         self.checker = self._checker(result.facts)
         bridge = " ".join(self.spoken)
         follow += [{"role": "assistant", "content": f"@dept {self.header.department}\n@do {cap.name}\n{bridge}"},
-                   {"role": "user", "content": prompt.result_text(cap.name, result.facts, result.passages,
-                                                                              self.t.question)}]
+                   {"role": "user", "content": prompt.result_text(cap.name, result.facts, new,
+                                                                              self.t.question, repeated)}]
         meta: dict = {}
         self.second_from = len(self.spoken)
         async for event in self._stream(follow, meta, first=False, verified=customer is not None):
@@ -345,6 +350,8 @@ class _Run:
             ran = self.capability_note.get("name", "capability")
             self.second_header = {"department": header.department, "cannot": bool(header.cannot),
                                   "capability": header.capability or None}
+            if header.capability and header.capability not in REGISTRY:  # "@do not", "@do none": not a request
+                header.capability = ""
             if header.cannot or header.capability:  # no answer in the result (a second @do = "let me check" again,
                 self.mute = True                    # office A2 T3, 21 Dec): code says the refusal line (finish)
                 self.data["refused_because"] = (f"no source after {ran}" if header.cannot
@@ -367,8 +374,10 @@ class _Run:
         text = self.checker.sentence(sentence)
         if not text:
             return None
-        if self.second_from is not None and is_bridge(text):  # the second call can't run anything: a "let me
-            self.checker.dropped.append({"why": "bridge", "words": len(text.split())})  # check" is a promise never kept
+        if is_bridge(text) and (self.second_from is not None or self.decision.action == "answer"):
+            # the second call can't run anything, and a first call with no @do runs nothing: a "let me check" is a
+            # promise never kept (office B2, 23 Dec: Hindi minimum balance, the whole reply was "I'll look it up")
+            self.checker.dropped.append({"why": "bridge", "words": len(text.split())})
             return None
         self.spoken.append(text)
         return TurnEvent("sentence", self.lang, self.intent, text, speech_text(text, self.lang))

@@ -209,9 +209,21 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
     confirm).
   - Tests: Vaani integration 25 passed (+1), unit 306 passed; full offline suite not re-run.
 
+- office 23 Dec, second run (with the fixes above): **conversations 17/18, B2 14/15** (median first words 804 ms,
+  total 841 ms). C1 (topic switch in a card block) passes end to end; transactions are read with amounts; fd-13m gives
+  7.10% / 7.60%. Left, fixed 23 Dec:
+  - C2.3: the model searched again, saw the same rate-card passages twice and wrote @cannot. Now the second call sees
+    only new passages (repeats are counted and the model is told to answer from all of them), and a second-call @do
+    that names no capability ("@do not") is ignored instead of refusing.
+  - minbal-hindi "passed" with only "I'll look up the right information" and no @do. A let-me-check line with nothing
+    run is now dropped (refused instead of a broken promise); the Hindi and Hinglish patterns allow words in between;
+    the probe now needs a figure or a question.
+  - minbal-generic asked "which variant?" without naming any: left as model variance (the probe wants examples).
+  - Tests: Vaani integration 27 passed (+2), unit 307 passed (+1); full offline suite not re-run.
+
 **Restart:** brain (code and content).
-**Next:** at the office, the conversation script and B2 once more (about 60 LLM calls); merge if C1-C3 pass and B2
-stays at 13/15 or better.
+**Next:** at the office, B2 and the conversation script once more (about 60 LLM calls), then merge `vaani` into main
+if conversations stay at 17/18 or better and B2 at 13/15 or better; then the voice test.
 **Was next:** office A2 v3 (same script) (`research/office-tests.md`): route, cache from turn 2, the 5 fixes; then the conversation
 set and B2; then fraud as a department.
 

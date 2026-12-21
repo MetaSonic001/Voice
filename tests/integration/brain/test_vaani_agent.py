@@ -40,6 +40,8 @@ class ScriptedLLM(FakeLLM):
             return "@dept deposits\n@lang en\nLet me check the specific document list for that."
         if "Result of kb_search" in last and "locker" in last:
             return "@dept deposits\n@lang en\n@cannot\nI don't have the locker charges."
+        if "Result of kb_search" in last and "rd interest" in last.rsplit("Caller now:", 1)[-1].lower():
+            return "@dept deposits\n@lang en\n@do not\nThe recurring deposit rate is 6.75% for 12 months."  # office: stray @do
         if "Result of kb_search" in last:
             return "@dept deposits\n@lang en\nThe recurring deposit rate is 6.75% for 12 months."
         if "Result of transactions" in last:
@@ -79,11 +81,13 @@ class ScriptedLLM(FakeLLM):
             return '@dept deposits\n@lang en\n@do kb_search {"query": "recurring deposit rate"}\nLet me check that.'
         if "locker" in q:
             return '@dept deposits\n@lang en\n@do kb_search {"query": "locker charges"}\nLet me look that up.'
+        if "safe box" in q:  # office B2, 23 Dec: only a "let me check" line, and no @do
+            return "@dept deposits\n@lang en\nLet me check the safe box sizes for you."
         if "pension" in q:
             return "@dept deposits\n@lang en\n@cannot"
         if "bonus" in q:
             return "@dept deposits\n@lang en\nThe bonus rate is 9.99% this month."
-        if "rd rate" in q:
+        if "rd rate" in q or "rd interest" in q:
             return '@dept deposits\n@lang en\n@do kb_search {"query": "recurring deposit interest rate"}\nLet me look that up.'
         if "recurring deposit" in q and "6.75%" in last:
             return "@dept deposits\n@lang en\nThe recurring deposit rate is 6.75% for 12 months."
@@ -129,6 +133,27 @@ def test_search_asked_by_the_model_then_bridge_and_answer(client, llm):
     assert reply["outcome"] == "answered" and reply["answer"].startswith("Let me look that up.")
     assert "6.75%" in reply["answer"]
     assert _vaani(client, reply)["vaani"]["capability"]["name"] == "kb_search"
+
+
+def _shown(text: str) -> list[str]:
+    """The passages in one message, by their first line without the number ("[3] path (source)" -> "path (source)")."""
+    return [line.split("] ", 1)[1] for line in text.splitlines() if re.match(r"^\[\d+\] ", line)]
+
+
+def test_a_re_search_shows_no_passage_twice_and_a_stray_do_line_is_not_a_refusal(client, llm):
+    """Office 22-23 Dec: the second call saw the same passages twice and wrote @cannot, or wrote "@do not" and code
+    refused. Now only new passages are shown (the repeats are counted), and a @do naming no capability is ignored."""
+    reply = _ask(client, _session(client), "RD interest rate please?")
+    assert reply["outcome"] == "answered" and "6.75%" in reply["answer"], reply
+    first, result = llm.seen[-1].rsplit("Result of kb_search", 1)
+    assert not set(_shown(first)) & set(_shown(result))
+    data = _vaani(client, reply)
+    assert data["vaani"]["capability"]["name"] == "kb_search" and not data["vaani"].get("refused_because")
+
+
+def test_a_let_me_check_line_with_nothing_run_is_not_said_as_the_answer(client, llm):
+    reply = _ask(client, _session(client), "What safe box sizes do you have?")
+    assert reply["outcome"] == "refused" and "let me check" not in reply["answer"].lower(), reply
 
 
 def test_an_invented_figure_is_never_said(client, llm):

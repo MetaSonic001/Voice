@@ -17,7 +17,10 @@ from app.services.numbers import allowed_numbers, clean_markup, unsupported_numb
 
 
 _BRIDGE = re.compile(r"^\s*((let me|i'?ll|i will|allow me to) (check|look|find|see|confirm|get|pull|fetch)|"
-                     r"(one|just a|give me a) moment|ek (minute|second|pal)|main (check|dekh)|मैं (चेक|देख))", re.I)
+                     r"(one|just a|give me a) moment|ek (minute|second|pal)|main (check|dekh)|मैं (चेक|देख)|"
+                     # words between: "मैं आपके अकाउंट के प्रकार के अनुसार जानकारी देखती हूँ" (office B2, 23 Dec)
+                     r"मैं [^।?]{0,80}(चेक कर|देख)(ती|ता|ूँगी|ूंगी|ूँगा|ूंगा| लेती| लेता| रही| रहा)|"
+                     r"main [^.?]{0,60}(check|dekh)(ti|ta| karti| karta| kar rahi| kar raha))", re.I)
 
 
 def is_bridge(sentence: str) -> bool:

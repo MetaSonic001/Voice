@@ -397,3 +397,11 @@ def test_only_a_plain_greeting_stays_with_code(words, greeting):
     from app.agent import policy
 
     assert (policy.stays_with_v1(words) == "small talk") is greeting
+
+
+def test_a_let_me_check_line_with_words_in_between_is_a_bridge_but_an_answer_is_not():
+    from app.agent.checks import is_bridge
+    assert is_bridge("मैं आपके सेविंग्स अकाउंट के प्रकार और शाखा के स्थान के अनुसार सही जानकारी देखती हूँ।")  # office B2, 23 Dec
+    assert is_bridge("Main aapke account ki details check karti hoon.")
+    assert not is_bridge("न्यूनतम बैलेंस आपके अकाउंट के प्रकार पर निर्भर करता है।")
+    assert not is_bridge("Minimum FD tenure 7 din hai.")

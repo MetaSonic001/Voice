@@ -36,7 +36,8 @@ ITEMS = [
     ("minbal-hindi", None, "\u0938\u0947\u0935\u093f\u0902\u0917\u094d\u0938 \u0905\u0915\u093e\u0909\u0902\u091f "
      "\u092e\u0947\u0902 \u092e\u093f\u0928\u093f\u092e\u092e \u092c\u0948\u0932\u0947\u0902\u0938 "
      "\u0915\u093f\u0924\u0928\u093e \u0930\u0916\u0928\u093e \u0939\u094b\u0924\u093e \u0939\u0948?",
-     {"clarify", "answered"}, [], []),  # Hindi: "how much minimum balance must a savings account keep?"
+     {"clarify", "answered"}, ["\u20b9", "?"], []),  # Hindi: "how much minimum balance must a savings account keep?"
+    # a figure or a question back: 23 Dec it "passed" with only "I'll look up the right information" (no answer)
     ("swadesh-rate", None, "What interest does the AU Swadesh savings account give?", {"answered"}, ["6.75"], []),
     ("senior-savings-fd", None, "Senior citizen savings account mein FD par extra interest milta hai?",
      {"answered"}, ["0.50", "0.5"], []),
