@@ -101,12 +101,37 @@ tested like a specialist; at run time there is one call and one memory.
 
 - **Easier:** a new department = `app/departments/<name>/__init__.py` + `content/departments/<name>/playbook.md` + its
   tests. Cards move off v1's understanding call: card requests take one call instead of two.
-- **Harder:** the static prompt grows with each department (~150 tokens each, all cached). Past ~8 departments, only
-  the index of all and the playbook of the current one should be sent (a second cached block per department).
+- **Harder:** the static prompt grows with each department, all of it cached. Measured 21 Dec: the system message is
+  ~3,100 tokens, of which the 6 playbooks are ~1,000 (165 each on average; cards ~295). All 15 departments of the
+  domain map would be ~5,000-6,000 tokens. See "Prompt size" below for when to split it.
 - **Unchanged:** the voice layer, PII masking, search, slots, the figure check, the keypad code, v1's card executor,
   audit and the `/journeys` editor (the playbooks are locked prompts, as the `dept_*` prompts were).
 - **Revisit when:** a department needs a multi-step procedure the playbook can't hold (then a code procedure inside the
-  package), or departments pass ~8 (per-department prompt blocks).
+  package), or one of the prompt-size triggers below fires.
+
+## Prompt size: when to send only the current department's playbook (decided 21 Dec)
+
+The first version of this ADR said "past ~8 departments". That was a guess made before measuring; it is replaced by
+triggers that can be measured.
+
+**Today: every enabled playbook is in the system message.** Reasons:
+- it is small (table above) and cached, so it costs little time after the first call;
+- on a topic switch (deposits -> cards) the model already has the new department's rules. With only the current
+  playbook, a switch turn would either answer without the new rules or need a second LLM call with them (about half a
+  second more), and bank callers switch topics often;
+- the cache is shared by all callers, so splitting would not lose caching; that is not the reason to wait.
+
+**Split into two tiers** (always: persona, core rules, capabilities, the one-line department list; then: only the
+current department's playbook, its own cached block) **when any of these happens:**
+
+| Trigger | How it is noticed |
+|---|---|
+| The system message passes ~6,000 tokens | `test_the_system_message_stays_within_its_budget` fails (tests/unit/brain/departments/test_departments.py) |
+| Turns whose prompt is cached get slower on Bedrock | Speed & cost on `/calls`, the office A2 run |
+| One department's rules show up in another's answers | Conversation packs and real-call reviews |
+
+The playbook files and department packages do not change when this is done: only how `agent/prompt.py` puts the
+prompt together, and the switch turn in `agent/turn.py`.
 
 ## Links
 
