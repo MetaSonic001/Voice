@@ -1,14 +1,18 @@
-"""Products department: knowledge-base search (rates, fees, eligibility, documents, features).
+"""Capabilities every department may use: knowledge-base search and the start of the security check.
 
-One embedding per turn. The early search already embeds the caller's words; the search model runs one query at a time
-(a lock in adapters/models.py), so a second embedding of the model's search words queued behind the first and, on a
-busy CPU, ran past SEARCH_TIMEOUT_S: every product answer of office A2 (21 Dec) came from keyword search alone. Now the
-meaning side reuses the caller's vector (cached by the retriever) and only the keyword side uses the model's words.
+kb_search: one embedding per turn. The early search already embeds the caller's words; the search model runs one
+query at a time (a lock in adapters/models.py), so a second embedding of the model's search words queued behind the
+first and, on a busy CPU, ran past SEARCH_TIMEOUT_S: every product answer of office A2 (21 Dec) came from keyword
+search alone. Now the meaning side reuses the caller's vector (cached by the retriever) and only the keyword side uses
+the model's words.
+
+verify: the agent runs the keypad step itself (it needs the session, not a Result), so `run` is never called; the
+entry is here so the model sees it in the one list and policy treats it like every other capability.
 """
 
 import asyncio
 
-from app.capabilities.registry import Capability, Context, Result, register
+from app.agent.capabilities import Capability, Context, Result, register
 from app.services.kbmeta import select_sources
 from app.services.passages import usable_passages
 from app.services.retrieval import rrf_fuse, without_reranker
@@ -51,7 +55,18 @@ async def kb_search(ctx: Context, args: dict) -> Result:
     return Result(passages=passages, note={"query": query, **notes})
 
 
+async def _verify_not_run(ctx: Context, args: dict) -> Result:  # pragma: no cover - the agent handles verify itself
+    raise RuntimeError("verify is run by the agent")
+
+
 register(Capability(
-    name="kb_search", department="products", access="public",
+    name="kb_search", access="public",
     what="Search the bank's documents when the passages you have don't answer a product question.",
     args='{"query": "<short English search words>"}', run=kb_search))
+
+register(Capability(
+    name="verify", access="public",
+    what="Start the security check (a code on the keypad) before any of the caller's own data or any change to "
+         "their cards. Use it when they ask about their own accounts, deposits, loans, cards or transactions, or ask "
+         "for a card change, and are not verified yet.",
+    args="{}", run=_verify_not_run))

@@ -1,0 +1,19 @@
+"""Deposits: savings and current accounts, fixed and recurring deposits. Product questions from the knowledge base;
+the verified caller's own accounts, deposits and transactions (read only). Closing a deposit, KYC or address changes
+and fee reversals go to people (v1's deposits team).
+
+Playbook: brain/content/departments/deposits/playbook.md
+"""
+
+from app.agent.departments import Department, register
+from app.departments.deposits import transactions  # noqa: F401  (registers `transactions`)
+from app.departments.deposits.tenure import row_note
+
+DEPARTMENT = register(Department(
+    name="deposits",
+    about="savings and current accounts, fixed deposits, recurring deposits: rates, charges, minimum balance, rules; "
+          "and the caller's own accounts, deposits, balances and transactions (read only)",
+    capabilities=("kb_search", "verify", "transactions"),
+    team="deposits",
+    passage_note=row_note,
+))

@@ -36,7 +36,7 @@ from app.config import ROOT
 SEED_DIR = ROOT / "content"
 EDITABLE_PROMPTS = ("answer_style", "judge", "summary")  # prompts/*.md a release may change
 LOCKED_PROMPTS = ("answer_rules", "understand", "translate", "copilot_review", "copilot_draft",
-                  "agent", "dept_products", "dept_accounts", "dept_general")  # agent*, dept_*: Vaani (agent/prompt.py)
+                  "agent")  # agent: Vaani (agent/prompt.py). Its department playbooks are locked too (`dept_<name>`)
 PIN_HOURS = 3  # a call keeps its release this long (calls are minutes long)
 PM_PREFIX = "pm."  # responses a product manager created on /journeys (not used by code-managed journeys)
 DEFINITIONS = ("flows", "phrases", "intents", "tests")  # whole items a release replaces (None removes a PM-created one)
@@ -65,6 +65,9 @@ def read_seed(folder: Path = SEED_DIR) -> dict:
     # \r\n -> \n: a Windows checkout must not change a prompt (the replay cache and the model see the exact text)
     data["prompts"].update({p.stem: p.read_text(encoding="utf-8").replace("\r\n", "\n").removesuffix("\n")
                             for p in sorted((folder / "prompts").glob("*.md"))})
+    # Vaani's department playbooks (ADR 0041): departments/<name>/playbook.md, read as the locked prompt dept_<name>
+    data["prompts"].update({f"dept_{p.parent.name}": p.read_text(encoding="utf-8").replace("\r\n", "\n").removesuffix("\n")
+                            for p in sorted((folder / "departments").glob("*/playbook.md"))})
     return data
 
 

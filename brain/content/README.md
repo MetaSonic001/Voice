@@ -8,6 +8,7 @@ Everything the agent says that the AI doesn't write on the spot, plus the prompt
 | `languages/<code>.json` | One file per other language: message id -> text. A sentence a file doesn't have is said in English (ADR 0033) |
 | `catalog.json` (ADR 0035) | `flows` (authored journeys: steps, entries, hook, mode), `phrases` (reusable pieces with variants), `intents` (what starts a journey; `custom` ones are added to understanding when published), `tests` (saved tests), `patterns`, plus `names` / rules for messages and `pm.*` responses made by the product manager |
 | `prompts/*.md` | Long prompts: `answer_style` (editable), `answer_rules` (locked), `understand` (locked), `judge`, `summary` (editable), `translate` (locked) |
+| `departments/<name>/playbook.md` | Vaani's department rules (ADR 0041), read as the locked prompt `dept_<name>`; the department's code is `app/departments/<name>/`. `prompts/agent.md` holds the rules shared by every department |
 
 ## How it is used
 

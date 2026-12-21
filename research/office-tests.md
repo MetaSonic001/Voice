@@ -19,7 +19,19 @@ conversations, capped). Paste outputs back into the chat.
 | A2 again | 21 Dec | T2 (RD rate) refused by Vaani with the colleague offer: right, the RD rate is not in the KB (SQL check). T3-T6 went to v1: the pending colleague offer sent every later turn to v1 (fixed). v1 also refused the 2-year senior FD | — |
 | A2 third | 21 Dec | All turns on Vaani. 2-year senior FD 7.50% (right row; code now names the row, agent/tenure.py). Home loan documents: a second "let me check" counted as an answer (fixed: held back, refusal). Search missed 350 ms on 4 turns and PII took 1.4 s: CPU contention on the laptop; own-data turns no longer wait for search | — |
 
-## Next: the Vaani folder (one time, then the three tests below)
+## Next: departments (ADR 0041, 21 Dec): A1 and A2 again, then B2
+
+The departments are now deposits, cards, loans, digital, investments and general (no more products / accounts), and
+cards can block, unblock and switch channels (confirmed in code). The format changed, so the model must be checked
+again before the B2 comparison.
+
+| Id | What | Cost | Command (Vaani folder, normal PowerShell) |
+|---|---|---|---|
+| **A1 departments** | Does Luna pick the right department and write `card_action`? 7 turns straight to Bedrock | 7 LLM calls | `Get-Content research\scripts\agent_probe.py \| docker compose exec -T brain python -` |
+| **A2 departments** | One call of 8 turns: greeting, 3 product questions, balance (keypad code), transactions, a card question, a card block answered "no" (the demo card is never changed) | about 10 LLM calls | `Get-Content research\scripts\vaani_probe.py \| docker compose exec -T brain python -` |
+| CPU probe, B2 | As before (`cpu_probe.py`, `compare_probe.py`); B2 only when the owner is happy with the design | free, ~30 calls | below |
+
+## Earlier: the Vaani folder (one time, then the three tests below)
 
 Steps and exact commands: `vaani-office-setup.md`. Run one stack at a time (memory).
 

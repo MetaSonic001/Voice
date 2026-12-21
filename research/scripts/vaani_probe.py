@@ -1,7 +1,8 @@
-"""A2: Vaani end to end through the brain's API, with the real search, PII check, mock bank and Bedrock. About 8 LLM calls.
+"""A2: Vaani end to end through the brain's API, with the real search, PII check, mock bank and Bedrock. About 10 LLM calls.
 
-One call, six turns, as a caller would: three product questions (two of them were refused on 20 Dec when search timed
-out), a greeting, then own data (the keypad code is read from the dev "SMS"), then transactions. Prints per turn:
+One call, eight turns, as a caller would: a greeting, three product questions (two of them were refused on 20 Dec when
+search timed out), own data (the keypad code is read from the dev "SMS"), transactions, a card product question, and a
+card block (ADR 0041) that is answered "no" at the confirmation, so the demo card is never changed. Prints per turn:
 which engine answered (Vaani or v1, and why), first words time, search wait, LLM first token, cached tokens, and what
 was said. Needs AGENT_ENGINE=vaani in brain/.env and the brain restarted.
 
@@ -21,6 +22,8 @@ TURNS = [
     "FD rate for senior citizens for 2 years?",
     "What is my account balance?",  # -> keypad code, then the answer
     "Show me my last three transactions",
+    "Do your credit cards come with airport lounge access?",
+    "Please block my debit card for now",  # -> "which card?" (answered in code) -> confirmation -> "no"
 ]
 
 
@@ -64,8 +67,15 @@ def main() -> None:
                 print("    no dev SMS code shown (AUTH simulated SMS off?): stopping here")
                 return
             ok = call("POST", "/auth/verify", {"session_id": sid, "code": code.group(1)})
-            show(n, "(keypad code entered)", ok["reply"])
-    print("\nRead: every turn but T1 should say VAANI; T2-T4 answered with a figure; first words under ~1.5 s.")
+            reply = ok["reply"]
+            show(n, "(keypad code entered)", reply)
+        if reply["outcome"] == "clarify" and (digits := re.findall(r"\b\d{4}\b", reply["answer"])):
+            reply = call("POST", "/ask", {"question": digits[0], "session_id": sid})  # "which card?": read in code
+            show(n, f"(card {digits[0]})", reply)
+        if reply["outcome"] == "confirm" and "block" in q:
+            show(n, "(no: nothing is changed)", call("POST", "/ask", {"question": "no", "session_id": sid}))
+    print("\nRead: every turn but T1 should say VAANI; T2-T4 answered with a figure; T8 department cards, a confirmation\n"
+          "question naming the card, nothing done after the no; first words under ~1.5 s.")
 
 
 if __name__ == "__main__":

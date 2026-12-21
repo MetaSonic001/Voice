@@ -1,11 +1,15 @@
-"""One turn of the Vaani agent (ADR 0040): one streamed LLM call, code-owned policy, slots, checks.
+"""One turn of the Vaani agent (ADR 0040, 0041): one streamed LLM call, code-owned policy, slots, checks.
 
     caller's words ──► [early search, started beside the PII check]
                   ──► one streamed call: header (@dept, @lang, @do) + words
-                       ├─ other department ──► NotMine: v1 takes the turn (nothing was said yet)
+                       ├─ not a Vaani department ──► NotMine: v1 takes the turn (nothing was said yet)
                        ├─ answer ──► each sentence checked, slots filled ──► spoken as it arrives
                        ├─ verify ──► the keypad step (v1's, unchanged)
-                       └─ capability ──► bridge line spoken while it runs ──► second call explains the result
+                       ├─ read capability ──► bridge line spoken while it runs ──► second call explains the result
+                       └─ action capability ──► code says the locked lines (confirmation question); no second call;
+                                                 the caller's "yes" is read in code next turn (v1's executor)
+
+The engine knows no department: they are packages in app/departments/ (agent/departments.py).
 
 Plugged into v1's turn (services/conversation.py `_turn`) where v1 would read a new request: everything before it
 (keypad entries, yes/no to a question v1 asked, PII masking, call history) and after it (trace, audit, metrics) is
@@ -17,13 +21,13 @@ import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 
-from app.agent import policy, prompt
+from app.agent import departments, policy, prompt
+from app.agent.capabilities import REGISTRY, Context, Result
 from app.agent.checks import Checker, is_bridge
 from app.agent.memory import AgentMemory, Task
 from app.agent.protocol import Header, OutputReader
 from app.agent.search import EarlySearch, about_own_data, worth_searching
 from app.agent.slots import Slots, holdings
-from app.capabilities import REGISTRY, Context, Result
 from app.domain import Hit
 from app.services.content import phrase
 from app.services.dialogue import describe_facts
@@ -34,7 +38,17 @@ from app.services.passages import usable_passages
 from app.services.sentences import SentenceSplitter
 from app.services.turns import Reply, TurnEvent
 
-INTENT = {"accounts": "personal", "products": "general", "general": "smalltalk"}
+
+def intent_of(dept: str, capability: str, verified_used: bool, passages: int) -> str:
+    """v1's intent label for the trace, audit and metrics (a label only: code decided the turn already)."""
+    cap = REGISTRY.get(capability)
+    if cap is not None and cap.kind == "action":
+        return "action"
+    if verified_used or (cap is not None and cap.access == "verified"):
+        return "personal"
+    if dept == "general" and not passages:
+        return "smalltalk"
+    return "general"
 
 
 class NotMine(Exception):
@@ -84,7 +98,7 @@ class Agent:
         slots = holdings(customer, self.s.demo_today) if verified else Slots()
         passages = await self._early_passages(t)
         msgs = prompt.messages(t.question, mem, verified, slots if verified else None, passages, t.history,
-                               describe_facts(t.facts))
+                               describe_facts(t.facts), policy.enabled(self.s))
         run = _Run(t, mem, slots, passages, self)
         async for event in run.first_call(msgs, verified):
             yield event
@@ -127,8 +141,9 @@ class Agent:
         result = await asyncio.to_thread(self.auth.start, t.session_id, t.question)
         mem.tasks.append(Task(run.header.capability if run.header.capability != "verify" else "verify",
                               dict(run.header.args), "waiting_code", mem.turn))
-        mem.department = "accounts"
-        mem.note("accounts", t.question, "security check")
+        dept = run.decision.department or mem.department or "general"
+        mem.department = dept
+        mem.note(dept, t.question, "security check")
         t.state.agent = mem.to_dict()
         t.data["vaani"] = run.trace("needs_verification")
         async for event in self.auth_step(t.tid, t.session_id, result, run.lang, "personal"):
@@ -150,6 +165,19 @@ class _Run:
         self.mute = False  # the second call wrote @cannot: its words are not said
         self.second_from: int | None = None  # where the second call's sentences start in self.spoken
         self.checker = self._checker()
+        self.action: Result | None = None  # an action capability's result: code's lines, the question it left open
+
+    @property
+    def dept(self) -> str:
+        return self.decision.department or self.mem.department or "general"
+
+    @property
+    def intent(self) -> str:
+        return intent_of(self.dept, self.header.capability, bool(self.checker.used), len(self.passages))
+
+    def _is_action(self) -> bool:
+        cap = REGISTRY.get(self.header.capability)
+        return self.decision.action == "run" and cap is not None and cap.kind == "action"
 
     def _checker(self, facts: list[str] | None = None) -> Checker:
         sources = "\n".join([self.t.question, *(h.text for h in self.passages), *self.slots.index, *(facts or [])])
@@ -165,13 +193,13 @@ class _Run:
 
     async def capability(self, msgs: list[dict], customer) -> AsyncIterator[TurnEvent]:
         cap = REGISTRY[self.header.capability]
-        if not self.spoken:  # the model gave no bridge line: never leave the caller in silence while code works
+        if not self.spoken and cap.kind == "read":  # no bridge line: never leave the caller in silence while code works
             text = phrase("core.one_moment", self.lang)
             self.spoken.append(text)
-            yield TurnEvent("sentence", self.lang, INTENT.get(self.header.department, "general"), text,
-                            speech_text(text, self.lang))
+            yield TurnEvent("sentence", self.lang, self.intent, text, speech_text(text, self.lang))
         ctx = Context(question=self.t.question, settings=self.s, retriever=self.agent.retriever, customer=customer,
-                      timings=self.t.timings, early_search=self.t.early)
+                      timings=self.t.timings, early_search=self.t.early, session_id=self.t.session_id,
+                      lang=self.lang, journeys=self.agent.journeys)
         t0 = time.perf_counter()
         try:
             result = await asyncio.wait_for(cap.run(ctx, self.header.args), self.s.agent_capability_timeout_s)
@@ -183,6 +211,16 @@ class _Run:
         self.capability_note = {"name": cap.name, "status": result.status, **result.note}
         if result.status == "unavailable" or (result.status == "not_found" and cap.name == "kb_search"):
             self.data["refused_because"] = f"{cap.name} {result.status}"
+            return
+        if cap.kind == "action":  # code's own lines (v1's card journey): said as they are, no second call
+            self.action = result
+            for text in result.say:
+                self.spoken.append(text)
+                yield TurnEvent("sentence", self.lang, self.intent, text, speech_text(text, self.lang))
+            traces = self.agent.traces
+            if traces and self.t.session_id:
+                await asyncio.to_thread(traces.set_pending, self.t.session_id, result.pending)
+            self.data["journey"] = {**result.note, **({"waiting_for": result.pending["kind"]} if result.pending else {})}
             return
         follow = list(msgs)  # the first call's messages (cached prefix), then what it said and what code found
         self.slots.add(result.slots)
@@ -228,8 +266,8 @@ class _Run:
         if kind == "header":
             event = self._on(value, first, verified)
             return [event] if event else []
-        if self.mute or (first and self.decision.action not in ("answer", "run")):
-            return []  # verify / refuse: the model's words are not said (code says the right line)
+        if self.mute or (first and (self.decision.action not in ("answer", "run") or self._is_action())):
+            return []  # verify / refuse / an action: the model's words are not said (code says the right line)
         return [e for e in map(self._say, splitter.feed(value)) if e]
 
     def _on(self, header: Header, first: bool, verified: bool) -> TurnEvent | None:
@@ -249,7 +287,7 @@ class _Run:
         self.decision = policy.decide(header, verified, self.s)
         if self.decision.action == "v1":
             raise NotMine(self.decision.reason)
-        return TurnEvent("understood", self.lang, INTENT.get(self.header.department, "general"))
+        return TurnEvent("understood", self.lang, self.intent)
 
     def _say(self, sentence: str) -> TurnEvent | None:
         text = self.checker.sentence(sentence)
@@ -259,19 +297,19 @@ class _Run:
             self.checker.dropped.append({"why": "bridge", "words": len(text.split())})  # check" is a promise never kept
             return None
         self.spoken.append(text)
-        return TurnEvent("sentence", self.lang, INTENT.get(self.header.department, "general"), text,
-                         speech_text(text, self.lang))
+        return TurnEvent("sentence", self.lang, self.intent, text, speech_text(text, self.lang))
 
     async def finish(self) -> AsyncIterator[TurnEvent]:
-        dept = self.header.department if self.header.department in policy.DEPARTMENTS else self.mem.department
-        intent = INTENT.get(dept, "general")
+        dept, intent = self.dept, self.intent
         answered = [s for s in self.spoken if s]
         second = answered[self.second_from:] if self.second_from is not None else None
         if second == [] and not self.data.get("refused_because"):
             self.data["refused_because"] = "no answer after the result"  # nothing, or only "let me check" (held back)
         bridge_only = self.decision.action == "run" and self.data.get("refused_because") and (
             len(answered) <= 1 or second is not None)
-        if not answered or bridge_only or self.decision.action == "refuse":
+        if self.action is not None and answered:  # an action: code's lines were said; its question is pending
+            outcome, reason = self.action.outcome or "answered", None
+        elif not answered or bridge_only or self.decision.action == "refuse":
             reason = (self.data.get("refused_because") or (self.decision.reason if self.decision.action == "refuse" else "")
                       or ("checks" if self.checker.dropped else "no_answer"))
             key = "core.unavailable" if "unavailable" in reason else "core.refuse"
@@ -288,7 +326,7 @@ class _Run:
         self.data["vaani"] = self.trace(outcome)
         full = " ".join(answered)
         citations = [{"chunk_id": h.chunk_id, "document": h.document_title, "section": h.section_path}
-                     for h in self.passages] if dept == "products" and outcome != "refused" else []
+                     for h in self.passages] if self.passages and outcome not in ("refused", "confirm") else []
         yield TurnEvent("done", self.lang, intent, reply=Reply(
             self.t.tid, self.t.session_id, outcome, intent, self.lang, full, speech_text(full, self.lang),
             reason=reason, citations=citations))
@@ -298,12 +336,13 @@ class _Run:
         journeys, traces = self.agent.journeys, self.agent.traces
         if not (journeys and traces and self.t.session_id):
             return
-        team = "general" if dept in ("products", "general") else "deposits"
+        found = departments.get(dept)
+        team = found.team if found else "general"
         offer = journeys.offer_transfer(team, self.lang, f"the agent could not answer ({reason})")
         await asyncio.to_thread(traces.set_pending, self.t.session_id, offer.pending)
 
     def trace(self, outcome: str) -> dict:
-        return {"engine": "vaani", "department": self.header.department, "other": self.header.other,
+        return {"engine": "vaani", "department": self.dept, "filed_as": self.header.department, "other": self.header.other,
                 "capability": self.capability_note or (self.header.capability or None),
                 "decision": self.decision.action, "decision_reason": self.decision.reason, "outcome": outcome,
                 "slots_used": sorted(set(self.checker.used)), "dropped": self.checker.dropped,

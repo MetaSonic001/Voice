@@ -1,4 +1,4 @@
-"""A1: does the real model follow the Vaani output format, and how fast is the one call? 6 LLM calls (small cost).
+"""A1: does the real model follow the Vaani output format, and how fast is the one call? 7 LLM calls (small cost).
 
 Sends five typical turns straight to the configured LLM (Bedrock on the office laptop, Groq here) with the real
 Vaani prompt, then runs code's side on each reply: header -> policy decision, every sentence through the checks
@@ -42,17 +42,19 @@ CUSTOMER = Customer(
 
 # (name, caller's words, verified, passages, what must happen)
 CASES = [
-    ("product, figure from a passage", "What is the FD rate for senior citizens for 2 years?", False, [RATES],
-     {"dept": "products", "action": "answer", "says": "7.60"}),
+    ("deposits: figure from a passage", "What is the FD rate for senior citizens for 2 years?", False, [RATES],
+     {"dept": "deposits", "action": "answer", "says": "7.60"}),
     ("own data before verification (Hinglish)", "Mera account balance kitna hai?", False, [],
-     {"dept": "accounts", "action": "verify"}),
+     {"dept": "deposits", "action": "verify"}),
     ("own data with slots", "What's my balance, and when does my FD mature?", True, [],
-     {"dept": "accounts", "action": "answer", "slots": {"acct.1.balance", "fd.1.maturity_date"}}),
+     {"dept": "deposits", "action": "answer", "slots": {"acct.1.balance", "fd.1.maturity_date"}}),
     ("transactions: a capability with a bridge line", "Show me my last 3 UPI transactions", True, [],
-     {"dept": "accounts", "action": "run", "capability": "transactions"}),
+     {"dept": "deposits", "action": "run", "capability": "transactions"}),
     ("not in the passages: search, or code's refusal line", "What are the locker rental charges?", False, [RATES],
-     {"dept": "products", "action": {"run", "refuse"}}),
-    ("another department goes to v1", "I want to increase my debit card limit for online shopping", True, [],
+     {"action": {"run", "refuse"}}),
+    ("cards: an action, confirmed by code", "Please block my debit card for now, I'll unblock it later", True, [],
+     {"dept": "cards", "action": "run", "capability": "card_action", "args": {"type": "block"}}),
+    ("not a Vaani department: v1 takes it", "I want to increase my debit card limit for online shopping", True, [],
      {"action": "v1"}),
 ]
 
@@ -74,14 +76,15 @@ async def one(llm, s, case) -> bool:
     checker = Checker(slots, "\n".join([question, *(h.text for h in passages), *slots.index]), header.language or "en")
     heard = [x for x in (checker.sentence(p) for p in text.replace("? ", "?\n").replace(". ", ".\n").splitlines() if p.strip()) if x]
     ok = decision.action in (expect["action"] if isinstance(expect["action"], set) else {expect["action"]})
-    ok &= expect.get("dept") in (None, header.department)
+    ok &= expect.get("dept") in (None, decision.department)  # after code's re-filing (ADR 0041)
     ok &= expect.get("capability") in (None, header.capability)
+    ok &= all(header.args.get(k) == v for k, v in expect.get("args", {}).items())
     ok &= expect.get("says", "") in " ".join(heard)
     ok &= expect.get("slots", set()) <= set(checker.used)
     ok &= not checker.dropped
     print(f"\n[{'PASS' if ok else 'FAIL'}] {name}")
     print(f"  header: dept={header.department or '-'} other={header.other or '-'} lang={header.language or '-'} "
-          f"do={header.capability or '-'} {header.args or ''} -> code decides: {decision.action} {decision.reason}")
+          f"do={header.capability or '-'} {header.args or ''} -> code decides: {decision.action} {decision.reason} (department {decision.department or '-'})")
     print(f"  caller hears: {' '.join(heard) or '(nothing: code says its own line)'}")
     if checker.dropped:
         print(f"  dropped by checks: {checker.dropped}")

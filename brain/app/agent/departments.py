@@ -1,0 +1,59 @@
+"""The department registry (ADR 0041). The engine knows no department by name: it finds them here.
+
+A department is a package `app/departments/<name>/` whose `__init__.py` defines `DEPARTMENT = Department(...)`, plus
+its playbook `brain/content/departments/<name>/playbook.md` (read as the locked prompt `dept_<name>`). Adding one:
+write both, list the package in `app/departments/__init__.py`, add its tests under `tests/unit/brain/departments/`.
+
+Departments not listed here (fraud, complaints, payments, sales, transfers) are still v1's: the model names them with
+`@dept other <name>` and v1 takes the turn before anything is said.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+V1_DEPARTMENTS = ("fraud", "complaints", "payments", "sales", "priority", "handover")  # still v1's (agent prompt: @dept other)
+
+
+@dataclass(frozen=True)
+class Department:
+    name: str
+    about: str  # one line the model reads in the department index
+    capabilities: tuple[str, ...]  # the only capabilities a turn of this department may run
+    team: str  # v1's team (catalog settings.departments) a colleague offer transfers to
+    passage_note: Callable[[str, str], str] | None = field(default=None, compare=False)  # (question, passage) -> note
+
+
+_ALL: dict[str, Department] = {}
+
+
+def register(d: Department) -> Department:
+    assert d.name not in _ALL and d.name not in V1_DEPARTMENTS and d.name != "other", d.name
+    _ALL[d.name] = d
+    return d
+
+
+def all_departments() -> dict[str, Department]:
+    """Every department, in the order the package lists them (importing it registers them)."""
+    import app.departments  # noqa: F401  (registers on first import)
+    return _ALL
+
+
+def get(name: str) -> Department | None:
+    return all_departments().get(name)
+
+
+def owner_of(capability: str) -> list[str]:
+    """The departments that list this capability."""
+    return [d.name for d in all_departments().values() if capability in d.capabilities]
+
+
+def passage_notes(question: str, text: str) -> str:
+    """Notes code adds under a passage (e.g. deposits: the rate row that covers the tenure asked). The department is
+    not known yet when the first call is built, so every department's hook is asked; each answers only for its own."""
+    notes = [d.passage_note(question, text) for d in all_departments().values() if d.passage_note]
+    return "\n".join(n for n in notes if n)
+
+
+def index() -> str:
+    """The department index the model reads (static, cached)."""
+    return "\n".join(f"- {d.name}: {d.about}" for d in all_departments().values())

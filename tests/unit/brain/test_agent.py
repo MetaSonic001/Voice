@@ -1,4 +1,5 @@
-"""Vaani agent (brain/app/agent, capabilities): the pieces code decides, without a database or an LLM."""
+"""Vaani engine (brain/app/agent): the pieces code decides, without a database or an LLM. Each department's own
+pieces: tests/unit/brain/departments/."""
 
 from datetime import date
 
@@ -65,23 +66,47 @@ def _h(chunks):
 
 
 @pytest.mark.parametrize("chunks,verified,action", [
-    (["@dept products\nThe rate is..."], False, "answer"),
-    (["@dept other cards\n"], True, "v1"),
+    (["@dept deposits\nThe rate is..."], False, "answer"),
+    (["@dept other fraud\n"], True, "v1"),
+    (["@dept products\nan old department name"], True, "v1"),
     (["\nno header at all"], True, "v1"),
-    (["@dept accounts\n@do verify {}\nSure."], False, "verify"),
-    (["@dept accounts\n@do verify {}\nSure."], True, "answer"),
-    (["@dept accounts\n@do transactions {}\nOne moment."], True, "refuse"),  # switched off in S
-    (["@dept products\n@do launch_rocket {}\n"], True, "refuse"),
-    (["@dept products\n@do kb_search {\"query\": \"fd rates\"}\n"], False, "run"),
-    (["@dept products\n@lang en\n@cannot\n"], False, "refuse"),
-    (["@dept products\n@cannot\n@do kb_search {\"query\": \"locker\"}\n"], False, "run"),  # a search first
+    (["@dept deposits\n@do verify {}\nSure."], False, "verify"),
+    (["@dept deposits\n@do verify {}\nSure."], True, "answer"),
+    (["@dept deposits\n@do transactions {}\nOne moment."], True, "refuse"),  # switched off in S
+    (["@dept loans\n@do launch_rocket {}\n"], True, "refuse"),
+    (["@dept deposits\n@do kb_search {\"query\": \"fd rates\"}\n"], False, "run"),
+    (["@dept loans\n@lang en\n@cannot\n"], False, "refuse"),
+    (["@dept deposits\n@cannot\n@do kb_search {\"query\": \"locker\"}\n"], False, "run"),  # a search first
+    (["@dept cards\n@do card_action {\"type\": \"block\"}\n"], False, "verify"),  # an action needs the keypad first
+    (["@dept cards\n@do card_action {\"type\": \"block\"}\n"], True, "run"),
 ])
 def test_code_decides(chunks, verified, action):
     assert policy.decide(_h(chunks), verified, S).action == action
 
 
 def test_own_data_capability_needs_verification():
-    assert policy.decide(_h(["@dept accounts\n@do transactions {}\n"]), False, Settings()).action == "verify"
+    assert policy.decide(_h(["@dept deposits\n@do transactions {}\n"]), False, Settings()).action == "verify"
+
+
+def test_a_capability_runs_only_in_a_department_that_lists_it():
+    """Filed under the wrong department, a capability another department owns is re-filed there (and traced)."""
+    d = policy.decide(_h(["@dept general\n@do card_action {\"type\": \"block\"}\n"]), True, Settings())
+    assert (d.action, d.department, d.reason) == ("run", "cards", "refiled from general")
+    d = policy.decide(_h(["@dept loans\n@do transactions {}\n"]), True, Settings())
+    assert (d.action, d.department) == ("run", "deposits")
+    # Groq, 21 Dec: "Mera account balance kitna hai?" filed under general; general holds no own data
+    d = policy.decide(_h(["@dept general\n@do verify {}\nOne check first."]), False, Settings())
+    assert (d.action, d.department) == ("verify", "deposits")
+
+
+def test_kill_switch_per_department_or_capability():
+    off = Settings(agent_disabled="cards")
+    assert policy.decide(_h(["@dept cards\nLounge access is..."]), True, off).action == "v1"
+    assert policy.decide(_h(["@dept general\n@do card_action {}\n"]), True, off).action == "v1"  # no re-filing into it
+    assert "cards" not in policy.enabled(off)
+    only_action = Settings(agent_disabled="card_action")
+    assert policy.decide(_h(["@dept cards\nLounge access is..."]), True, only_action).action == "answer"
+    assert policy.decide(_h(["@dept cards\n@do card_action {}\n"]), True, only_action).action == "refuse"
 
 
 def test_fraud_words_never_reach_the_agent():
@@ -162,36 +187,6 @@ def test_passages_go_to_the_model_whole_with_their_source():
     assert "39 months | 7.39% | 7.89%" in text and len(table) > 900 and text.startswith("Passages:\n[1] FD > Rates (")
 
 
-# ── tenure rows: code picks the rate-card row (Groq, 21 Dec: "2 years" read from the 24-months-1-day row) ──
-
-CARD = ("Rate of Interest › Interest Rate Tenure: 12 Months 1 Day to 15 Months | Regular: 7.10% | Senior citizen: 7.60% "
-        "Tenure: 15 Months 1 Day to 18 Months | Regular: 7.00% | Senior citizen: 7.50% "
-        "Tenure: 18 Months 1 Day to 24 Months | Regular: 7.00% | Senior citizen: 7.50% "
-        "Tenure: 24 Months 1 Day to 30 Months | Regular: 7.10% | Senior citizen: 7.60%")
-
-
-@pytest.mark.parametrize("question,row_start", [
-    ("FD rate for senior citizens for 2 years?", "Tenure: 18 Months 1 Day to 24 Months"),
-    ("two years FD rate", "Tenure: 18 Months 1 Day to 24 Months"),
-    ("FD for 13 months", "Tenure: 12 Months 1 Day to 15 Months"),
-    ("do saal ka FD rate kya hai", "Tenure: 18 Months 1 Day to 24 Months"),
-    ("25 months fixed deposit", "Tenure: 24 Months 1 Day to 30 Months"),
-])
-def test_code_names_the_row_that_covers_the_tenure(question, row_start):
-    from app.agent.tenure import row_note
-
-    note = row_note(question, CARD)
-    assert row_start in note and note.startswith("(Code: for ")
-    assert note.count("Tenure:") == 1
-
-
-@pytest.mark.parametrize("question", ["What is the FD rate?", "FD for 1 year or 2 years?", "senior citizen FD 5 years"])
-def test_no_row_note_without_one_clear_tenure_inside_the_table(question):
-    from app.agent.tenure import row_note
-
-    assert row_note(question, CARD) == ""
-
-
 @pytest.mark.parametrize("sentence,bridge", [
     ("Let me check the specific document list for home loans.", True), ("I'll look that up for you.", True),
     ("One moment please.", True), ("Let me explain the two options.", False), ("The rate is 7.50%.", False),
@@ -247,7 +242,7 @@ def _ctx(timings):
 def test_kb_search_reuses_the_callers_vector_and_uses_the_models_words_for_keywords():
     import asyncio
 
-    from app.capabilities.products import _search
+    from app.departments.common import _search
 
     ctx = _ctx({})
     _, timings = asyncio.run(_search(ctx, "senior citizen fixed deposit interest rate 2 years"))
@@ -258,7 +253,7 @@ def test_kb_search_reuses_the_callers_vector_and_uses_the_models_words_for_keywo
 def test_kb_search_after_a_vector_timeout_uses_keywords_only():
     import asyncio
 
-    from app.capabilities.products import _search
+    from app.departments.common import _search
 
     ctx = _ctx({"dense_timeout": True})
     _, timings = asyncio.run(_search(ctx, "senior citizen fd rate"))

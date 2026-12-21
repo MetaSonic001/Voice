@@ -1,6 +1,7 @@
 # ADR-0040: Vaani: one streamed LLM call per turn for products and accounts, with code-owned slots, policy and state
 
-- **Status:** Proposed
+- **Status:** Proposed. Its departments (products, accounts, general) are replaced by ADR 0041's department
+  packages (deposits, cards, loans, digital, investments, general); the one-call design here is unchanged.
 - **Date:** 2026-12-20
 - **Deciders:** project owner
 

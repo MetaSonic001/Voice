@@ -37,34 +37,41 @@ class ScriptedLLM(FakeLLM):
     @staticmethod
     def reply(last: str) -> str:
         if "Result of kb_search" in last and "documents" in last.rsplit("Caller now:", 1)[-1]:
-            return "@dept products\n@lang en\nLet me check the specific document list for that."
+            return "@dept deposits\n@lang en\nLet me check the specific document list for that."
         if "Result of kb_search" in last and "locker" in last:
-            return "@dept products\n@lang en\n@cannot\nI don't have the locker charges."
+            return "@dept deposits\n@lang en\n@cannot\nI don't have the locker charges."
         if "Result of kb_search" in last:
-            return "@dept products\n@lang en\nThe recurring deposit rate is 6.75% for 12 months."
+            return "@dept deposits\n@lang en\nThe recurring deposit rate is 6.75% for 12 months."
         if "Result of transactions" in last:
-            return "@dept accounts\n@lang en\nYour latest one is a {txn.1.kind} of {txn.1.amount} on {txn.1.date}."
+            return "@dept deposits\n@lang en\nYour latest one is a {txn.1.kind} of {txn.1.amount} on {txn.1.date}."
         q = last.rsplit("Caller now:", 1)[-1].lower()
+        if "cheque book" in q:
+            return "@dept other handover\n"
         if "block" in q:
-            return "@dept other cards\n"
+            if "NOT verified" in last:
+                return '@dept cards\n@lang en\n@do card_action {"type": "block", "card": "debit", "block": "temporary"}\nSure.'
+            return ('@dept cards\n@lang en\n@do card_action {"type": "block", "card": "debit", "block": "temporary"}\n'
+                    "Done, your card is blocked.")  # never said: code's confirmation line is
+        if "lounge" in q:
+            return "@dept cards\n@lang en\n@cannot"
         if "transactions" in q:
-            return '@dept accounts\n@lang en\n@do transactions {"count": 3}\nLet me pull those up.'
+            return '@dept deposits\n@lang en\n@do transactions {"count": 3}\nLet me pull those up.'
         if "my balance" in q:
             if "NOT verified" in last:
-                return "@dept accounts\n@lang en\n@do verify {}\nSure, one quick check first."
-            return "@dept accounts\n@lang en\nYour {acct.1.type} ending {acct.1.last4} has {acct.1.balance}."
+                return "@dept deposits\n@lang en\n@do verify {}\nSure, one quick check first."
+            return "@dept deposits\n@lang en\nYour {acct.1.type} ending {acct.1.last4} has {acct.1.balance}."
         if "documents" in q:
-            return '@dept products\n@lang en\n@do kb_search {"query": "recurring deposit rate"}\nLet me check that.'
+            return '@dept deposits\n@lang en\n@do kb_search {"query": "recurring deposit rate"}\nLet me check that.'
         if "locker" in q:
-            return '@dept products\n@lang en\n@do kb_search {"query": "locker charges"}\nLet me look that up.'
+            return '@dept deposits\n@lang en\n@do kb_search {"query": "locker charges"}\nLet me look that up.'
         if "pension" in q:
-            return "@dept products\n@lang en\n@cannot"
+            return "@dept deposits\n@lang en\n@cannot"
         if "bonus" in q:
-            return "@dept products\n@lang en\nThe bonus rate is 9.99% this month."
+            return "@dept deposits\n@lang en\nThe bonus rate is 9.99% this month."
         if "rd rate" in q:
-            return '@dept products\n@lang en\n@do kb_search {"query": "recurring deposit interest rate"}\nLet me look that up.'
+            return '@dept deposits\n@lang en\n@do kb_search {"query": "recurring deposit interest rate"}\nLet me look that up.'
         if "recurring deposit" in q and "6.75%" in last:
-            return "@dept products\n@lang en\nThe recurring deposit rate is 6.75% for 12 months."
+            return "@dept deposits\n@lang en\nThe recurring deposit rate is 6.75% for 12 months."
         return "@dept general\n@lang en\nHow can I help you today?"
 
 
@@ -98,7 +105,7 @@ def test_product_answer_in_one_call_from_the_early_search(client, llm):
     reply = _ask(client, _session(client), "What is the recurring deposit interest rate?")
     assert reply["outcome"] == "answered" and "6.75%" in reply["answer"], reply
     data = _vaani(client, reply)
-    assert data["vaani"]["department"] == "products" and data["vaani_search"]["ready"]
+    assert data["vaani"]["department"] == "deposits" and data["vaani_search"]["ready"]
     assert len(llm.seen) - before == 1 and reply["citations"]
 
 
@@ -166,11 +173,45 @@ def test_own_data_needs_the_keypad_then_slots_are_filled_by_code(client, llm):
 
 def test_other_departments_and_fraud_words_stay_with_v1(client, llm):
     sid = _session(client)
-    card = _ask(client, sid, "Please block my debit card")
-    assert _vaani(client, card).get("vaani_to_v1") == "department cards"
+    cheque = _ask(client, sid, "I need a new cheque book")
+    assert _vaani(client, cheque).get("vaani_to_v1") == "department handover"
     before = len(llm.seen)
     fraud = _ask(client, _session(client), "someone took money from my account without my permission")
     assert len(llm.seen) == before and _vaani(client, fraud).get("vaani_to_v1") == "risk"
+    lost = _ask(client, _session(client), "I lost my debit card, please block it")
+    assert len(llm.seen) == before and _vaani(client, lost).get("vaani_to_v1") == "risk"  # fraud first, in code
+
+
+def test_a_card_block_is_confirmed_by_code_and_done_only_after_yes(client, container, llm):
+    """Cards on Vaani (ADR 0041): the model only fills the request. v1's card journey says the confirmation line, the
+    caller's yes is read in code, the bank is updated and read back, and only then is "done" said with a reference."""
+    sid = _session(client)
+    first = _ask(client, sid, "Please block my debit card temporarily")
+    assert first["outcome"] == "auth_required", first
+    code = re.search(r"\b(\d{6})\b", first["auth"]["simulated_sms"]).group(1)
+    ok = client.post("/api/v1/auth/verify", json={"session_id": sid, "code": code}).json()["reply"]
+    data = _vaani(client, ok)
+    assert data["vaani"]["department"] == "cards" and data["vaani"]["capability"]["name"] == "card_action"
+    assert len(data["vaani_llm"]) == 1 and "Done" not in ok["answer"]  # code's lines, no second LLM call
+    if ok["outcome"] == "clarify":  # two debit cards: v1's journey asks which one; the reply is read in code
+        assert data["journey"]["waiting_for"] == "action_target", data["journey"]
+        ok = _ask(client, sid, re.findall(r"\b\d{4}\b", ok["answer"])[0])
+    assert ok["outcome"] == "confirm" and "?" in ok["answer"], ok
+    customer = container.conversation.auth.verified_customer(sid)
+    card = next(c for c in customer.debit_cards if c.last4 in ok["answer"])
+    assert card.status == "active"  # nothing changed before the yes
+
+    done = _ask(client, sid, "yes")
+    assert done["outcome"] == "action_done", done
+    after = container.conversation.auth.verified_customer(sid)
+    assert next(c for c in after.debit_cards if c.id == card.id).status == "temp_blocked"
+    container.bank.update_card(after.cif, "debit", card.id, {"status": "active"}, "unblock", key=f"undo-{sid}")
+
+
+def test_a_card_question_with_no_source_is_refused_and_offers_the_card_team(client, llm):
+    reply = _ask(client, _session(client), "Do you give lounge access on debit cards?")
+    assert reply["outcome"] == "refused" and "colleague" in reply["answer"], reply
+    assert _vaani(client, reply)["vaani"]["department"] == "cards"
 
 
 def test_memory_keeps_a_line_per_turn(client, container, llm):
@@ -178,4 +219,4 @@ def test_memory_keeps_a_line_per_turn(client, container, llm):
     _ask(client, sid, "What is the recurring deposit interest rate?")
     _ask(client, sid, "hello there my friend")
     state = container.conversation.states.load(sid)
-    assert [line.split(":")[0] for line in state.agent["ledger"]] == ["T1 products", "T2 general"]
+    assert [line.split(":")[0] for line in state.agent["ledger"]] == ["T1 deposits", "T2 general"]

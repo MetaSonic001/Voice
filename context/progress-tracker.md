@@ -88,7 +88,27 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
 | First audio of the real answer (voice) | 3.6 s typical, 5.8 s slow | 12 Nov, Groq + Edge. Re-measure on Bedrock (`/bench`) |
 | Search on CPU | rerank 16 passages 13–37 s; one query embedding ~0.2 s | 20 Nov |
 
-## Latest change: 20 Dec, Vaani: the one-call agent for products and accounts (ADR 0040; `vaani` branch only)
+## Latest change: 21 Dec, Vaani departments as packages; cards on Vaani (ADR 0041; `vaani` branch only)
+
+**Status:**
+- the engine (`brain/app/agent/`) knows no department; departments are packages `brain/app/departments/<name>/` with
+  their playbook in `brain/content/departments/<name>/playbook.md`, following `research/domain-map.md`: **deposits,
+  cards, loans, digital, investments, general** ("products" and "accounts" are gone);
+- cards on Vaani: block (temporary or permanent), unblock, channel controls through `card_action`, which runs v1's
+  card journey (which card, confirmation line, yes read in code, idempotent bank update, read back, audit, reference);
+  no second LLM call; lost or stolen card stays fraud-first on v1;
+- policy: a capability runs only in a department that lists it (re-filed otherwise); `AGENT_DISABLED` takes a
+  department or a capability name;
+- offline tests: unit **265 pass**, 1 skipped; brain integration **392 pass** (new: departments tests, a full card
+  block end to end, refusal in cards, lost card to v1);
+- Groq format probe (7 calls): **6/7**; the miss (a Hinglish balance question filed under general) is fixed in code
+  (general holds no own data, so the security check is re-filed to deposits); not re-run;
+- not yet measured on Bedrock: A1 and A2 departments (`research/office-tests.md`).
+
+**Restart:** brain (new code and content).
+**Next:** office A1 + A2 departments; then B2 when the owner is happy; then fraud and complaints as departments.
+
+## Earlier: 20 Dec, Vaani: the one-call agent for products and accounts (ADR 0040; `vaani` branch only)
 
 **Status:**
 - built in the `Voice-vaani` folder (branch `vaani`), off by default (`AGENT_ENGINE=v1`); `vaani` turns it on for

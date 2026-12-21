@@ -1,6 +1,8 @@
 # How it works today, how it will work, and what is really new
 
-Written for the tech team's questions (20 Dec 2026). Short answer: **most building blocks exist; what changes is who
+Written for the tech team's questions (20 Dec 2026). This is the **target** design; what is built so far is in ADR 0040
+and ADR 0041 (not yet built from §2: the task stack across topic switches, the structured rate table, the report of
+which sentences the caller actually heard). Short answer: **most building blocks exist; what changes is who
 decides and how many steps a turn takes.** About 85–90% of the repository stays. The part that decides each turn
 (about 8,000 lines) is rebuilt as about 3,000–4,000 lines, much of it moved from existing code.
 
@@ -178,9 +180,15 @@ orchestrator + specialists keeps today's latency. What LiveKit (a voice-agent fr
 controls, and it can be done **in the same session by swapping instructions and tools**, which is exactly a scope
 switch. OpenAI's Agents SDK handoffs work the same way.
 
-What we take from the team's idea: **each department is built, tested and versioned like its own specialist**: its own
-folder (`agent/departments/fraud/` with rules, capabilities, locked lines, tests), its own conversation tests, its own
-playbook later. We can call them "specialist agents" in documents; in code they are scopes, not separate LLM hops.
+What we take from the team's idea: **each department is built, tested and versioned like its own specialist**. Built
+on 21 Dec (ADR 0041): a package `brain/app/departments/<name>/` (manifest and its own capabilities), its playbook
+`brain/content/departments/<name>/playbook.md` (text stays in content, approved apart from code), and its tests in
+`tests/unit/brain/departments/`. Pilot: deposits, cards (with block, unblock and controls), loans, digital,
+investments, general. Fraud, payments, sales, priority and complaints are still v1's. We can call them "specialist
+agents" in documents; in code they are scopes, not separate LLM hops.
+
+(Correction, 21 Dec: this section first described an `agent/departments/fraud/` folder holding code and text together.
+That was never built: text and code are approved and released differently, so they are two folders mirrored by name.)
 
 ### 4.6 "What is the call state? A class? What is stored and what is sent?"
 
@@ -231,7 +239,7 @@ paths are deleted.
 |---|---|
 | Separate folder | `git worktree add ..\Voice-vaani -b vaani` |
 | Separate containers and database | `docker compose -p vaani ...` (Docker prefixes containers and volumes with the project name) and ports from `.env` (8100/3100 instead of 8000/3000; one small compose change on the branch) |
-| Reorganised folders | Done on the branch: `brain/app/agent/`, `brain/app/capabilities/`, `brain/content/departments/` |
+| Reorganised folders | `brain/app/agent/` (the engine), `brain/app/departments/` and `brain/content/departments/` (ADR 0041, 21 Dec; until then this row wrongly said the content folder existed) |
 | Same tests | The `tests/` folder comes along; the conversation set runs against either stack |
 | Fallback | `main` folder, its containers, untouched |
 

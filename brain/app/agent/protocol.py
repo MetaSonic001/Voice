@@ -2,12 +2,13 @@
 
 The model writes a few header lines, each starting with "@", then the words to say:
 
-    @dept accounts
+    @dept deposits
     @lang en
     @do transactions {"account": "acct.1", "count": 5}
     Let me pull up your last five transactions.
 
-- `@dept`: products | accounts | general, or `other <name>` for a department this engine doesn't handle yet.
+- `@dept`: one of Vaani's departments (app/departments/: deposits, cards, loans, general), or `other <name>` for a
+  department still handled by v1.
 - `@lang`: en | hi | hinglish (how the reply is written).
 - `@cannot`: the model has no answer (no passage or result answers it); code says the bank's own line.
 - `@do`: at most one capability request, with JSON arguments. The words after it are the bridge line, said while it

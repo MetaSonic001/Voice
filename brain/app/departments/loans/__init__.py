@@ -1,0 +1,16 @@
+"""Loans: loan products (home, personal, gold, vehicle, business) from the knowledge base, and the verified caller's
+own loans, EMIs and dues (read only). Foreclosure, statements, closure letters and rate changes go to people (v1's
+loans team).
+
+Playbook: brain/content/departments/loans/playbook.md
+"""
+
+from app.agent.departments import Department, register
+
+DEPARTMENT = register(Department(
+    name="loans",
+    about="loan products (home, personal, gold, vehicle, business): rates, eligibility, documents, charges; and the "
+          "caller's own loans, EMIs, dues and outstanding amounts (read only)",
+    capabilities=("kb_search", "verify"),
+    team="loans",
+))

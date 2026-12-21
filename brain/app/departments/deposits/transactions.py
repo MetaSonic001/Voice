@@ -1,11 +1,11 @@
-"""Accounts department: the verified caller's own data that is too long for the holdings index (transactions).
+"""Deposits: the verified caller's transactions, too long for the holdings index.
 
 Balances, deposits, loans and card statuses need no capability: they are already slots after verification
 (agent/slots.holdings), so the one call can answer them directly.
 """
 
 from app.agent.slots import Slots
-from app.capabilities.registry import Capability, Context, Result, register
+from app.agent.capabilities import Capability, Context, Result, register
 
 MAX_ROWS = 10
 _CHANNELS = {"upi", "imps", "neft", "pos", "ecom", "atm", "nach", "cash", "interest", "charge"}
@@ -44,7 +44,7 @@ async def transactions(ctx: Context, args: dict) -> Result:
 
 
 register(Capability(
-    name="transactions", department="accounts", access="verified",
+    name="transactions", access="verified",
     what="The caller's latest transactions on one account, optionally only credits or debits, or one channel.",
     args='{"account": "acct.1", "count": 5, "kind": "credit|debit|any", "channel": "upi|atm|neft|...|"}',
     run=transactions))
