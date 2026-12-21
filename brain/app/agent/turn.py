@@ -18,6 +18,7 @@ shared, not copied.
 
 import asyncio
 import time
+from datetime import datetime
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 
@@ -29,6 +30,7 @@ from app.agent.protocol import Header, OutputReader
 from app.agent.search import EarlySearch, about_own_data, worth_searching
 from app.agent.slots import Slots, holdings
 from app.domain import Hit
+from app.services.confirm import read_reply
 from app.services.content import phrase
 from app.services.dialogue import describe_facts
 from app.services.kbmeta import select_sources
@@ -67,6 +69,7 @@ class TurnInput:
     timings: dict
     data: dict
     early: EarlySearch | None = None
+    left: dict | None = None  # the open question the caller left with these words (v1's pending holder), if any
 
 
 def _ms(t: float) -> int:
@@ -93,6 +96,7 @@ class Agent:
             raise NotMine(why)
         mem = AgentMemory.from_dict(t.state.agent)
         mem.turn += 1
+        self._park(t, mem)
         customer = await asyncio.to_thread(self.auth.verified_customer, t.session_id) if (self.auth and t.session_id) else None
         verified = customer is not None
         slots = holdings(customer, self.s.demo_today) if verified else Slots()
@@ -119,6 +123,19 @@ class Agent:
             mem.tasks = [x for x in mem.tasks if x.status != "done"]
         async for event in run.finish():
             yield event
+
+    @staticmethod
+    def _park(t: TurnInput, mem: AgentMemory) -> None:
+        """The task stack (ADR 0041): the caller left a guarded question ("Shall I block your card?") with a side
+        question. Unless they also said no, it is parked and asked again once the side question is answered."""
+        left = t.left or {}
+        dept = departments.guarding(str(left.get("kind") or ""))
+        if not dept or read_reply(t.raw) == "no":
+            return
+        asked = str(left.get("question") or "") or (str(t.history[-1].get("answer") or "") if t.history else "")
+        if asked:
+            mem.park(f"{dept} request", left, asked)
+            t.data["vaani_parked"] = str(left.get("kind"))
 
     async def _early_passages(self, t: TurnInput) -> list[Hit]:
         if t.early is None:
@@ -301,6 +318,9 @@ class _Run:
 
     async def finish(self) -> AsyncIterator[TurnEvent]:
         dept, intent = self.dept, self.intent
+        # the task stack: a request parked earlier is asked again after this answer, unless this turn left a question
+        # of its own open (an action's confirmation) or is a security check
+        resume = None if (self.action is not None and self.action.pending) else self.mem.unpark()
         answered = [s for s in self.spoken if s]
         second = answered[self.second_from:] if self.second_from is not None else None
         if second == [] and not self.data.get("refused_because"):
@@ -312,14 +332,26 @@ class _Run:
         elif not answered or bridge_only or self.decision.action == "refuse":
             reason = (self.data.get("refused_because") or (self.decision.reason if self.decision.action == "refuse" else "")
                       or ("checks" if self.checker.dropped else "no_answer"))
-            key = "core.unavailable" if "unavailable" in reason else "core.refuse"
+            key = "core.refuse_plain" if resume else "core.unavailable" if "unavailable" in reason else "core.refuse"
             text = phrase(key, self.lang)
             yield TurnEvent("sentence", self.lang, intent, text, speech_text(text, self.lang))
-            await self._offer_person(dept, reason)
+            if not resume:  # with a parked request, its question comes next instead of a colleague offer
+                await self._offer_person(dept, reason)
             outcome, answered = "refused", answered + [text]
         else:
             outcome = "clarify" if answered[-1].rstrip().endswith("?") else "answered"
             reason = None
+        if resume is not None and outcome in ("answered", "refused"):
+            for text in (phrase("core.resume", self.lang), resume.question):
+                yield TurnEvent("sentence", self.lang, intent, text, speech_text(text, self.lang))
+                answered.append(text)
+            traces = self.agent.traces
+            if traces and self.t.session_id:
+                again = {**resume.pending, "at": datetime.now().astimezone().isoformat()}
+                await asyncio.to_thread(traces.set_pending, self.t.session_id, again)
+            self.data["vaani_resumed"] = str((resume.pending or {}).get("kind"))
+        elif resume is not None:  # this turn asked something itself: the parked request waits one more turn
+            self.mem.tasks.append(resume)
         self.mem.department, self.mem.language = dept, self.lang
         self.mem.note(dept, self.t.question, outcome)
         self.t.state.agent = self.mem.to_dict()

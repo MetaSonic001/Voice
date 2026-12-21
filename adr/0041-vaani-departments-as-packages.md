@@ -66,6 +66,21 @@ What production agents and research say (checked 21 Dec 2026):
 8. **Tests per department:** `tests/unit/brain/departments/` checks every department's manifest, playbook and
    capabilities; the integration test covers each department end to end.
 
+9. **Review fixes (21 Dec, same day):**
+   - *Lost card, one path.* Fraud words in code send most lost-card sentences to v1's fraud journey before the model
+     (the list now covers Hinglish: "kho gaya", "kahin gir gaya", "card mil nahi raha", "can't find my card"). For the
+     phrasings no list catches, `card_action` carries a `reason`; a capability can hand a request to v1 from its
+     arguments (`Capability.hands_over`), so lost / stolen / not with me also ends in the same fraud journey.
+   - *Search during the end-of-turn wait.* The voice engine's `prepare` (sent while Smart Turn decides the caller has
+     finished) now starts Vaani's early search and the PII check on the words so far; the turn adopts both when its
+     words are the same. With Vaani on, `prepare` no longer makes v1's understanding LLM call (unused by Vaani).
+   - *Task stack.* A department lists the open questions it guards (`Department.guarded`; cards: the confirmation,
+     which card, temporary or permanent). Left for a side question, the question is parked in call memory, the side
+     question is answered, then code says "Now, back to your earlier request." and the same question again; the
+     caller's yes then runs the action as before. "No" drops it; a parked request goes stale after 4 turns; at most 3.
+   - *Cost and cache.* Call metrics (Speed & cost, cost per call) now count Vaani's LLM calls; before, they counted
+     only v1's two steps, so Vaani turns showed no tokens and no cache share.
+
 ### What this is, in one line
 
 A **single agent with department scopes** (one LLM call a turn, the department's rules and tools loaded into it), not

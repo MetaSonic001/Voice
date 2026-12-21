@@ -6,12 +6,17 @@ Saved inside the call's existing state record (`CallState.agent`, a JSON column 
 - `department`: the scope of the last turn (its rules are loaded into the next call).
 - `ledger`: one short line per turn (topic and outcome), so turn 12 can refer back to turn 1 without the whole history.
 - `tasks`: requests that are not finished (waiting for the keypad code, failed, unknown). A finished task leaves.
+  It is also the task stack (ADR 0041): a guarded question the caller left for a side question ("shall I block your
+  card?" -> "what's the FD rate?") is parked here with its open question, and asked again once the side question is
+  answered (last parked, first asked). Code decides when; the model only sees that it is waiting.
 """
 
 from dataclasses import asdict, dataclass, field
 
 MAX_LEDGER = 40  # about 15 tokens a line; older lines are dropped first
-STATUSES = ("open", "waiting_code", "done", "failed", "unknown")
+STATUSES = ("open", "waiting_code", "parked", "done", "failed", "unknown")
+MAX_PARKED = 3  # deeper than this, the oldest parked request is dropped
+PARKED_TURNS = 4  # a parked request not taken up within this many turns is dropped (the caller has moved on)
 
 
 @dataclass
@@ -20,6 +25,8 @@ class Task:
     args: dict = field(default_factory=dict)
     status: str = "open"  # one of STATUSES
     turn: int = 0  # the turn that asked for it
+    pending: dict | None = None  # parked: the open question code asked (v1's pending holder), restored on resume
+    question: str = ""  # parked: the words of that question, said again on resume
 
 
 @dataclass
@@ -57,6 +64,21 @@ class AgentMemory:
                 t.status = status
                 break
         self.tasks = [t for t in self.tasks if t.status != "done"]
+
+    def park(self, capability: str, pending: dict, question: str) -> None:
+        self.tasks.append(Task(capability, {}, "parked", self.turn, pending, question))
+        parked = [t for t in self.tasks if t.status == "parked"]
+        for old in parked[:-MAX_PARKED]:
+            self.tasks.remove(old)
+
+    def unpark(self) -> Task | None:
+        """The newest parked request still worth asking again, taken off the stack (older stale ones are dropped)."""
+        self.tasks = [t for t in self.tasks if t.status != "parked" or self.turn - t.turn <= PARKED_TURNS]
+        parked = [t for t in self.tasks if t.status == "parked"]
+        if not parked:
+            return None
+        self.tasks.remove(parked[-1])
+        return parked[-1]
 
     def view(self) -> str:
         """What the model reads about the call so far (no values, no ids of the customer)."""

@@ -268,3 +268,112 @@ def test_small_talk_goes_to_v1s_code_replies(words, why):
     from app.agent.policy import stays_with_v1
 
     assert stays_with_v1(words) == why
+
+
+# ── the task stack: a guarded question the caller left is parked and asked again (ADR 0041) ──
+
+def test_parked_requests_come_back_last_in_first_out_and_go_stale():
+    m = AgentMemory(turn=1)
+    m.park("cards request", {"kind": "action"}, "Shall I block your debit card ending 4455?")
+    m.turn = 2
+    m.park("cards request", {"kind": "block_type"}, "Temporarily or permanently?")
+    again = AgentMemory.from_dict(m.to_dict())
+    assert again.unpark().question == "Temporarily or permanently?"
+    assert again.unpark().pending == {"kind": "action"} and again.unpark() is None
+    stale = AgentMemory(turn=1)
+    stale.park("cards request", {"kind": "action"}, "Shall I?")
+    stale.turn = 9
+    assert stale.unpark() is None and not stale.tasks
+
+
+def test_only_department_guarded_questions_are_parked():
+    from app.agent import departments
+
+    assert departments.guarding("action") == "cards" and departments.guarding("block_type") == "cards"
+    assert departments.guarding("handoff") == "" and departments.guarding("") == ""
+
+
+# ── the prompt's cached part never changes between turns or callers (Bedrock caches an identical prefix) ──
+
+def test_the_system_message_is_identical_for_every_turn():
+    from app.agent import prompt
+
+    a = prompt.messages("What is the FD rate?", AgentMemory(turn=1), False, None, [], [])
+    b = prompt.messages("Mera balance kitna hai?", AgentMemory(turn=7, department="cards", language="hinglish"), True,
+                        Slots(index=["acct.1: savings"]), [], [{"question": "hi", "answer": "hello"}], "senior citizen")
+    assert a[0] == b[0] and a[0]["role"] == "system"
+    assert len(a[0]["content"]) > 4500  # well past Bedrock's 1,024-token minimum for caching
+
+
+# ── the early search can start during the end-of-turn wait and be adopted by the turn ──
+
+def test_a_search_started_before_the_turn_hands_its_timings_to_the_turn():
+    import asyncio
+
+    from app.agent.search import EarlySearch
+
+    class Retriever:
+        async def search(self, text, query, timings):
+            timings["embed_ms"] = 12
+            return ["hit"], {}
+
+    async def run():
+        early = EarlySearch(Retriever(), "what is the fd rate", None)  # prepared: nobody's timings yet
+        await asyncio.sleep(0)
+        turn: dict = {}
+        early.adopt(turn)
+        assert await early.wait(1) == ["hit"]
+        return turn
+
+    turn = asyncio.run(run())
+    assert turn["embed_ms"] == 12 and "search_head_start_ms" in turn
+
+
+def test_call_metrics_count_the_agents_tokens():
+    from app.services.call_metrics import turn_metrics
+
+    m = turn_metrics({"vaani_llm": [{"prompt_tokens": 3000, "cache_read_tokens": 2048, "completion_tokens": 40},
+                                    {"prompt_tokens": 3200, "cache_read_tokens": 3072, "completion_tokens": 30,
+                                     "hedged": True}]})
+    assert m["tokens"]["agent"] == {"prompt_tokens": 6200, "completion_tokens": 70, "cache_read_tokens": 5120}
+    assert m["hedged"] == 1
+
+
+def test_the_turn_adopts_the_search_and_pii_check_started_during_the_end_of_turn_wait():
+    """Issue 2 (21 Dec): Vaani starts both while Smart Turn decides the caller has finished; a turn with the same
+    words adopts them, a turn with other words starts again."""
+    import asyncio
+
+    from app.services.conversation import Conversation
+
+    class Agent:
+        def __init__(self):
+            self.started = []
+
+        def early_search(self, raw, timings):
+            from app.agent.search import EarlySearch
+
+            class R:
+                async def search(self, text, query, t):
+                    return [text], {}
+            self.started.append(raw)
+            return EarlySearch(R(), raw, timings)
+
+    class Masker:
+        def mask(self, raw, speech):
+            return raw.replace("Ravi", "[NAME]")
+
+    async def run():
+        c = object.__new__(Conversation)
+        c.agent, c.masker, c._prepared = Agent(), Masker(), {}
+        c._prepare_vaani("s1", "my name is Ravi, what is the FD rate")
+        timings: dict = {}
+        early, masked = c._take_prepared("s1", "my name is Ravi, what is the FD rate", timings, True)
+        assert timings["prepared"] and await masked == "my name is [NAME], what is the FD rate"
+        assert await early.result() == ["my name is Ravi, what is the FD rate"]
+        c._prepare_vaani("s1", "what is the FD rate")
+        other, masked = c._take_prepared("s1", "what is the FD rate for 2 years", {}, True)
+        assert masked is None and c.agent.started[-1] == "what is the FD rate for 2 years"
+        other.cancel()
+
+    asyncio.run(run())

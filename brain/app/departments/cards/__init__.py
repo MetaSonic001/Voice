@@ -17,4 +17,5 @@ DEPARTMENT = register(Department(
           "(read only); blocking, unblocking and switching card channels on or off (with the caller's yes)",
     capabilities=("kb_search", "verify", "card_action"),
     team="debit_cards",
+    guarded=("action", "action_target", "block_type"),  # left for a side question: parked, then asked again
 ))

@@ -21,6 +21,10 @@ class Department:
     capabilities: tuple[str, ...]  # the only capabilities a turn of this department may run
     team: str  # v1's team (catalog settings.departments) a colleague offer transfers to
     passage_note: Callable[[str, str], str] | None = field(default=None, compare=False)  # (question, passage) -> note
+    # v1 pending-question kinds this department's flows leave open that must not be lost when the caller asks
+    # something else first: they are parked on the task stack and asked again (cards: the confirmation, which card,
+    # temporary or permanent)
+    guarded: tuple[str, ...] = ()
 
 
 _ALL: dict[str, Department] = {}
@@ -45,6 +49,11 @@ def get(name: str) -> Department | None:
 def owner_of(capability: str) -> list[str]:
     """The departments that list this capability."""
     return [d.name for d in all_departments().values() if capability in d.capabilities]
+
+
+def guarding(kind: str) -> str:
+    """The department whose open question this is, if it must be parked rather than dropped ("" = not guarded)."""
+    return next((d.name for d in all_departments().values() if kind and kind in d.guarded), "")
 
 
 def passage_notes(question: str, text: str) -> str:

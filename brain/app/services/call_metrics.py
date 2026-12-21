@@ -71,6 +71,9 @@ def turn_metrics(data: dict) -> dict:
     counted = {k: v for k, v in stages.items() if k not in overlapping}
     slowest = max(counted, key=counted.get) if counted else None
     llm = {name: _usage(data.get(f"{name}_llm")) for name in ("understand", "answer") if data.get(f"{name}_llm")}
+    if data.get("vaani_llm"):  # Vaani (ADR 0040): one or two calls a turn, each counted (cost and cache share)
+        calls = [_usage(m) for m in data["vaani_llm"] if isinstance(m, dict)]
+        llm["agent"] = {k: sum(c[k] for c in calls) for k in ("prompt_tokens", "completion_tokens", "cache_read_tokens")}
     fallbacks = [f"{name}: {why}" for name in ("understand", "answer")
                  for why, on in (("fallback model", (data.get(f"{name}_llm") or {}).get("fallback_for")),
                                  ("schema repaired", (data.get(f"{name}_llm") or {}).get("schema_repair")))
@@ -82,7 +85,8 @@ def turn_metrics(data: dict) -> dict:
         "stages": stages, "slowest": slowest, "overlapping": overlapping,
         "tokens": llm, "fallbacks": fallbacks,
         "early_understanding": bool((data.get("understand_llm") or {}).get("early")),  # read while the caller paused
-        "hedged": sum(1 for name in ("understand", "answer") if (data.get(f"{name}_llm") or {}).get("hedged")),
+        "hedged": sum(1 for name in ("understand", "answer") if (data.get(f"{name}_llm") or {}).get("hedged"))
+        + sum(1 for m in data.get("vaani_llm") or [] if isinstance(m, dict) and m.get("hedged")),
         "tool_calls": len(bank), "tool_ms": [c.get("ms") for c in bank if _num(c.get("ms")) is not None],
         "spoken_chars": len(data.get("answer_text") or ""),
     }
@@ -106,7 +110,7 @@ def call_metrics(turns: list[dict], events: list[dict], prices: dict | None = No
     replies = len(per_turn)
     interruptions = sum(1 for e in events if e.get("kind") == "interrupted")
     errors = sum(1 for e in events if e.get("kind") == "error")
-    tokens = {k: sum(m["tokens"].get(name, {}).get(k, 0) for m in per_turn for name in ("understand", "answer"))
+    tokens = {k: sum(m["tokens"].get(name, {}).get(k, 0) for m in per_turn for name in ("understand", "answer", "agent"))
               for k in ("prompt_tokens", "completion_tokens", "cache_read_tokens")}
     first_audio = [m["first_audio_ms"] for m in per_turn if m["first_audio_ms"] is not None]
     stage_totals = {k: sum(m["stages"].get(k, 0) for m in per_turn if k not in m.get("overlapping", ())) for k in STAGES}

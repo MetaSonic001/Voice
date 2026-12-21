@@ -37,10 +37,33 @@ def about_own_data(text: str) -> bool:
 
 
 class EarlySearch:
-    def __init__(self, retriever, text: str, timings: dict):
+    """One search of the caller's words, started before the turn needs it: during the end-of-turn wait (the voice
+    engine's `prepare`, while Smart Turn decides the caller has finished) or, failing that, as the turn starts, beside
+    the PII check. Its timings are its own and are copied into every turn that adopts it."""
+
+    def __init__(self, retriever, text: str, timings: dict | None = None):
         self.text = text
         self.started = asyncio.get_running_loop().time()
-        self._task = asyncio.create_task(retriever.search(text, text, timings))
+        self.timings: dict = {}
+        self._sinks: list[dict] = [timings] if timings is not None else []
+        self._task = asyncio.create_task(retriever.search(text, text, self.timings))
+        self._task.add_done_callback(self._done)
+
+    def _done(self, task: asyncio.Task) -> None:
+        if not task.cancelled():
+            task.exception()  # retrieved: a failed early search is not an error (the turn goes on without passages)
+        self._flush()
+
+    def _flush(self) -> None:
+        for sink in self._sinks:
+            sink.update(self.timings)
+
+    def adopt(self, timings: dict) -> None:
+        """A turn takes over this search (started during the end-of-turn wait): its timings go to that turn too."""
+        self._sinks.append(timings)
+        timings["search_head_start_ms"] = round((asyncio.get_running_loop().time() - self.started) * 1000)
+        if self._task.done():
+            self._flush()
 
     def covers(self, query: str) -> bool:
         """The model's search words are this search's words (it rarely rewrites a clear question)."""
@@ -53,6 +76,7 @@ class EarlySearch:
         """The ranked hits if ready within `seconds`, else None (the search keeps running)."""
         try:
             reranked, _ = await asyncio.wait_for(asyncio.shield(self._task), seconds)
+            self._flush()
             return reranked
         except TimeoutError:
             return None
@@ -61,6 +85,7 @@ class EarlySearch:
 
     async def result(self) -> list:
         reranked, _ = await self._task
+        self._flush()
         return reranked
 
     def cancel(self) -> None:

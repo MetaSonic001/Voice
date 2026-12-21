@@ -18,6 +18,15 @@ from app.agent.capabilities import Capability, Context, Result, register
 from app.services.actions import CONTROL_KEYS
 
 TYPES = ("block", "unblock", "controls")
+FRAUD_REASONS = ("lost", "stolen", "fraud", "misused", "not_with_me")
+
+
+def to_fraud(args: dict) -> str:
+    """A block because the card is out of the caller's hands is fraud first: v1's fraud journey takes it (blocks for
+    good, asks about recent spends, offers the fraud team). The fraud words in policy catch most of these before the
+    model; this catches the phrasings they miss, so both paths end in the same journey."""
+    reason = str(args.get("reason") or "").lower().replace(" ", "_")
+    return f"risk (card {reason})" if reason in FRAUD_REASONS else ""
 
 
 def request(args: dict) -> dict:
@@ -55,5 +64,6 @@ register(Capability(
          "caller to confirm before anything changes. Never for a lost or stolen card or fraud (that is @dept other "
          "fraud), limits, PIN, replacement or anything else.",
     args='{"type": "block|unblock|controls", "card": "debit|credit|", "last4": "<digits if said>", '
-         '"block": "temporary|permanent|", "atm|pos|ecom|contactless|international": "on|off"}',
-    run=card_action))
+         '"block": "temporary|permanent|", "reason": "lost|stolen|fraud|not_with_me|other|", '
+         '"atm|pos|ecom|contactless|international": "on|off"}',
+    run=card_action, hands_over=to_fraud))

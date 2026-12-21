@@ -30,6 +30,7 @@ from app.logs import trace_id as trace_ctx
 from app.adapters.http_bank import BANK_CALLS
 from app.adapters.llm import LLMError
 from app.ports import LLM, BankError
+from app.agent import departments
 from app.agent.turn import NotMine, TurnInput
 from app.services.language import _carries_no_language, reply_language
 from app.services.passages import usable_passages
@@ -378,6 +379,7 @@ class Conversation:
         self.masker = None  # set by the container when PII_GUARD=true (adapters/pii_model.py); else our rules alone
         self.agent = None  # set by the container when AGENT_ENGINE=vaani (agent/turn.py)
         self._early: dict[str, tuple[str, asyncio.Task, float]] = {}  # session -> early understanding (prepare)
+        self._prepared: dict[str, tuple[str, object, asyncio.Task | None, float]] = {}  # Vaani: (words, search, mask, at)
         self._background: set[asyncio.Task] = set()
 
     async def understand(self, question: str, history: list[dict], facts: dict | None = None, pending: str = "",
@@ -430,6 +432,10 @@ class Conversation:
         (the caller spoke again)."""
         self._drop_early(session_id)
         raw = question.strip()
+        if self.agent is not None and session_id and raw and not (is_code_entry(raw) or injection(raw)):
+            self._prepare_vaani(session_id, raw)
+            if not judge and self.s.turn_completion != "llm":
+                return None  # Vaani doesn't use v1's reading: no LLM call while the caller pauses
         if (not self.s.early_understanding or not session_id or not raw or is_fragment(raw) or is_repeat(raw)
                 or injection(raw) or is_code_entry(raw)):  # these never reach the understanding step
             return
@@ -460,8 +466,40 @@ class Conversation:
             return None
         return {"complete": bool(meta.get("turn_complete", True))}
 
+    def _prepare_vaani(self, session_id: str, raw: str) -> None:
+        """AGENT_ENGINE=vaani, during the end-of-turn wait: start the early search and the PII check on the words so
+        far. The turn adopts both if its words are the same (`_take_prepared`), so neither waits after the caller has
+        finished. Read-only: nothing is saved or said; the words stay in this process."""
+        search = self.agent.early_search(raw, None)
+        mask = (asyncio.create_task(asyncio.to_thread(self.masker.mask, raw, True)) if self.masker else None)
+        if mask is not None:
+            mask.add_done_callback(lambda t: t.cancelled() or t.exception())
+        self._prepared[session_id] = (raw, search, mask, time.monotonic())
+
+    def _take_prepared(self, session_id: str | None, raw: str, timings: dict, speech: bool):
+        """(early search, PII task) for this turn: the ones prepared for these exact words, else a fresh search."""
+        found = self._prepared.pop(session_id, None) if session_id else None
+        if found is not None:
+            words, search, mask, at = found
+            if words == raw and time.monotonic() - at <= EARLY_KEEP_S:
+                if search is not None:
+                    search.adopt(timings)
+                timings["prepared"] = True
+                return search, (mask if speech else None)
+            if search is not None:
+                search.cancel()
+            if mask is not None:
+                mask.cancel()
+        return (self.agent.early_search(raw, timings) if self.agent else None), None
+
     def _drop_early(self, session_id: str | None) -> None:
         now = time.monotonic()
+        for sid, (_, search, mask, at) in list(self._prepared.items()):
+            if sid == session_id or now - at > EARLY_KEEP_S:
+                self._prepared.pop(sid, None)
+                for task in (search, mask):
+                    if task is not None:
+                        task.cancel()
         for sid, (_, task, at) in list(self._early.items()):
             if sid == session_id or now - at > EARLY_KEEP_S:
                 self._early.pop(sid, None)
@@ -509,8 +547,9 @@ class Conversation:
             async for event in self._code_turn(tid, raw, session_id, timings, started):
                 yield event
             return
-        # AGENT_ENGINE=vaani: the early search starts now, beside the PII check below, not after the LLM (agent/search.py)
-        early = self.agent.early_search(raw, timings) if self.agent else None
+        # AGENT_ENGINE=vaani: the early search was started during the end-of-turn wait (prepare) for these same words,
+        # or starts now, beside the PII check below; never after the LLM (agent/search.py)
+        early, premasked = self._take_prepared(session_id, raw, timings, timings.get("input") == "speech")
         question = redact(raw)
         reply: Reply | None = None
         lang, intent = "en", "unknown"
@@ -524,7 +563,7 @@ class Conversation:
             if self.masker:  # the PII model runs while the call's history loads, so it adds only what it takes beyond that
                 t = time.perf_counter()
                 question, (history, facts, waiting, state) = await asyncio.gather(
-                    asyncio.to_thread(self.masker.mask, raw, timings.get("input") == "speech"), loaded)
+                    premasked or asyncio.to_thread(self.masker.mask, raw, timings.get("input") == "speech"), loaded)
                 timings["pii_ms"] = _ms(t)
             else:
                 history, facts, waiting, state = await loaded
@@ -627,7 +666,7 @@ class Conversation:
                         reply = event.reply
                     else:
                         yield event
-                again = (dropped or {}).get("question") if (dropped or {}).get("kind") == "action" else ""
+                again = (dropped or {}).get("question") if (dropped or {}).get("kind") == "action" and "vaani" not in data else ""
                 if (again and reply is not None and reply.outcome in ("answered", "refused") and read_reply(raw) == "question"
                         and not await asyncio.to_thread(self.traces.pending, session_id)):
                     yield TurnEvent("sentence", lang, intent, again, speech_text(again, lang))
@@ -699,10 +738,13 @@ class Conversation:
                            data, previous, early) -> AsyncIterator[TurnEvent]:
         """A new request. AGENT_ENGINE=vaani: the one-call agent takes it unless it says, before saying anything, that
         the turn belongs to v1 (another department, fraud words, or a question v1 asked that the caller left)."""
-        if self.agent is not None and (dropped is None or dropped.get("kind") == "handoff"):  # a colleague offer the caller left
+        # Vaani takes it unless the caller left one of v1's own questions: a colleague offer, or a question a Vaani
+        # department guards (cards' confirmation), which Vaani parks and asks again (task stack, ADR 0041)
+        if self.agent is not None and (dropped is None or dropped.get("kind") == "handoff"
+                                       or departments.guarding(str(dropped.get("kind") or ""))):
             try:
                 async for event in self.agent.turn(TurnInput(tid, session_id, raw, question, history, facts, state,
-                                                             timings, data, early)):
+                                                             timings, data, early, dropped)):
                     yield event
                 return
             except NotMine as why:

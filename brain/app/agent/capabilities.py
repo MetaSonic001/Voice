@@ -58,6 +58,9 @@ class Capability:
     args: str  # the arguments, as the model reads them
     run: Callable[[Context, dict], Awaitable[Result]]
     kind: str = "read"  # one of KINDS. An action's bridge words are not said: code's confirmation line is
+    # args -> why this request belongs to v1 ("" = it doesn't). Checked by policy before anything is said, so a
+    # request the model filled in this department can still converge on v1's journey (cards: a lost card is fraud)
+    hands_over: Callable[[dict], str] | None = None
 
 
 REGISTRY: dict[str, Capability] = {}

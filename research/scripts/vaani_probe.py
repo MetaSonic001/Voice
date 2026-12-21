@@ -1,4 +1,4 @@
-"""A2: Vaani end to end through the brain's API, with the real search, PII check, mock bank and Bedrock. About 10 LLM calls.
+"""A2: Vaani end to end through the brain's API, with the real search, PII check, mock bank and Bedrock. About 11 LLM calls.
 
 One call, eight turns, as a caller would: a greeting, three product questions (two of them were refused on 20 Dec when
 search timed out), own data (the keypad code is read from the dev "SMS"), transactions, a card product question, and a
@@ -72,7 +72,11 @@ def main() -> None:
         if reply["outcome"] == "clarify" and (digits := re.findall(r"\b\d{4}\b", reply["answer"])):
             reply = call("POST", "/ask", {"question": digits[0], "session_id": sid})  # "which card?": read in code
             show(n, f"(card {digits[0]})", reply)
-        if reply["outcome"] == "confirm" and "block" in q:
+        if reply["outcome"] == "confirm" and "block" in q:  # the task stack: a side question, then the block again
+            side = call("POST", "/ask", {"question": "Before that, what is the savings account interest rate?",
+                                         "session_id": sid})
+            show(n, "(side question while the block waits)", side)
+            print(f"    block asked again after the answer: {'back to your earlier request' in side['answer']}")
             show(n, "(no: nothing is changed)", call("POST", "/ask", {"question": "no", "session_id": sid}))
     print("\nRead: every turn but T1 should say VAANI; T2-T4 answered with a figure; T8 department cards, a confirmation\n"
           "question naming the card, nothing done after the no; first words under ~1.5 s.")

@@ -28,7 +28,7 @@ again before the B2 comparison.
 | Id | What | Cost | Command (Vaani folder, normal PowerShell) |
 |---|---|---|---|
 | **A1 departments** | Does Luna pick the right department and write `card_action`? 7 turns straight to Bedrock | 7 LLM calls | `Get-Content research\scripts\agent_probe.py \| docker compose exec -T brain python -` |
-| **A2 departments** | One call of 8 turns: greeting, 3 product questions, balance (keypad code), transactions, a card question, a card block answered "no" (the demo card is never changed) | about 10 LLM calls | `Get-Content research\scripts\vaani_probe.py \| docker compose exec -T brain python -` |
+| **A2 departments** | One call of 8 turns: greeting, 3 product questions, balance (keypad code), transactions, a card question, a card block, a side question while it waits (task stack: the block must be asked again), then "no" (the demo card is never changed). Check the "cached" column from turn 2 on | about 11 LLM calls | `Get-Content research\scripts\vaani_probe.py \| docker compose exec -T brain python -` |
 | CPU probe, B2 | As before (`cpu_probe.py`, `compare_probe.py`); B2 only when the owner is happy with the design | free, ~30 calls | below |
 
 ## Earlier: the Vaani folder (one time, then the three tests below)

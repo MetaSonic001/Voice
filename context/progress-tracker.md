@@ -105,8 +105,14 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
   (general holds no own data, so the security check is re-filed to deposits); not re-run;
 - not yet measured on Bedrock: A1 and A2 departments (`research/office-tests.md`).
 
+- review fixes the same day: lost-card Hinglish words and a model-side `reason` both end in v1's fraud journey;
+  search + PII start during the end-of-turn wait (and no unused v1 LLM call there); task stack parks the card
+  confirmation for a side question and asks it again; Speed & cost now counts Vaani's tokens and cache;
+- offline tests after the fixes: **777 pass**, 1 skipped (unit, integration incl. Pipecat, security, resilience).
+
 **Restart:** brain (new code and content).
-**Next:** office A1 + A2 departments; then B2 when the owner is happy; then fraud and complaints as departments.
+**Next:** office A1 + A2 departments (A2 now checks the task stack); then B2 when the owner is happy; then fraud and
+complaints as departments.
 
 ## Earlier: 20 Dec, Vaani: the one-call agent for products and accounts (ADR 0040; `vaani` branch only)
 

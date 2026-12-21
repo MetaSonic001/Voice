@@ -8,6 +8,8 @@ After the model's header (`decide`):
 - a capability must be in that department's list. Filed under the wrong department but owned by another enabled one,
   the turn is re-filed there (traced); access rules are per capability either way;
 - the capability must exist, be switched on and have readable arguments;
+- a capability may hand the request to v1 from its arguments (cards: a block because the card is lost or stolen
+  goes to v1's fraud journey, the same place the fraud words in `stays_with_v1` send it);
 - own data and actions need a verified caller.
 """
 
@@ -69,6 +71,8 @@ def decide(header: Header, verified: bool, settings) -> Decision:
         return Decision("refuse", f"capability {name} switched off", dept)
     if header.bad_args:
         return Decision("refuse", f"unreadable arguments for {name}", dept)
+    if cap.hands_over and (why := cap.hands_over(header.args)):  # e.g. a block because the card is lost: fraud first
+        return Decision("v1", why)
     if name == "verify":
         return Decision("answer", "already verified", dept) if verified else Decision("verify", reason, dept)
     if cap.access == "verified" and not verified:

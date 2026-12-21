@@ -220,3 +220,42 @@ def test_memory_keeps_a_line_per_turn(client, container, llm):
     _ask(client, sid, "hello there my friend")
     state = container.conversation.states.load(sid)
     assert [line.split(":")[0] for line in state.agent["ledger"]] == ["T1 deposits", "T2 general"]
+
+
+def test_a_side_question_during_a_card_block_is_answered_then_the_block_is_asked_again(client, container, llm):
+    """The task stack (ADR 0041): the caller leaves "Shall I block ...?" for a side question. Vaani answers it, then
+    asks the same confirmation again (in code, word for word); the caller's yes then blocks the card."""
+    sid = _session(client)
+    first = _ask(client, sid, "Please block my debit card temporarily")
+    code = re.search(r"\b(\d{6})\b", first["auth"]["simulated_sms"]).group(1)
+    ask = client.post("/api/v1/auth/verify", json={"session_id": sid, "code": code}).json()["reply"]
+    if ask["outcome"] == "clarify":
+        ask = _ask(client, sid, re.findall(r"\b\d{4}\b", ask["answer"])[0])
+    assert ask["outcome"] == "confirm", ask
+    confirmation = ask["answer"]
+
+    side = _ask(client, sid, "What is the recurring deposit interest rate?")
+    assert "6.75%" in side["answer"], side
+    assert side["answer"].endswith(confirmation) and "back to your earlier request" in side["answer"], side
+    data = _vaani(client, side)
+    assert data["vaani_parked"] == "action" and data["vaani_resumed"] == "action"
+
+    done = _ask(client, sid, "yes")
+    assert done["outcome"] == "action_done", done
+    after = container.conversation.auth.verified_customer(sid)
+    blocked = [c for c in after.debit_cards if c.status == "temp_blocked"]
+    assert blocked
+    for card in blocked:
+        container.bank.update_card(after.cif, "debit", card.id, {"status": "active"}, "unblock", key=f"undo2-{sid}")
+
+
+def test_saying_no_with_a_side_question_drops_the_block(client, container, llm):
+    sid = _session(client)
+    first = _ask(client, sid, "Please block my debit card temporarily")
+    code = re.search(r"\b(\d{6})\b", first["auth"]["simulated_sms"]).group(1)
+    ask = client.post("/api/v1/auth/verify", json={"session_id": sid, "code": code}).json()["reply"]
+    if ask["outcome"] == "clarify":
+        ask = _ask(client, sid, re.findall(r"\b\d{4}\b", ask["answer"])[0])
+    left = _ask(client, sid, "no, leave it")
+    assert "back to your earlier request" not in left["answer"]
+    assert not container.conversation.traces.pending(sid) or container.conversation.traces.pending(sid)["kind"] != "action"
