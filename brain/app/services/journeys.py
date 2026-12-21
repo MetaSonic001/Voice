@@ -149,6 +149,7 @@ _ORDINALS = ((0, r"\b(first|1st|pehla|pehli|pahla|pahli|pehle wal[aei])\b|पह
 # Topics that belong to a fraud follow-up ("will the money come back to my card?", "is there a charge for the new card?")
 _FRAUD_TOPICS = {"credit_card", "debit_card", "transactions", "charges"}
 _CARD_TOPICS = ("credit_card", "debit_card", "charges")
+_OFFERS = ("handoff", "lead", "ticket", "more", "agenda_next")  # offers a "please ..." with a new request doesn't accept
 
 
 def _other_topic(raw: str) -> bool:
@@ -187,6 +188,8 @@ class Journeys:
         """The caller's reply to a pending question. None = not an answer to it (carry on normally)."""
         reply = read_reply(raw)
         kind = p["kind"]
+        if reply == "yes" and kind in _OFFERS and new_request(raw, general=True):
+            return None  # "Please block my debit card" is a new request, not a yes to "Shall I connect you?" (office A2, 22 Dec)
         if kind == "flow_ask":  # a question an authored journey asked (services/flows.py)
             return self.flow_reply(session_id, p, raw, lang, channel)
         if kind == "action" and (pref := block_preference(raw)) and p["plan"]["action"] in ("temp_block", "block"):

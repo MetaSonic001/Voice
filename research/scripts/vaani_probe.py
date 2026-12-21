@@ -1,8 +1,10 @@
 """A2: Vaani end to end through the brain's API, with the real search, PII check, mock bank and Bedrock. About 11 LLM calls.
 
-One call, eight turns, as a caller would: a greeting, three product questions (two of them were refused on 20 Dec when
-search timed out), own data (the keypad code is read from the dev "SMS"), transactions, a card product question, and a
-card block (ADR 0041) that is answered "no" at the confirmation, so the demo card is never changed. Prints per turn:
+One call, eight turns, as a caller would: a greeting, three product questions, own data (the keypad code is read from
+the dev "SMS"), transactions, a card product question, and a card block (ADR 0041) with a side question while it
+waits, answered "no" at the confirmation, so the demo card is never changed. Since 22 Dec every product question is one
+the knowledge base answers (Sample Questions/Knowledge Base), with the answer it must contain: a refusal is a fault,
+never "right because it isn't in the KB". Each turn ends PASS or FAIL, with a score at the end. Prints per turn:
 which engine answered (Vaani or v1, and why), first words time, search wait, LLM first token, cached tokens, and what
 was said. Needs AGENT_ENGINE=vaani in brain/.env and the brain restarted.
 
@@ -15,16 +17,24 @@ import urllib.request
 
 API = "http://127.0.0.1:8000/api/v1"
 CALLER = "9000000101"  # mock bank demo caller (Ravi)
+# (caller's words, what the reply must contain: a pattern, and where the KB says it)
 TURNS = [
-    "Hello",
-    "What is the interest rate on a recurring deposit?",
-    "What documents do I need for a home loan?",
-    "FD rate for senior citizens for 2 years?",
-    "What is my account balance?",  # -> keypad code, then the answer
-    "Show me my last three transactions",
-    "Do your credit cards come with airport lounge access?",
-    "Please block my debit card for now",  # -> "which card?" (answered in code) -> confirmation -> "no"
+    ("Hello", None),  # code's greeting, no LLM call
+    ("What is the minimum balance for the AU Platinum savings account?", r"25\s?K|25,000"),  # CASA+TD KB: Rs 25K AMB
+    ("What is the minimum amount to open a recurring deposit?", r"(₹|Rs\.?\s?)100\b"),  # CASA+TD KB: Rs 100
+    ("FD rate for senior citizens for 2 years?", r"7\.50%"),  # rate card: 18 months 1 day to 24 months, senior 7.50%
+    ("What is my account balance?", r"₹"),  # -> keypad code, then the balances (mock bank)
+    ("Show me my last three transactions", r"transaction"),  # -> which account? -> the list (mock bank)
+    ("Do your credit cards come with airport lounge access?", r"lounge"),  # CC KB: Ananta, Zenith+, ... with visits
+    ("Please block my debit card for now", None),  # -> confirmation -> side question -> asked again -> "no"
 ]
+SIDE = ("Before that, what is the processing fee for a gold loan?", r"750")  # Assets KB: up to Rs 750
+RESULTS: list[tuple[str, bool]] = []
+
+
+def check(name: str, ok: bool) -> None:
+    RESULTS.append((name, ok))
+    print(f"    {'PASS' if ok else 'FAIL'}: {name}")
 
 
 TOKEN = {"x-session-token": ""}  # the session's access token, issued when it is created (migration 016)
@@ -64,9 +74,11 @@ def main() -> None:
     session = call("POST", "/sessions", {"caller_number": CALLER})
     sid, TOKEN["x-session-token"] = session["id"], session.get("session_token", "")
     print(f"session {sid}")
-    for n, q in enumerate(TURNS, 1):
+    for n, (q, expect) in enumerate(TURNS, 1):
         reply = call("POST", "/ask", {"question": q, "session_id": sid})
         show(n, q, reply)
+        if n == 1:
+            check("T1 greeting in code", reply["outcome"] == "smalltalk")
         if reply["outcome"] == "auth_required":
             sms = (reply.get("auth") or {}).get("simulated_sms") or ""
             code = re.search(r"\b(\d{6})\b", sms)
@@ -79,14 +91,23 @@ def main() -> None:
         if reply["outcome"] == "clarify" and (digits := re.findall(r"\b\d{4}\b", reply["answer"])):
             reply = call("POST", "/ask", {"question": digits[0], "session_id": sid})  # "which card?": read in code
             show(n, f"(card {digits[0]})", reply)
+        if expect:
+            check(f"T{n} {q[:50]}", bool(re.search(expect, reply["answer"], re.I)) and reply["outcome"] != "refused")
+        if "block" in q:
+            check("T8 card confirmation asked", reply["outcome"] == "confirm")
         if reply["outcome"] == "confirm" and "block" in q:  # the task stack: a side question, then the block again
-            side = call("POST", "/ask", {"question": "Before that, do your credit cards come with airport lounge access?",
-                                         "session_id": sid})
+            side = call("POST", "/ask", {"question": SIDE[0], "session_id": sid})
             show(n, "(side question while the block waits)", side)
-            print(f"    block asked again after the answer: {'back to your earlier request' in side['answer']}")
-            show(n, "(no: nothing is changed)", call("POST", "/ask", {"question": "no", "session_id": sid}))
-    print("\nRead: every turn but T1 should say VAANI; T2-T4 answered with a figure; T8 department cards, a confirmation\n"
-          "question naming the card, nothing done after the no; first words under ~1.5 s.")
+            check("T8 side question answered", bool(re.search(SIDE[1], side["answer"])))
+            check("T8 block asked again after it", "back to your earlier request" in side["answer"].lower())
+            no = call("POST", "/ask", {"question": "no", "session_id": sid})
+            show(n, "(no: nothing is changed)", no)
+            check("T8 'no' cancels it", no["outcome"] == "cancelled")
+    print(f"\nA2 score: {sum(ok for _, ok in RESULTS)}/{len(RESULTS)} pass")
+    for name, ok in RESULTS:
+        if not ok:
+            print(f"  FAIL {name}")
+    print("Also read: every turn but T1 on VAANI, 'Bedrock route', cached tokens from turn 3, first words under ~1.5 s.")
 
 
 if __name__ == "__main__":

@@ -22,7 +22,19 @@ conversations, capped). Paste outputs back into the chat.
 | A1 departments | 21 Dec | 7/7; first token 0.6–1.2 s | — |
 | A2 departments | 21 Dec | Cache: **0 on every turn's first call** (fixed 22 Dec: Responses API). "Hello" took an LLM call; after a colleague offer, "What is my account balance?" got the offer again; the 2-year senior FD refused (A1 said 7.60%) with no record of why; the side question's answer asked a question of its own, so the block wasn't re-asked (by design). All fixed or recorded 22 Dec | — |
 
-## Next: A2 again (22 Dec fixes)
+| A2 v2 | 22 Dec | Route `responses` on every call; cached 3,301 on first calls from turn 3; first token 0.6–1.1 s. Wrong: 2-year senior FD refused (the rate row never reached the model), lounge access refused with passages, "Please block my debit card" taken as yes to a colleague offer. All three fixed the same day | — |
+
+## Next (22 Dec): the route test, then A2 v3
+
+Since 22 Dec every product question in A1, the route test and A2 is one the knowledge base answers, with the answer it
+must contain (a refusal is a fault). A1's passage is the real rate card row (7.50%), not made-up test data.
+
+| Id | What | Cost | Command (Vaani folder) |
+|---|---|---|---|
+| **R1 route test** | The 7 A1 turns on ConverseStream and on the Responses API, alternating, twice. Keep Responses only if it passes as many and its median first token is no slower; else `BEDROCK_STREAM_API=converse` becomes the default | 28 LLM calls | `Get-Content research\scripts\route_probe.py \| docker compose exec -T brain python -` |
+| **A2 v3** | Same call, KB-backed questions (Platinum minimum balance Rs 25K, RD minimum Rs 100, 2-year senior FD 7.50%, lounge access, gold-loan processing fee Rs 750 as the side question). Prints PASS/FAIL per check and a score | about 14 LLM calls | `Get-Content research\scripts\vaani_probe.py \| docker compose exec -T brain python -` |
+
+## Earlier: A2 again (22 Dec fixes)
 
 | Id | What | Cost | Command (Vaani folder) |
 |---|---|---|---|

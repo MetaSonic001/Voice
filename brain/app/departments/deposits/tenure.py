@@ -55,6 +55,18 @@ def matching_rows(text: str, days: float) -> list[str]:
     return rows
 
 
+def covering_part(question: str, kept: list, ranked: list) -> list:
+    """A rate table is stored in parts of a few rows each, and the parts read almost alike, so the part holding the
+    asked tenure's row can rank below the cut (office A2, 22 Dec: "FD rate for senior citizens for 2 years?" ranked
+    it 5th of the rate card's parts; 3 reached the model, none with the 24-month row, and it refused). When no kept
+    passage has the row, the best-ranked result that has exactly one is added. At most one, and only from results the
+    search already ranked: no new search."""
+    asked = asked_tenure(question)
+    if not asked or any(len(matching_rows(h.text, asked[1])) == 1 for h in kept):
+        return []
+    return next(([h] for h in ranked if len(matching_rows(h.text, asked[1])) == 1), [])
+
+
 def row_note(question: str, text: str) -> str:
     """One line for the prompt under a passage: the row that covers the asked tenure ("" when none or not a table)."""
     asked = asked_tenure(question)

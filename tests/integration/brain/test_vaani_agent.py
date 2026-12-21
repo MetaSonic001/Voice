@@ -311,3 +311,12 @@ def test_a_plain_greeting_needs_no_llm_call(client, llm):
     before = len(llm.seen)
     reply = _ask(client, sid, "Hello")
     assert reply["outcome"] == "smalltalk" and len(llm.seen) == before, reply
+
+
+def test_a_new_request_after_a_colleague_offer_is_not_a_yes(client, llm):
+    """Office A2, 22 Dec: "Please block my debit card for now" after "shall I connect you?" was read as yes ("please")
+    and the caller was handed over."""
+    sid = _session(client)
+    assert _ask(client, sid, "What is the pension scheme rate?")["outcome"] == "refused"
+    nxt = _ask(client, sid, "Please block my debit card for now")
+    assert nxt["outcome"] != "handoff" and "connecting you" not in nxt["answer"].lower(), nxt

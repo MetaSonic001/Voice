@@ -7,7 +7,7 @@ Playbook: brain/content/departments/deposits/playbook.md
 
 from app.agent.departments import Department, register
 from app.departments.deposits import transactions  # noqa: F401  (registers `transactions`)
-from app.departments.deposits.tenure import row_note
+from app.departments.deposits.tenure import covering_part, row_note
 
 DEPARTMENT = register(Department(
     name="deposits",
@@ -16,4 +16,5 @@ DEPARTMENT = register(Department(
     capabilities=("kb_search", "verify", "transactions"),
     team="deposits",
     passage_note=row_note,
+    more_passages=covering_part,
 ))

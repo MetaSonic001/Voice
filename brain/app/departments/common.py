@@ -13,6 +13,7 @@ entry is here so the model sees it in the one list and policy treats it like eve
 import asyncio
 
 from app.agent.capabilities import Capability, Context, Result, register
+from app.agent.departments import more_passages
 from app.services.kbmeta import select_sources
 from app.services.passages import usable_passages
 from app.services.retrieval import rrf_fuse, without_reranker
@@ -49,6 +50,10 @@ async def kb_search(ctx: Context, args: dict) -> Result:
     passages, why_none, notes = usable_passages(reranked, timings, ctx.settings)
     if passages:
         passages, source_notes = select_sources(f"{ctx.question} {query}", passages, ctx.settings.demo_today)
+        added, _ = select_sources(ctx.question, more_passages(ctx.question, passages, reranked), ctx.settings.demo_today)
+        if added:
+            passages += added
+            source_notes.append("added the part of a table that covers the asked value")
         notes["source_notes"] = source_notes
     if not passages:
         return Result(status="not_found", note={"query": query, "why": why_none or "no_usable_source", **notes})

@@ -39,3 +39,24 @@ def test_no_row_note_without_one_clear_tenure_inside_the_table(question):
 
 def test_the_row_note_is_the_deposits_departments_passage_hook():
     assert "Tenure: 18 Months 1 Day to 24 Months" in departments.passage_notes("FD rate for 2 years", CARD)
+
+
+def _part(cid, rows):
+    from app.domain import Hit
+
+    return Hit(cid, "\n".join(f"Tenure: {r} | Senior citizen: {p}" for r, p in rows), "Rates › Domestic", "d", "Rates",
+               "v", 1)
+
+
+def test_the_rate_table_part_with_the_asked_row_is_added_when_it_ranked_below_the_cut():
+    """Office A2, 22 Dec: the part of the rate table with the 24-month row ranked 5th; the model saw 3 and refused."""
+    from app.agent.departments import more_passages
+
+    low = _part("a", [("12 Months 1 Day to 15 Months", "7.60%"), ("15 Months 1 Day to 18 Months", "7.50%")])
+    high = _part("b", [("30 Months 1 Day to 36 Months", "7.75%")])
+    row = _part("c", [("18 Months 1 Day to 24 Months", "7.50%"), ("24 Months 1 Day to 30 Months", "7.60%")])
+    other = _part("d", [("18 Months 1 Day to 24 Months", "7.00%")])
+    q = "FD rate for senior citizens for 2 years?"
+    assert [h.chunk_id for h in more_passages(q, [low, high], [low, high, row, other])] == ["c"]
+    assert more_passages(q, [row], [row, other]) == []  # already has it
+    assert more_passages("FD rate for senior citizens?", [low], [low, row]) == []  # no tenure asked

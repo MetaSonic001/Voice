@@ -124,11 +124,20 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
 - docs corrected: architecture-explained §6.2 (the cache was never reused across turns on Converse);
 - offline tests: **794 pass**, 1 skipped.
 
+- office A2 v2, 22 Dec: Responses route works and streams; cached 3,301 tokens on every first call from turn 3 (0
+  before); first token 0.6–1.1 s with the cache, about the same as without, so prompt size is not what makes the first
+  token slow: no two-tier, no prompt-size probe. "Hello" in code (55 ms); balance after an offer asks for the code. Found
+  and fixed: (a) the 2-year senior FD row ranked 5th of the rate table's parts and never reached the model: code now
+  adds the part that covers the asked tenure (deposits, from the results already ranked); (b) "do your credit cards have
+  lounge access?" refused with the CS and Zenith+ passages in front of it: prompt rule for a question about a group;
+  (c) "Please block my debit card" after "shall I connect you?" was read as yes ("please"): a new request now isn't.
+  RD rate and home-loan documents: rightly refused (not in the KB);
+- the 2-year senior FD answer is 7.50% (domestic, under 3 crore, 18 months 1 day to 24 months), checked in the rate card;
+
 **Restart:** brain (new code and content).
-**Next:** office A2 v2 (`research/office-tests.md`): route, cache from turn 2, the 5 fixes; then the conversation
+**Next:** office A2 v3 (same script) (`research/office-tests.md`): route, cache from turn 2, the 5 fixes; then the conversation
 set and B2; then fraud as a department.
-**Open question:** the 2-year senior FD rate: A2 third (21 Dec) said 7.50%, A1 (21 Dec) said 7.60%. Check which row
-the rate card has (the next refused or answered turn prints its passages).
+
 
 ## Earlier: 20 Dec, Vaani: the one-call agent for products and accounts (ADR 0040; `vaani` branch only)
 

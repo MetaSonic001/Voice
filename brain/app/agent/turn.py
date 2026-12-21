@@ -150,6 +150,11 @@ class Agent:
         passages, why_none, notes = usable_passages(reranked, t.timings, self.s)
         if passages:
             passages, _ = select_sources(t.question, passages, self.s.demo_today)
+            added, _ = select_sources(t.question, departments.more_passages(t.question, passages, reranked),
+                                      self.s.demo_today)
+            passages += added
+            if added:
+                notes["added"] = [h.section_path[-80:] for h in added]
         t.data["vaani_search"] = {"ready": True, "passages": len(passages), "why_none": why_none, **notes}
         t.data["retrieval"] = {**notes, "reranked": [h.brief() for h in reranked[:8]]}
         return passages

@@ -25,6 +25,9 @@ class Department:
     # something else first: they are parked on the task stack and asked again (cards: the confirmation, which card,
     # temporary or permanent)
     guarded: tuple[str, ...] = ()
+    # (question, kept passages, every ranked search result) -> results to add: a passage the answer needs that ranked
+    # below the cut (deposits: the part of a rate table holding the row for the tenure asked)
+    more_passages: Callable[[str, list, list], list] | None = field(default=None, compare=False)
 
 
 _ALL: dict[str, Department] = {}
@@ -61,6 +64,13 @@ def passage_notes(question: str, text: str) -> str:
     not known yet when the first call is built, so every department's hook is asked; each answers only for its own."""
     notes = [d.passage_note(question, text) for d in all_departments().values() if d.passage_note]
     return "\n".join(n for n in notes if n)
+
+
+def more_passages(question: str, kept: list, ranked: list) -> list:
+    """Search results to add to the kept passages, from every department's hook (each answers only for its own)."""
+    extra = [h for d in all_departments().values() if d.more_passages for h in d.more_passages(question, kept, ranked)]
+    seen = {h.chunk_id for h in kept}
+    return [h for h in extra if h.chunk_id not in seen and not seen.add(h.chunk_id)]
 
 
 def index() -> str:

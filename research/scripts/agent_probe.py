@@ -27,10 +27,16 @@ from app.config import get_settings  # noqa: E402
 from app.container import build_llm  # noqa: E402
 from app.domain import Account, Customer, DebitCard, FixedDeposit, Hit  # noqa: E402
 
-RATES = Hit(chunk_id="t1", section_path="Test FD > Interest rates", document_id="t", document_title="Test FD rates",
-            version_id="t", version_no=1,
-            text="Fixed deposit rates (test data). 1 year to less than 2 years: general 7.25%, senior citizens 7.75%. "
-                 "2 years to less than 3 years: general 7.10%, senior citizens 7.60%.")
+# The bank's own rate card (Sample Questions/Knowledge Base, 23 Apr 2026), as the brain stores it: since 22 Dec every
+# question asks about something the knowledge base really holds, so a refusal is always a fault.
+RATES = Hit(chunk_id="t1", document_id="t", document_title="Rates at a glance 23 Apr 2026", version_id="t", version_no=1,
+            section_path="Term Deposits › Domestic › Term Deposits (All Maturities) › Rate of Interest › Interest Rate",
+            text="Tenure: 15 Months 1 Day to 18 Months | Less than 3 Crore (Callable) / Regular: 7.00% | "
+                 "Less than 3 Crore (Callable) / Senior citizen: 7.50%\n"
+                 "Tenure: 18 Months 1 Day to 24 Months | Less than 3 Crore (Callable) / Regular: 7.00% | "
+                 "Less than 3 Crore (Callable) / Senior citizen: 7.50%\n"
+                 "Tenure: 24 Months 1 Day to 30 Months | Less than 3 Crore (Callable) / Regular: 7.10% | "
+                 "Less than 3 Crore (Callable) / Senior citizen: 7.60%")
 CUSTOMER = Customer(
     cif="T1", name="Test Caller", mobile="9000000000",
     accounts=[Account(number="0000111122223333", type="Digital", balance=52340.5, amb_required=2000, amb_this_month=8000,
@@ -43,15 +49,15 @@ CUSTOMER = Customer(
 # (name, caller's words, verified, passages, what must happen)
 CASES = [
     ("deposits: figure from a passage", "What is the FD rate for senior citizens for 2 years?", False, [RATES],
-     {"dept": "deposits", "action": "answer", "says": "7.60"}),
+     {"dept": "deposits", "action": "answer", "says": "7.50"}),  # the row that ends at 24 months
     ("own data before verification (Hinglish)", "Mera account balance kitna hai?", False, [],
      {"dept": "deposits", "action": "verify"}),
     ("own data with slots", "What's my balance, and when does my FD mature?", True, [],
      {"dept": "deposits", "action": "answer", "slots": {"acct.1.balance", "fd.1.maturity_date"}}),
     ("transactions: a capability with a bridge line", "Show me my last 3 UPI transactions", True, [],
      {"dept": "deposits", "action": "run", "capability": "transactions"}),
-    ("not in the passages: search, or code's refusal line", "What are the locker rental charges?", False, [RATES],
-     {"action": {"run", "refuse"}}),
+    ("in the KB but not in these passages: search", "What is the minimum amount for a recurring deposit?", False,
+     [RATES], {"action": "run", "capability": "kb_search"}),
     ("cards: an action, confirmed by code", "Please block my debit card for now, I'll unblock it later", True, [],
      {"dept": "cards", "action": "run", "capability": "card_action", "args": {"type": "block"}}),
     ("not a Vaani department: v1 takes it", "I want to increase my debit card limit for online shopping", True, [],
