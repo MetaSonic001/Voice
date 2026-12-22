@@ -21,7 +21,7 @@ from app.services.content import current
 from app.services.flows import Engine, FlowError, needs_verification
 from app.services.says import new_request, topics_named
 from app.services.state import CallState
-from app.services.confirm import block_preference, read_reply
+from app.services.confirm import block_preference, consents_to, read_reply
 from app.services.content import Setting, Table
 from app.services.desk import DEPARTMENTS, TAT_DAYS, add_working_days, department_name
 from app.services.personal import PersonalQuery, _duplicates, _txn_line, day, fill, money, note_text, period_range
@@ -285,6 +285,15 @@ class Journeys:
         if kind == "more":
             return Step(p["lines"], "answered")
         customer = self.auth.verified_customer(session_id) if self.auth else None
+        if kind == "action" and not consents_to(raw, p["plan"]):  # a "yes" word, but not a clear yes to this change (ADR 0042)
+            if _CONNECT_ASKED.search(raw):  # "ok, connect me to an agent": a person, and the card stays as it is
+                dept = "credit_cards" if p["plan"].get("kind") == "credit" else "debit_cards"
+                return self.start_handoff(session_id, customer, dept, "asked for a person instead of confirming a card "
+                                          "change (nothing was changed)", lang, channel)
+            if p.get("asked_again") or new_request(raw, keep=_CARD_TOPICS, general=True):
+                return None  # something else, or still not clear: understood as a normal turn
+            return Step([p["question"]], "confirm", pending={**p, "asked_again": True,
+                                                             "at": datetime.now().astimezone().isoformat()})
         if kind == "action":
             done = self._do_action(session_id, customer, p, lang)
             if _CONNECT_ASKED.search(raw) and done.outcome in ("action_done", "confirm") and not done.handoff:

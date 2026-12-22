@@ -23,7 +23,7 @@ import re
 from dataclasses import dataclass, field
 
 from app.services.capabilities import CALLER_FIELDS, OPERATORS, REGISTRY, REQUEST_FIELDS, Field, RunContext
-from app.services.confirm import read_reply
+from app.services.confirm import consents_to, read_reply
 from app.services.content import Catalog, note, placeholders
 from app.services.personal import _cap, fill, money
 
@@ -287,6 +287,10 @@ class Engine:
                 return self._go(flow, on["no"], run, ctx, result)
         else:
             answer = read_reply(reply)
+            if answer == "yes" and step.get("confirms"):  # a card change needs a clear yes to exactly that change (ADR 0042)
+                plan = next((v["plan"] for v in run["scope"].values() if isinstance(v, dict) and isinstance(v.get("plan"), dict)), None)
+                if plan and not consents_to(reply, plan):
+                    answer = "unclear"
             if answer in ("yes", "no"):
                 if answer == "yes" and step.get("confirms"):
                     run["consent"].append(step["confirms"])  # the caller said yes to exactly this action

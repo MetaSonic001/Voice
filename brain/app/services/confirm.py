@@ -7,7 +7,7 @@ agent explains and asks again instead of guessing.
 
 import re
 
-_WORD = re.compile(r"[\wऀ-ॿ']+", re.UNICODE)
+_WORD = re.compile(r"[\w\u0900-\u0963\u0966-\u097f']+", re.UNICODE)  # not the Hindi full stop (danda, U+0964)
 _YES = {
     "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "fine", "go", "ahead", "proceed", "please", "right", "correct",
     "confirm", "confirmed", "absolutely", "definitely", "do", "haan", "han", "haa", "ha", "hanji", "haanji", "ji", "jee",
@@ -35,9 +35,14 @@ _CONSENT_WORDS = _YES | {
     "and", "then", "connect", "transfer", "me", "to", "your", "team", "agent",
     "hai", "haiye", "do", "dijiye", "karna", "karde", "ise", "isko", "aur", "mujhe",
     "है", "दो", "दीजिए", "इसे", "इसको", "और", "मुझे", "कार्ड", "ब्लॉक", "अनब्लॉक",
+    "i", "you", "can", "now", "is", "a", "an", "ending", "thanks", "thank", "turn", "them", "both", "atm", "contactless",
+    "someone", "person", "that's", "karke", "main", "karta", "karti", "hoon", "hun", "मैं", "करता", "करती", "हूँ", "हूं",
 }
 _ASSENT = _YES - {"please", "do", "go", "ahead", "kar", "कर", "continue", "more", "aage", "age", "agey",
                   "bataiye", "batao", "bolo", "आगे", "बताइए", "बताओ", "right", "correct", "sahi", "सही", "fine"}
+# An instruction to do it, with no "yes" in it: "go ahead", "kar do", "block it". Only counts inside the closed vocabulary.
+_DO_IT = re.compile(r"\b(go ahead|do it|do that|kar do|kar dijiye|kar de)\b|कर दो|कर दीजिए|"
+                    r"^\W*(please )?(block|unblock|enable|disable|turn|switch)\b", re.I)
 
 
 def read_reply(text: str, *, strict: bool = False) -> str:
@@ -56,13 +61,19 @@ def read_reply(text: str, *, strict: bool = False) -> str:
     if yes and not no:
         if not strict:
             return "yes" if len(words) <= 8 else "unclear"
-        allowed = _CONSENT_WORDS
-        return "yes" if (len(words) <= 16 and all(w in allowed for w in words)
-                         and (any(w in _ASSENT for w in words)
-                              or words == ["go", "ahead"] or words in (["kar", "do"], ["कर", "दो"]))) else "unclear"
+        return "yes" if (len(words) <= 16 and all(w in _CONSENT_WORDS for w in words)
+                         and (any(w in _ASSENT for w in words) or _DO_IT.search(text))) else "unclear"
     if yes and no:  # "haan, but not now", "no no, go ahead"
         return "unclear"
     return "unclear"
+
+
+def consents_to(text: str, plan: dict) -> bool:
+    """True only for a clear yes to exactly this card change (ADR 0042). "ok let me think", "sure, after my payment
+    clears" and "yes, the credit card" (about a debit card) are not: the agent asks again."""
+    last4 = str(plan.get("last4") or "")
+    said = re.sub(rf"(?<!\d){last4}(?!\d)", " ", text) if last4 else text  # "yes, 7781" names the card asked about
+    return read_reply(said, strict=True) == "yes" and matches_action(said, plan)
 
 
 def block_preference(text: str) -> str:

@@ -53,13 +53,14 @@ random password.
 ```
 psql "host=<RDS endpoint> dbname=postgres user=<master> sslmode=require" -v ON_ERROR_STOP=1 -f deploy/database/01_bootstrap.sql
 psql "host=<RDS endpoint> dbname=au_voice user=<master> sslmode=require" -v ON_ERROR_STOP=1 -f deploy/database/02_schema.sql
-psql "host=<RDS endpoint> dbname=au_voice user=<master> sslmode=require" -v ON_ERROR_STOP=1 -f deploy/database/03_session_access.sql
 ```
 
 - `01_bootstrap.sql` creates the login `au_voice_app` (not a superuser), the database `au_voice` and the `vector` extension.
 - `02_schema.sql` creates every table, owned by `au_voice_app`, and records migrations 001–013 as done.
-  - Then run `database/03_session_access.sql` (migration 014: customer-session capability digests and content release/rollout tables).
-  - The brain also applies any missing migration itself on start when its database role has permission.
+  - The brain applies the later migrations (014 on: journey releases, session tokens) itself on its first start.
+  - An older office copy of these steps also ran `03_session_access.sql`. Don't run it. If it was already run on this
+    database, run this before the first start, or the brain stops on "table already exists":
+    `INSERT INTO schema_migrations (name) VALUES ('014_content_releases.sql') ON CONFLICT (name) DO NOTHING;`
 - Put `DATABASE_URL=postgresql://au_voice_app:<password>@<RDS endpoint>:5432/au_voice?sslmode=require` in `au/brain`.
 - The mock bank (schema `corebank`) seeds itself on the first start and again each new day.
 - KB documents are uploaded on the `/kb` page.

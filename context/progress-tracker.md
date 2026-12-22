@@ -221,9 +221,19 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
   - minbal-generic asked "which variant?" without naming any: left as model variance (the probe wants examples).
   - Tests: Vaani integration 27 passed (+2), unit 307 passed (+1); full offline suite not re-run.
 
+- 22 Dec, **card changes need a clear, matching yes** (ADR 0042, shared by v1, Vaani and authored journeys). The strict check
+  existed but was never called: "ok let me think" or "yes unblock it" at "Shall I block...?" blocked the card. Now such a
+  reply gets the question once more; "connect me to an agent" transfers without changing the card. The Hindi full stop
+  no longer sticks to the last word ("हाँ।" was not read as a yes). No LLM calls. Not run on Bedrock or by voice.
+
+- 22 Dec, **the office now works from the Vaani folder** (`D:\Projects\Voice-vaani`); Voice-main is kept only as a backup.
+  Added from it: `scripts/install_corporate_ca.sh` and `.gitattributes`. Both Dockerfiles copy that script, and it was
+  missing here, so a fresh checkout could not build. `deploy/README.md` no longer names a SQL file that isn't in the repo.
+  New `research/scripts/compare_folders.ps1` lists what Voice-main has that Vaani lacks (read-only).
+
 **Restart:** brain (code and content).
-**Next:** at the office, B2 and the conversation script once more (about 60 LLM calls), then merge `vaani` into main
-if conversations stay at 17/18 or better and B2 at 13/15 or better; then the voice test.
+**Next:** at the office: B2 and the conversation script once (about 60 LLM calls), then 10 lines by voice
+(`research/office-tests.md`, V1), then the smoke pack; then merge `vaani` into main here.
 **Was next:** office A2 v3 (same script) (`research/office-tests.md`): route, cache from turn 2, the 5 fixes; then the conversation
 set and B2; then fraud as a department.
 
