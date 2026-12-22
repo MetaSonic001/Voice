@@ -20,6 +20,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import time
 from datetime import datetime
 from collections.abc import AsyncIterator, Callable
@@ -28,19 +29,21 @@ from dataclasses import dataclass
 from app.agent import departments, policy, prompt
 from app.agent.capabilities import REGISTRY, Context, Result
 from app.agent.checks import Checker, is_bridge
-from app.agent.memory import AgentMemory, Task
+from app.agent.memory import AgentMemory, Task, is_lost_card
 from app.agent.protocol import Header, OutputReader
 from app.agent.search import EarlySearch, about_own_data, worth_searching
 from app.agent.slots import Slots, holdings
 from app.domain import Hit
-from app.services.confirm import read_reply
+from app.services.confirm import declines, drops_it
 from app.services.content import phrase
 from app.services.dialogue import describe_facts
 from app.services.kbmeta import select_sources
-from app.services.language import reply_language
+from app.services.language import clear_language, reply_language
 from app.services.numbers import speech_text
 from app.services.passages import usable_passages
+from app.services.says import new_request
 from app.services.sentences import SentenceSplitter
+from app.services.smalltalk import is_goodbye
 from app.services.turns import Reply, TurnEvent
 
 logger = logging.getLogger("app.agent")
@@ -98,6 +101,11 @@ class Agent:
     async def turn(self, t: TurnInput) -> AsyncIterator[TurnEvent]:
         why = policy.stays_with_v1(t.question)
         if why:
+            # "thanks", "bye" at "which card?": v1 answers, then it is asked again (at a goodbye, once)
+            if is_lost_card(t.left) and why != "risk" and not (is_goodbye(t.raw) and t.state.agenda_meta.get("lost_reminded")):
+                mem = AgentMemory.from_dict(t.state.agent)
+                self._park(t, mem)
+                t.state.agent = mem.to_dict()
             raise NotMine(why)
         mem = AgentMemory.from_dict(t.state.agent)
         mem.turn += 1
@@ -110,9 +118,16 @@ class Agent:
         msgs = prompt.messages(t.question, mem, verified, slots if verified else None, passages, t.history,
                                describe_facts(t.facts), policy.enabled(self.s))
         run = _Run(t, mem, slots, passages, self)
+        msgs[-1]["content"] += prompt.language_line(clear_language(t.question, run.lang))
         run.tasks_before = before
-        async for event in run.first_call(msgs, verified):
-            yield event
+        try:
+            async for event in run.first_call(msgs, verified):
+                yield event
+        except NotMine:  # v1 takes the turn: keep what the model wrote, so the record says why
+            t.data["vaani_wrote"] = run.calls[-1]["output"][:500] if run.calls else ""
+            if any(x.lost_card for x in mem.tasks):  # kept for `ask_lost_card` after v1's answer
+                t.state.agent = mem.to_dict()
+            raise
         decision = run.decision
         if decision.action == "verify":
             async for event in self._verify(t, mem, run):
@@ -137,14 +152,43 @@ class Agent:
         question. Unless they also said no, it is parked and asked again once the side question is answered."""
         left = t.left or {}
         dept = departments.guarding(str(left.get("kind") or ""))
-        if not dept or read_reply(t.raw) == "no":
+        if not dept:
             return
+        if declines(t.raw) and (not is_lost_card(left) or drops_it(t.raw) or not new_request(t.raw)):
+            return  # a lost card needs a clear no: "नहीं नहीं, मुझे loan चाहिए" only changes the subject
         asked = str(left.get("question") or "") or (str(t.history[-1].get("answer") or "") if t.history else "")
         if asked.startswith("("):  # history's privacy placeholder, not words to say again (C1.3, 22 Dec)
             asked = ""
         if asked:
             mem.park(f"{dept} request", left, asked)
             t.data["vaani_parked"] = str(left.get("kind"))
+
+    async def ask_lost_card(self, session_id: str, state, reply: Reply, raw: str) -> list[str]:
+        """After a turn v1 answered: a lost card left for that question is asked about again, in its own words. Empty
+        when there is none, or when the turn left something else open (then it waits for a later turn)."""
+        mem = AgentMemory.from_dict(state.agent)
+        if not any(x.lost_card for x in mem.tasks):
+            return []
+        if reply.intent == "fraud":  # the fraud steps started again from the caller's own words: they carry it now
+            mem.drop_lost_card()
+            state.agent = mem.to_dict()
+            return []
+        if reply.outcome not in ("answered", "refused", "smalltalk") or await asyncio.to_thread(self.traces.pending, session_id):
+            return []
+        task = mem.take_lost_card()
+        state.agent = mem.to_dict()
+        await self.reopen(session_id, task)
+        if is_goodbye(raw):
+            state.agenda_meta["lost_reminded"] = True
+        if not reply.answer or task.question in reply.answer:  # "umm", or "say that again": open again, nothing to add
+            return []
+        return [phrase("core.resume", reply.language), task.question]
+
+    async def reopen(self, session_id: str | None, task: Task) -> None:
+        """A parked request's question is open again (v1's pending holder, a fresh timer): the caller's yes runs it."""
+        if self.traces and session_id and task.pending:
+            again = {**task.pending, "at": datetime.now().astimezone().isoformat()}
+            await asyncio.to_thread(self.traces.set_pending, session_id, again)
 
     async def _early_passages(self, t: TurnInput) -> list[Hit]:
         if t.early is None:
@@ -364,6 +408,15 @@ class _Run:
             if waiting:
                 header.capability, header.args = waiting[-1].capability, dict(waiting[-1].args)
                 self.data["resume_meant"] = waiting[-1].capability
+            elif not header.department:  # nothing to go back to, and no department: not a turn Vaani can answer
+                raise NotMine("nothing to resume")
+        if not header.department and not header.empty and (header.capability in REGISTRY or self.mem.turn > 1):
+            # The @dept line was forgotten (office smoke A1 and A3, 22 Dec, both right after the keypad code): the
+            # capability's own department, else the one this call is in. Before, v1 redid the turn (3-4 s).
+            owners = [d for d in departments.owner_of(header.capability) if d not in policy.disabled(self.s)] \
+                if header.capability in REGISTRY else []
+            header.department = self.mem.department if (not owners or self.mem.department in owners) else owners[0]
+            self.data["department_from"] = "code"
         self.header = header
         self.decision = policy.decide(header, verified, self.s)
         if self.decision.action == "v1":
@@ -379,11 +432,15 @@ class _Run:
             # promise never kept (office B2, 23 Dec: Hindi minimum balance, the whole reply was "I'll look it up")
             self.checker.dropped.append({"why": "bridge", "words": len(text.split())})
             return None
+        if self.lang == "hi" and is_bridge(text) and not re.search("[\u0900-\u097f]", text):
+            text = phrase("core.one_moment", self.lang)  # an English "let me check" opening a Hindi reply (smoke G2)
         self.spoken.append(text)
         return TurnEvent("sentence", self.lang, self.intent, text, speech_text(text, self.lang))
 
     async def finish(self) -> AsyncIterator[TurnEvent]:
         dept, intent = self.dept, self.intent
+        if self.action is not None and self.header.args.get("type") == "block":
+            self.mem.drop_lost_card()  # the caller came back to blocking a card themselves: not asked twice
         # the task stack: a request parked earlier is asked again after this answer, unless this turn left a question
         # of its own open (an action's confirmation) or is a security check
         # "@do resume": the caller went back to it now; else it is asked again after this answer (see below)
@@ -440,11 +497,7 @@ class _Run:
             reason=reason, citations=citations))
 
     async def _reopen(self, task) -> None:
-        """A parked request's question is open again (v1's pending holder, a fresh timer): the caller's yes runs it."""
-        traces = self.agent.traces
-        if traces and self.t.session_id and task.pending:
-            again = {**task.pending, "at": datetime.now().astimezone().isoformat()}
-            await asyncio.to_thread(traces.set_pending, self.t.session_id, again)
+        await self.agent.reopen(self.t.session_id, task)
         self.data["vaani_resumed"] = str((task.pending or {}).get("kind"))
 
     async def _offer_person(self, dept: str, reason: str) -> list[str]:

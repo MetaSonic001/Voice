@@ -60,6 +60,10 @@ def test_redaction(text, expected):
     ("I want to know the FD rate and", True), ("mujhe FD ke baare mein, matlab", True), ("FD rate kya hai aur", True),
     ("What is the FD rate?", False), ("FD rate batao", False), ("", False),
     ("so, you know", True), ("hmm", True), ("matlab", True), ("balance batao", False),
+    # speech-to-text ends a pause with a full stop (call eacbecae, 22 Dec: both were answered mid-sentence)
+    ("Yeah, I was not about.", True), ("Um. I want to.", True), ("मुझे loan के बारे में।", True),
+    ("mujhe FD ke baare mein.", True), ("I want to?", False), ("FD ke baare mein.", False), ("Savings mein.", False),
+    ("Ya.", False), ("I want to take a loan.", False), ("मुझे loan चाहिए।", False), ("What is it.", False),
 ])
 def test_incomplete(text, expected):
     assert incomplete(text) is expected

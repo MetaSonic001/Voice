@@ -71,10 +71,11 @@ class Settings(BaseModel):
     stt_preroll_ms: int = 600  # Sarvam realtime: audio kept from before Silero's "speech started" (stt.py); 0 = off
     end_silence_ms: int = 700
     incomplete_wait_ms: int = 2500
-    # off | llm: the brain's understanding call also says whether the caller finished (no extra LLM call). llm since 13 Dec
-    # (voice test pick-1 / c01-fix: fewest talk-overs, P50 -174 ms, P90 -1584 ms vs built-in). Sent per call to the
-    # brain, so the brain-wide TURN_COMPLETION stays off and no other path changes.
-    turn_completion: str = "llm"
+    # off: Smart Turn and the word rule above decide. llm: v1's understanding call also says whether the caller finished,
+    # and the word rule is not used. Off since 22 Dec (owner): the Vaani engine never makes that call, so with llm nothing
+    # held an unfinished sentence (call eacbecae), and each pause cost an extra v1 LLM call. llm was chosen on 13 Dec
+    # with v1 (voice test pick-1); only use it with AGENT_ENGINE=v1.
+    turn_completion: str = "off"
     bargein_min_ms: int = 350
     max_utterance_s: float = 30.0
     no_input_s: float = 8.0

@@ -43,7 +43,7 @@ from app.services.numbers import allowed_numbers, clean_markup, speech_text, spe
 from app.services.guard import injection, unsafe_output
 from app.services.kbmeta import (mention_note, missing_products, named_products, product_of, provenance, select_sources,
                                  trim_context, variant_gate)
-from app.services.confirm import read_reply
+from app.services.confirm import declines, read_reply
 from app.services.says import new_request, topics_named
 from app.services import runtime
 from app.services.content import SEED, Table, current, for_session, phrase, release_of, track, tracked, use
@@ -668,8 +668,14 @@ class Conversation:
                         reply = event.reply
                     else:
                         yield event
+                if self.agent is not None and session_id and reply is not None and "vaani" not in data:
+                    for text in await self.agent.ask_lost_card(session_id, state, reply, raw):  # a lost card is never forgotten
+                        spoken = speech_text(text, reply.language)
+                        yield TurnEvent("sentence", reply.language, intent, text, spoken)
+                        reply.answer, reply.speech_text = f"{reply.answer} {text}".strip(), f"{reply.speech_text} {spoken}".strip()
+                        data["vaani_resumed"] = "lost_card"
                 again = (dropped or {}).get("question") if (dropped or {}).get("kind") == "action" and "vaani" not in data else ""
-                if (again and reply is not None and reply.outcome in ("answered", "refused") and read_reply(raw) == "question"
+                if (again and reply is not None and reply.outcome in ("answered", "refused") and read_reply(raw) == "question" and not declines(raw)
                         and not await asyncio.to_thread(self.traces.pending, session_id)):
                     yield TurnEvent("sentence", lang, intent, again, speech_text(again, lang))
                     reply.answer, reply.speech_text = f"{reply.answer} {again}".strip(), f"{reply.speech_text} {speech_text(again, lang)}".strip()

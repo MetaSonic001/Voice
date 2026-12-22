@@ -37,6 +37,26 @@ def test_no_row_note_without_one_clear_tenure_inside_the_table(question):
     assert row_note(question, CARD) == ""
 
 
+@pytest.mark.parametrize("question", [
+    "Accha, mujhe senior citizens ki FD rate jaanni hai.", "What is the FD rate?", "senior citizen की FD पर ब्याज कितना है?"])
+def test_a_rate_question_with_no_tenure_is_told_to_ask_not_to_read_rows(question):
+    """Call d53a29cd, 22 Dec: two rows were read out as if they were the whole table; the best rate was in neither."""
+    note = departments.passage_notes(question, CARD)
+    assert note.startswith("(Code: this is only part of a table") and "ask how long" in note
+
+
+@pytest.mark.parametrize("question", [
+    "What is the highest FD interest rate for senior citizens?", "FD ka minimum tenure kitna hai?", "2 years",
+    "FD for 1 year or 2 years, which rate?", "What is the savings account interest rate?", "sabse zyada FD rate kya hai"])
+def test_other_questions_get_no_ask_for_the_tenure(question):
+    assert "this is only part" not in departments.passage_notes(question, CARD)
+
+
+def test_a_tenure_in_hindi_letters_finds_its_row():
+    assert "Tenure: 18 Months 1 Day to 24 Months" in departments.passage_notes("दो साल की FD का rate क्या है?", CARD)
+    assert "Tenure: 12 Months 1 Day to 15 Months" in departments.passage_notes("13 महीने की FD का rate?", CARD)
+
+
 def test_the_row_note_is_the_deposits_departments_passage_hook():
     assert "Tenure: 18 Months 1 Day to 24 Months" in departments.passage_notes("FD rate for 2 years", CARD)
 

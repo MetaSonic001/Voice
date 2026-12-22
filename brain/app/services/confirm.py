@@ -68,6 +68,27 @@ def read_reply(text: str, *, strict: bool = False) -> str:
     return "unclear"
 
 
+# "No, leave it": a no that opens the sentence and drops the request, with or without punctuation after it.
+_DROP_IT = re.compile(
+    r"^\W*((no|nope|nah|nahi|nahin|नहीं|नही)\W+)+(thanks|thank you|leave (it|that|the card)|forget (it|that|about it)|"
+    r"cancel (it|that)|don'?t (do|block|unblock) (it|that)|not now|rehne do|rehne dijiye|chhodo|chodo|mat karo|"
+    r"रहने दो|रहने दीजिए|छोड़ो|छोड़ दो|मत करो)(?![\w\u0900-\u0963\u0966-\u097f])|"
+    r"^\W*(leave it|forget it|cancel it|don'?t (do|block|unblock) (it|that)|mat karo|rehne do|rehne dijiye|chhodo|रहने दो|रहने दीजिए|छोड़ो)(?![\w\u0900-\u0963\u0966-\u097f])", re.I)
+_PLAIN_NO = re.compile(r"^\W*((ji|जी)\W+)?((no|nope|nah|nahi|nahin|नहीं|नही)(\W+(ji|जी))?[,\s]*)+[.!।]", re.I)
+
+
+def declines(text: str) -> bool:
+    """The caller said no to the open question, whatever else they asked in the same breath. "No, leave it. What is my
+    balance?" is a question to `read_reply` (it has "what"), so the card block was asked again after a clear no
+    (smoke E1, office 22 Dec). "No idea, what is a temporary block?" is not a no."""
+    return read_reply(text) == "no" or bool(_DROP_IT.search(text) or _PLAIN_NO.search(text))
+
+
+def drops_it(text: str) -> bool:
+    """"No, leave it" / "रहने दो": the request itself is dropped, not only a "no" on the way to another question."""
+    return bool(_DROP_IT.search(text))
+
+
 def consents_to(text: str, plan: dict) -> bool:
     """True only for a clear yes to exactly this card change (ADR 0042). "ok let me think", "sure, after my payment
     clears" and "yes, the credit card" (about a debit card) are not: the agent asks again."""

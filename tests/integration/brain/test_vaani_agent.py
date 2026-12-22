@@ -47,8 +47,14 @@ class ScriptedLLM(FakeLLM):
         if "Result of transactions" in last:
             return "@dept deposits\n@lang en\nYour latest one is a {txn.1.kind} of {txn.1.amount} on {txn.1.date}."
         q = last.rsplit("Caller now:", 1)[-1].lower()
+        if "statement copy" in q:  # office smoke A1 / A3, 22 Dec: the @dept line forgotten
+            return "@lang en\nYou can ask for that here. Which month do you need?"
         if "go back" in q:
             return "@dept cards\n@lang en\n@do resume\nShall I block it?"  # the words are never said: code asks
+        if "loan चाहिए" in q:
+            return "@dept loans\n@lang hi\nआपको कौन सा loan चाहिए: home, personal, gold, vehicle या business?"
+        if "apply for the loan" in q:
+            return "@dept other sales"
         if "personal loan" in q:  # a new topic in the middle of a card confirmation (no figure: no source here)
             return "@dept loans\n@lang en\nI can help with a personal loan. Our loans team can share the current offers."
         if "savings rate" in q:
@@ -307,6 +313,23 @@ def test_saying_no_with_a_side_question_drops_the_block(client, container, llm):
     assert "back to your earlier request" not in left["answer"]
     assert not container.conversation.traces.pending(sid) or container.conversation.traces.pending(sid)["kind"] != "action"
 
+def test_a_no_followed_by_a_question_answers_it_and_does_not_ask_the_block_again(client, container, llm):
+    """Smoke E1, office 22 Dec: "No, leave it. What is my balance in both accounts?" got the balance, then "Shall I go
+    ahead?" about the card once more."""
+    sid = _session(client)
+    _confirmation(client, sid)
+    reply = _ask(client, sid, "No, leave it. What is my balance?")
+    assert "9,46,213" in reply["answer"] and "go ahead" not in reply["answer"], reply
+    assert (container.conversation.traces.pending(sid) or {}).get("kind") != "action"
+    assert _vaani(client, reply)["vaani"]["tasks_after"] == []
+
+
+def test_a_forgotten_department_line_keeps_the_calls_department(client, llm):
+    sid = _session(client)
+    _ask(client, sid, "What is the recurring deposit interest rate?")
+    reply = _ask(client, sid, "Can I get a statement copy from you?")
+    data = _vaani(client, reply)
+    assert data["vaani"]["department"] == "deposits" and data["department_from"] == "code" and "month" in reply["answer"]
 
 
 def _confirmation(client, sid):
@@ -468,3 +491,76 @@ def test_a_long_no_without_a_new_request_cancels_the_block(client, container, ll
     _confirmation(client, sid)
     nxt = _ask(client, sid, "no, I want to take a personal loan instead")
     assert nxt["outcome"] != "cancelled" and "personal loan" in nxt["answer"], nxt
+
+
+# ── a lost card is never forgotten (call d53a29cd, 22 Dec) ──
+
+RAVI = "9000000101"  # two credit cards: 6712 and 2208
+LOST_HI = "अच्छा, actually मेरा credit card खो गया है। क्या आप मुझे मदद कर सकते हो?"
+
+
+def _lost(client) -> tuple[str, dict]:
+    sid = _session(client, RAVI)
+    first = _ask(client, sid, LOST_HI)
+    assert first["outcome"] == "auth_required", first
+    code = re.search(r"\b(\d{6})\b", first["auth"]["simulated_sms"]).group(1)
+    which = client.post("/api/v1/auth/verify", json={"session_id": sid, "code": code}).json()["reply"]
+    assert which["outcome"] == "clarify" and "6712" in which["answer"] and "2208" in which["answer"], which
+    return sid, which
+
+
+def test_a_loan_question_in_the_middle_of_a_lost_card_is_answered_then_the_card_is_asked_again(client, container, llm):
+    sid, which = _lost(client)
+    loan = _ask(client, sid, "मुझे loan चाहिए, क्या आप loan दे सकते हो?")
+    assert "personal" in loan["answer"] and "7781" not in loan["answer"], loan  # was: four cards read out
+    again = _ask(client, sid, "personal loan")  # their answer to "which loan?", then straight back to the card
+    assert again["answer"].endswith(which["answer"]), again
+    assert container.conversation.traces.pending(sid)["kind"] == "action_target"
+    # a "no" that only changes the subject does not drop a lost card
+    subject = _ask(client, sid, "नहीं नहीं, मुझे loan चाहिए।")
+    assert "personal" in subject["answer"], subject
+    back = _ask(client, sid, "personal loan")
+    assert back["answer"].endswith(which["answer"]), back
+    confirm = _ask(client, sid, "6712")
+    assert confirm["outcome"] == "confirm" and "6712" in confirm["answer"], confirm
+    assert _ask(client, sid, "no")["outcome"] == "cancelled"  # a plain no to the block is respected
+    after = _ask(client, sid, "What is the recurring deposit interest rate?")
+    assert "6712" not in after["answer"] and "2208" not in after["answer"], after
+
+
+def test_a_lost_card_is_asked_again_after_a_turn_v1_answered(client, container, llm):
+    sid, which = _lost(client)
+    reply = _ask(client, sid, "Can someone apply for the loan for me now?")
+    assert _vaani(client, reply).get("vaani_to_v1") == "department sales"
+    if not reply["answer"].endswith(which["answer"]):  # v1 left a question of its own open: the card waits for the next turn
+        assert container.conversation.traces.pending(sid) and container.conversation.states.load(sid).agent["tasks"], reply
+        reply = _ask(client, sid, "What is the recurring deposit interest rate?")
+    assert reply["answer"].endswith(which["answer"]), reply
+    assert container.conversation.traces.pending(sid)["kind"] == "action_target"
+
+
+def test_a_goodbye_with_a_lost_card_still_open_is_reminded_once(client, container, llm):
+    sid, which = _lost(client)
+    bye = _ask(client, sid, "ok bye")
+    assert bye["answer"].endswith(which["answer"]), bye
+    assert "6712" not in _ask(client, sid, "ok bye")["answer"]
+
+
+def test_leaving_a_lost_card_in_clear_words_drops_it(client, container, llm):
+    sid, which = _lost(client)
+    assert _ask(client, sid, "No, leave it")["outcome"] == "cancelled"
+    after = _ask(client, sid, "What is the recurring deposit interest rate?")
+    assert "6.75%" in after["answer"] and "6712" not in after["answer"], after
+
+
+@pytest.mark.parametrize("first,card", [("Please block my debit card temporarily", "3390"), (LOST_HI, "6712")])
+def test_changing_topic_before_the_keypad_code_keeps_the_card_request(client, llm, first, card):
+    """Block or lost card, then an FD question instead of the code: answered, and the code still goes back to the card."""
+    sid = _session(client, RAVI)
+    asked = _ask(client, sid, first)
+    code = re.search(r"\b(\d{6})\b", asked["auth"]["simulated_sms"]).group(1)
+    assert "6.75%" in _ask(client, sid, "What is the recurring deposit interest rate?")["answer"]
+    which = client.post("/api/v1/auth/verify", json={"session_id": sid, "code": code}).json()["reply"]
+    assert which["outcome"] == "clarify" and card in which["answer"], which
+    after = _ask(client, sid, "What is the recurring deposit interest rate?")
+    assert "6.75%" in after["answer"] and after["answer"].endswith(which["answer"]), after

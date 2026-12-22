@@ -35,6 +35,7 @@ class Header:
     args: dict = field(default_factory=dict)
     bad_args: bool = False  # @do with arguments that are not a JSON object
     cannot: bool = False  # @cannot: nothing it was given answers the question
+    empty: bool = False  # the model wrote nothing at all
 
 
 class OutputReader:
@@ -76,6 +77,7 @@ class OutputReader:
 
     def _finish_header(self, text: str) -> list[tuple[str, object]]:
         self.header = self._h
+        self.header.empty = not text and self._h == Header()
         self._buf = ""
         out: list[tuple[str, object]] = [("header", self.header)]
         if text:

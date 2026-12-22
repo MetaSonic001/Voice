@@ -148,8 +148,8 @@ class Settings(BaseSettings):
     # (prompts/turn_completion.md), in place of the "...and / aur" word rule: unfinished -> the engine keeps listening
     # (up to INCOMPLETE_WAIT_MS); finished while Smart Turn still waits -> the reply starts at once.
     # One env name, two readers: this brain-wide value (off: text turns and the built-in engine) and Pipecat's own
-    # (pipecat_agent/config.py, default llm), which asks for it per call. Unset = Pipecat calls use it, nothing else
-    # does; TURN_COMPLETION=off turns it off for Pipecat calls too. Both are logged at startup.
+    # (pipecat_agent/config.py, also off since 22 Dec), which asks for it per call. Only v1 makes this check: don't
+    # switch it on with AGENT_ENGINE=vaani. Both are logged at startup.
     turn_completion: str = "off"
     history_turns: int = 6  # recent turns the understanding step sees; caller facts (senior citizen...) last the whole call
 

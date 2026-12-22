@@ -18,6 +18,25 @@ from app.services.content import current
 from app.services.kbmeta import provenance
 
 RECENT_TURNS = 4
+_LANGUAGE = {"en": "English", "hi": "Hindi, in Devanagari letters only (हिंदी), the bridge line too",
+             "hinglish": "Hinglish (Hindi in Roman letters), the bridge line too"}
+
+
+def language_line(lang: str) -> str:
+    """Which language to write, decided in code from the caller's words. In the uncached part, last, because the rule in
+    the system message was missed (smoke G2, 22 Dec: a Hindi question answered in English, then in Roman letters)."""
+    return f"\n\nWrite your reply in {_LANGUAGE[lang]}." if lang in _LANGUAGE else ""
+
+
+def _several(slots: Slots) -> str:
+    """With two accounts, "₹1,240 and ₹82,350" doesn't say which is which (B2 and smoke L1, 22 Dec: 4 of 6 replies)."""
+    for kind in ("acct", "fd", "loan", "cc"):
+        if f"{kind}.2.last4" in slots.values:
+            value = {"acct": "balance", "fd": "amount"}.get(kind, "outstanding")
+            return ("They have more than one of a kind: say the last four digits slot of each one with its figure, in any "
+                    f"language, e.g. {{{kind}.1.last4}}: {{{kind}.1.{value}}}, {{{kind}.2.last4}}: {{{kind}.2.{value}}}. "
+                    "Never \"the first\" and \"the second\".\n")
+    return ""
 
 
 def static_system(names: list[str] | None = None) -> str:
@@ -42,7 +61,7 @@ def turn_text(question: str, memory: AgentMemory, verified: bool, slots: Slots |
     if verified and slots is not None:
         parts.append("The caller IS verified. Their holdings are below. You can answer about every one of them: write\n"
                      "the slot, e.g. {acct.1.balance}, and code says the value. Never say you don't have it.\n"
-                     "Holdings:\n" + "\n".join(slots.index))
+                     + _several(slots) + "Holdings:\n" + "\n".join(slots.index))
     else:
         parts.append("The caller is NOT verified: you know nothing about their own accounts.")
     if passages:

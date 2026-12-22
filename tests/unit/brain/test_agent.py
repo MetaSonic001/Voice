@@ -405,3 +405,101 @@ def test_a_let_me_check_line_with_words_in_between_is_a_bridge_but_an_answer_is_
     assert is_bridge("Main aapke account ki details check karti hoon.")
     assert not is_bridge("न्यूनतम बैलेंस आपके अकाउंट के प्रकार पर निर्भर करता है।")
     assert not is_bridge("Minimum FD tenure 7 din hai.")
+
+
+@pytest.mark.parametrize("words, declined", [
+    ("No, leave it. What is my balance in both accounts?", True),
+    ("no leave it what is my balance", True),  # speech-to-text without punctuation
+    ("No. How much is my balance?", True),
+    ("Don't block it. What is the FD rate?", True),
+    ("nahi rehne do, mera balance kitna hai?", True),
+    ("नहीं, रहने दीजिए। मेरा बैलेंस कितना है?", True),
+    ("No, leave the card as it is", True),
+    ("What is the gold loan fee?", False),
+    ("No idea, what is a temporary block?", False),
+    ("जी। अस्थायी ब्लॉक क्या होता है?", False),
+    ("Ok. What does temporary mean?", False),
+    ("yes", False),
+])
+def test_a_no_is_heard_even_with_a_question_after_it(words, declined):
+    from app.services.confirm import declines
+
+    assert declines(words) is declined
+
+
+def test_nothing_written_is_told_apart_from_a_forgotten_department():
+    assert _read([""])[0].empty and not _read(["Hello there."])[0].empty and not _read(["@do resume\n"])[0].empty
+
+
+def test_the_model_is_told_the_language_code_decided():
+    from app.agent.prompt import language_line
+    from app.services.language import clear_language
+
+    assert clear_language("सेविंग्स अकाउंट में मिनिमम बैलेंस कितना रखना होता है?", "en") == "hi"
+    assert clear_language("Mera balance kitna hai?", "en") == "hinglish"
+    assert clear_language("What is my balance?", "hi") == "en"
+    assert clear_language("मेरा balance", "en") == ""  # half and half: the model's own reading, as before
+    assert "Devanagari" in language_line("hi") and language_line("") == ""
+
+
+def test_an_english_let_me_check_line_in_a_hindi_reply_is_said_in_hindi():
+    from types import SimpleNamespace
+
+    from app.agent.checks import Checker
+    from app.agent.memory import AgentMemory
+    from app.agent.policy import Decision
+    from app.agent.slots import Slots
+    from app.agent.turn import _Run
+
+    turn = SimpleNamespace(question="", data={}, history=[], timings={})
+    run = _Run(turn, AgentMemory(language="hi"), Slots(), [], SimpleNamespace(s=None))
+    run.checker, run.decision = Checker(Slots(), "", "hi"), Decision("run", "", "deposits")
+    assert "एक पल" in run._say("Let me check the minimum balance for you.").text
+    run.second_from = 1  # the second call can run nothing: held back, in any language
+    assert run._say("Let me check the minimum balance for you.") is None
+
+
+def test_two_accounts_ask_for_last_four_digits_with_each_figure():
+    from app.agent.prompt import _several
+    from app.agent.slots import Slots
+
+    assert "{acct.2.last4}" in _several(Slots(values={"acct.1.last4": "1", "acct.2.last4": "2"}))
+    assert _several(Slots(values={"acct.1.last4": "1"})) == ""
+
+
+# ── a lost card is never forgotten (call d53a29cd, 22 Dec) ──
+
+LOST = {"kind": "action_target", "req": {"type": "block"}, "then": {"kind": "fraud_followup", "lost": True}}
+
+
+def test_a_parked_lost_card_never_goes_stale_and_is_asked_first():
+    mem = AgentMemory(turn=1)
+    mem.park("cards request", LOST, "Which card?")
+    for turn in range(2, 12):
+        mem.turn = turn
+        mem.park("cards request", {"kind": "action"}, f"other {turn}")
+    mem = AgentMemory.from_dict(mem.to_dict())  # as it is saved between turns
+    assert mem.unpark().question == "Which card?"
+    assert mem.unpark().question == "other 11"
+
+
+def test_only_one_lost_card_is_kept_the_newest():
+    mem = AgentMemory(turn=1)
+    mem.park("cards request", LOST, "Which card?")
+    mem.park("cards request", LOST | {"kind": "action"}, "Shall I block 6712?")
+    assert [t.question for t in mem.tasks] == ["Shall I block 6712?"]
+    assert mem.take_lost_card().question == "Shall I block 6712?" and mem.tasks == []
+
+
+@pytest.mark.parametrize("text", [
+    "अच्छा, actually मेरा credit card खो गया है। क्या आप मुझे मदद कर सकते हो?", "मेरा card गुम हो गया", "मेरा debit card कहीं गिर गया",
+    "मेरा card नहीं मिल रहा है", "मेरा कार्ड खो गया है", "मेरा wallet खो गया", "I lost my card", "mera card kho gaya hai"])
+def test_a_lost_card_is_caught_in_code_in_mixed_script(text):
+    assert policy.stays_with_v1(text) == "risk"
+
+
+@pytest.mark.parametrize("text", [
+    "मुझे loan चाहिए, क्या आप loan दे सकते हो?", "मुझे credit card चाहिए", "card से payment नहीं हुआ", "मेरा card अभी तक नहीं मिला",
+    "मुझे खाता खोलना है", "credit card का bill कितना है?"])
+def test_other_card_sentences_are_not_a_lost_card(text):
+    assert policy.stays_with_v1(text) == ""

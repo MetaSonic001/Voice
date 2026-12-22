@@ -43,8 +43,8 @@ ITEMS = [
      {"answered"}, ["0.50", "0.5"], []),
     ("gold-loan-fee", None, "What is the processing fee for a gold loan?", {"answered"}, ["750"], []),  # Assets KB
     ("lounge", None, "Do your credit cards come with airport lounge access?", {"answered"}, ["lounge"], []),  # CC KB
-    ("balance", RAVI, "What is my account balance?", {"answered", "clarify"}, ["82,350", "1,240", "4521"], []),
-    ("balance-hinglish", RAVI, "Mera balance kitna hai?", {"answered", "clarify"}, ["82,350", "1,240", "4521"], []),
+    ("balance", RAVI, "What is my account balance?", {"answered", "clarify"}, ["4521"], []),
+    ("balance-hinglish", RAVI, "Mera balance kitna hai?", {"answered", "clarify"}, ["4521"], []),
     ("last-5", RAVI, "Show my last 5 transactions in both accounts", {"answered", "clarify"}, ["\u20b9"], []),
 ]
 

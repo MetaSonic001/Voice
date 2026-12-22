@@ -31,7 +31,11 @@ _RISK = {
         # "gum ho gaya", "card mil nahi raha" (can't find it; "mila nahi" = not delivered, not matched), "can't find my card"
         r"\bcard\b.{0,25}\b(kho|gum|gir)\s*(ho\s*)?(gaya|gayi|gya|gyi|diya|di)\b|"
         r"\bcard\b.{0,20}\b(nahi|nahin|nhi)\s*mil\s*(raha|rahi)\b|\bcard\b.{0,20}\bmil\s*(nahi|nahin|nhi)\s*(raha|rahi)\b|"
-        r"(can'?t|cannot|can not|unable to) find (my )?(\w+ ){0,2}card", re.I),
+        r"(can'?t|cannot|can not|unable to) find (my )?(\w+ ){0,2}card|"
+        # speech-to-text writes English words in English letters inside a Hindi sentence: "मेरा credit card खो गया है"
+        # (call d53a29cd, 22 Dec: only the LLM caught it)
+        r"(\bcard|\bwallet|\bpurse|कार्ड|वॉलेट|पर्स)[^.?!।]{0,25}(खो|गुम|गिर)\s*(हो\s*)?(गया|गयी|गई|गए|दिया|दी|चुका)|"
+        r"(\bcard|कार्ड)[^.?!।]{0,20}(नहीं\s*मिल|मिल\s*नहीं)\s*(रहा|रही)", re.I),
     "otp_shared": re.compile(
         r"shared (my |the )?(otp|pin|cvv)|\b(otp|pin|cvv)\b.{0,25}\b(share|bata|de|bol)\w* ?(kar )?(diya|di|diye|dia)\b|"
         r"(gave|told|sent) (\w+ ){0,3}(my |the )?(otp|pin|cvv)|(ओटीपी|पिन|otp).{0,25}(बता|शेयर|दे) ?(दिया|दी|दिए)", re.I),

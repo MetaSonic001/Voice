@@ -12,18 +12,19 @@ asked in days (rare).
 import re
 
 _WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
-          "ek": 1, "do": 2, "teen": 3, "char": 4, "chaar": 4, "paanch": 5, "panch": 5, "half": 0.5}
+          "ek": 1, "do": 2, "teen": 3, "char": 4, "chaar": 4, "paanch": 5, "panch": 5, "half": 0.5,
+          "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पाँच": 5, "पांच": 5, "छह": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10}
 _NUM = r"(\d+(?:\.\d+)?|" + "|".join(_WORDS) + r")"
-_ASKED = re.compile(_NUM + r"\s*(years?|yrs?|saal|varsh|months?|mahin[ae]|days?|din)\b", re.I)
+_ASKED = re.compile(_NUM + r"\s*(years?|yrs?|saal|varsh|months?|mahin[ae]|days?|din|साल|वर्ष|महीने|महीना|दिन)(?![\w\u0900-\u0963])", re.I)
 _PART = re.compile(r"(\d+)\s*(years?|months?|days?)", re.I)
 _ROW = re.compile(r"Tenure:\s*", re.I)
 
 
 def _days(n: float, unit: str) -> float:
     unit = unit.lower()
-    if unit.startswith(("y", "saal", "varsh")):
+    if unit.startswith(("y", "saal", "varsh", "साल", "वर्ष")):
         return n * 360
-    if unit.startswith(("mon", "mah")):
+    if unit.startswith(("mon", "mah", "मही")):
         return n * 30
     return n
 
@@ -65,6 +66,28 @@ def covering_part(question: str, kept: list, ranked: list) -> list:
     if not asked or any(len(matching_rows(h.text, asked[1])) == 1 for h in kept):
         return []
     return next(([h] for h in ranked if len(matching_rows(h.text, asked[1])) == 1), [])
+
+
+_DEPOSIT = re.compile(r"\b(fds?|rds?|fixed deposits?|recurring deposits?|term deposits?)\b|एफ\s?डी|एफ़डी|आर\s?डी|फिक्स्ड|डिपॉज़िट|डिपॉजिट", re.I)
+_RATE = re.compile(r"\b(rates?|interest|byaaj|byaj)\b|ब्याज|रेट|दर", re.I)
+_BEST = re.compile(r"\b(highest|lowest|best|max(imum)?|min(imum)?|most|sabse|zyada|up ?to)\b|सबसे|ज़्यादा|ज्यादा|अधिकतम", re.I)
+
+
+def no_tenure_note(question: str, text: str) -> str:
+    """The caller asked for a deposit rate and named no tenure: say so under each part of the rate table. The search
+    returns some parts of it, and two rows were read out as if they were all (call d53a29cd, 22 Dec: 7.50% and 7.25% to
+    a senior citizen, when 30 to 36 months pays 7.75%). The highest rate is a different question: no note."""
+    if not (_DEPOSIT.search(question) and _RATE.search(question)) or _ASKED.search(question) or _BEST.search(question):
+        return ""
+    if not _ROW.search(text) or "%" not in text:
+        return ""
+    return ("(Code: this is only part of a table that depends on the tenure, and the caller named none just now. Unless "
+            "they said it earlier in the call, read out no rows: say the rate depends on the tenure and ask how long.)")
+
+
+def table_note(question: str, text: str) -> str:
+    """The deposits note under a passage: the row for the tenure asked, or that no tenure was named."""
+    return row_note(question, text) or no_tenure_note(question, text)
 
 
 def row_note(question: str, text: str) -> str:

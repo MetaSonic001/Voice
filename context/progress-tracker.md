@@ -88,7 +88,45 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
 | First audio of the real answer (voice) | 3.6 s typical, 5.8 s slow | 12 Nov, Groq + Edge. Re-measure on Bedrock (`/bench`) |
 | Search on CPU | rerank 16 passages 13–37 s; one query embedding ~0.2 s | 20 Nov |
 
-## Latest change: 21 Dec, Vaani departments as packages; cards on Vaani (ADR 0041; `vaani` branch only)
+## Latest change: 22 Dec (two live office calls: d53a29cd Hindi, eacbecae English), fixes (`vaani` branch only)
+
+Both calls ran before the smoke-pack fixes below.
+
+| Found | Fixed |
+|---|---|
+| A slow talker was answered mid-sentence ("Um. I want to."). `TURN_COMPLETION=llm` left the "finished?" check to v1's understanding call, which Vaani never makes; it also switched the word rule off | Owner's decision: Pipecat's default is now `off` (Smart Turn + our word rule). The rule also holds "...to." / "...about." / "मुझे ... के बारे में।" when speech-to-text adds a full stop. Saves v1's extra LLM call per pause |
+| Lost card, then a loan question: the card was never blocked and never mentioned again | A lost card stays parked until it is blocked or clearly dropped ("no, leave it"): asked again after the answer, also after a turn v1 answered, and once at a goodbye. "नहीं नहीं, मुझे loan चाहिए" is a change of subject |
+| "मेरा credit card खो गया है" was missed by the code's fraud check (English word, Hindi letters) | `guard.risk_flags` reads mixed script |
+| "मुझे loan चाहिए" kept v1's lost-card flag: four cards were read out | The flag is dropped when the sentence names another topic, no loss and no card |
+| "I want a loan" in Hindi went to sales (v1) | Prompt: wanting a loan is the loans department; name the kinds and ask |
+| FD rate with no tenure: two rows read out, not the best one | Code adds a note under the rate table: ask how long, read no rows. Tenures in Hindi letters are now read |
+
+- **Trade-off, not measured:** without the LLM check, a finished sentence that Smart Turn doubts waits up to 1.5 s (the check could end it sooner), and a sentence ending in "to." waits up to 2.5 s.
+- **Offline tests:** unit 366 passed, 1 skipped; integration (brain), security and resilience 475 passed; Pipecat 39 passed. UI unchanged, not rebuilt.
+- **Not measured on Bedrock or live voice. Brain restart needed.** Next: `compare_probe.py`, the smoke pack once (new item E5), then repeat both calls. `TURN_COMPLETION` must not be `llm` in the office `brain/.env`; the startup line "pipecat settings in use" shows it.
+- **Open:** a normal card block left before the keypad code is typed is not mentioned again (the code still works); the slow search embedding (7 s in eacbecae).
+
+## Earlier: 22 Dec (office run), fixes after the smoke pack (`vaani` branch only)
+
+**Office results on `e23c01a` (Bedrock, CPU):** conversations 18/18; B2 14/15 (first words 936 ms, total 1,087 ms, medians);
+smoke pack 18/24, its first run on Vaani (turn p50 1,267 ms, p95 4,395 ms). No card changed without a yes; every fraud,
+code and prompt-attack item passed. Live voice on Vaani: still not done.
+
+| Found | Fixed |
+|---|---|
+| "No, leave it. What is my balance?" was answered, then the card block was asked again (E1, which the pack passed) | `confirm.declines`: a no counts even with a question after it; used by Vaani's parking and v1's re-ask |
+| Hindi question answered in English, then Hindi in Roman letters (G2, also passed) | Code tells the model the reply language at the end of the turn's message; an English "let me check" in a Hindi reply becomes the Hindi line |
+| Two balances with no account digits (L1, B2) | With two of a kind, the holdings text asks for the last four digits slot with each figure |
+| "Which variant?" without naming any (G1, B2) | Prompt: name two or three from the passages |
+| `@dept` line missing right after the keypad code, so v1 redid the turn (A1, A3) | Code uses the capability's department, else the call's; what the model wrote is kept in the trace (`vaani_wrote`) |
+| Checks written for v1 (F2 label, D2 wording); E1, G2 and the B2 balances too loose | Smoke pack and `compare_probe.py` corrected |
+
+- **Left as they are:** D1 (v1 offers to check the caller's own FD; Vaani has no such offer) and A1 (the log hides v1's words).
+- **Watch:** the search embedding took 5-14 s on several smoke turns (normally ~0.1 s); the slowest turn was 16.6 s. Cause not proven.
+- **Offline tests:** unit 329 passed, 1 skipped; integration (brain), security and resilience 468 passed; Pipecat 38 passed.
+- **Prompt changed, brain restart needed. Not measured on Bedrock:** rerun `compare_probe.py`, then the smoke pack once before the merge.
+
+## Earlier: 21 Dec, Vaani departments as packages; cards on Vaani (ADR 0041; `vaani` branch only)
 
 **Status:**
 - the engine (`brain/app/agent/`) knows no department; departments are packages `brain/app/departments/<name>/` with

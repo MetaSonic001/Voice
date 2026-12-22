@@ -16,6 +16,12 @@ _TRAILING = {
     "aur", "ya", "lekin", "par", "ki", "ke", "ka", "mein", "me", "se", "ko", "toh", "matlab", "jaise", "kya",
     "और", "या", "लेकिन", "पर", "कि", "के", "का", "की", "में", "से", "को", "तो", "मतलब", "जैसे", "क्या",
 }
+# Of those, the ones that stay unfinished even when speech-to-text closes them with a full stop: it writes one after any
+# pause ("Um. I want to.", call eacbecae, 22 Dec: a slow talker was answered mid-sentence, twice).
+_CUT_OFF = {"and", "or", "because", "the", "to", "about", "my", "your", "aur", "lekin", "matlab", "mujhe",
+            "और", "लेकिन", "कि", "मतलब", "मुझे"}
+# "Mujhe FD ke baare mein." / "मुझे loan के बारे में।": asks about something without saying what they want to know.
+_ABOUT = re.compile(r"(?:\bmujhe\b|मुझे).*(?:\bke (?:baare|bare) (?:mein|me)|के बारे में)\W*$", re.I)
 # Short acknowledgements that are not meant to interrupt.
 _BACKCHANNEL = {
     "haan", "han", "ha", "haa", "hmm", "hm", "mm", "mhm", "ok", "okay", "achha", "acha", "accha", "ji", "jee", "right",
@@ -63,7 +69,11 @@ def incomplete(text: str) -> bool:
     if all(x in _FILLERS for x in words(stripped)) and words(stripped):  # "so, you know" - only filler: wait for the rest
         return True
     w = words(stripped)
-    return bool(w) and w[-1] in _TRAILING and not stripped.endswith(("?", "!", ".", "।"))
+    if not w or stripped.endswith(("?", "!")):
+        return False
+    if stripped.endswith((".", "।")):
+        return w[-1] in _CUT_OFF or bool(_ABOUT.search(stripped))
+    return w[-1] in _TRAILING
 
 
 def unclear_speech(text: str, no_speech: float, confidence: float | None, compression: float) -> bool:

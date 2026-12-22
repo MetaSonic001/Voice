@@ -14,6 +14,7 @@ import re
 from app.services.guard import asks_for_team, asks_how, doubt_llm_risk, risk_flags
 from app.services.personal import DETAILS, PERIODS, TOPICS
 from app.services.privacy import redact
+from app.services.says import topics_named
 
 MAX_REQUESTS = 3
 
@@ -635,6 +636,7 @@ def amount_said(raw: str) -> float:
     return float(m.group(1).replace(",", "")) if m else 0.0
 
 
+_CARD_WORD = re.compile(r"\bcards?\b|कार्ड", re.I)
 _BLOCK_WORD = re.compile(r"\bblock|ब्लॉक|band kar", re.I)
 _LOSS_WORD = re.compile(r"\b(lost|lose|losing|missing|stolen|steal|misplac\w*|chori|kho|khoya|khoyi|gum)\b|चोरी|खो|गुम", re.I)
 
@@ -667,6 +669,19 @@ def with_risk(u: Understanding, raw: str) -> Understanding:
             first = u.requests[0] if u.requests else None
             if first is not None and first.kind == "action":
                 u.intent, u.action, u.department = "action", first.action, ""
+            return u
+    if "lost_card" in llm_only and not _LOSS_WORD.search(raw) and topics_named(raw) and not _CARD_WORD.search(raw):
+        # "मुझे loan चाहिए" right after a lost card: the LLM repeated the flag from the turn before and the caller was
+        # read their four cards (call d53a29cd, 22 Dec). The lost card itself is asked again after this answer.
+        u.risk = [r for r in u.risk if r != "lost_card"]
+        llm_only.remove("lost_card")
+        if not u.risk:
+            for r in u.requests:
+                if r.kind == "fraud":
+                    r.kind = "general"
+            if u.intent == "fraud":
+                u.intent = u.requests[0].kind if u.requests else "general"
+                u.department = ""
             return u
     if llm_only and doubt_llm_risk(raw, kinds):
         u.risk = [r for r in u.risk if r in screened]  # a how-to question or a request for a person is not a report

@@ -48,11 +48,12 @@ RESULTS = Path(os.environ.get("VOICETEST_RESULTS") or HERE.parents[2] / "brain" 
 # What is compared. Only the turn detection differs; the speech sockets, the voice and the brain are the same.
 VARIANTS = {
     "builtin": {"engine": "builtin", "label": "Built-in: Silero + our rules"},
-    # optional (--variants): the same without the brain's check, to see what the check still buys after a change
+    # The set-up calls use since 22 Dec: Smart Turn and our word rule ("...and", "I want to")
     "pipecat_smart": {"engine": "pipecat", "label": "Pipecat: Silero + Smart Turn v3",
                       "modes": {"turn_mode": "smart_turn", "barge_in": "classify", "stt_provider": "sarvam",
                                 "noise_filter": "none", "turn_completion": "off"}},
-    # The chosen set-up (13 Dec, pick-1 and c01-fix): Smart Turn, and the brain says whether the caller finished. Removed
+    # optional (--variants), v1 only: Smart Turn, and the brain says whether the caller finished. Chosen on 13 Dec (pick-1,
+    # c01-fix), dropped on 22 Dec: the Vaani engine never makes that check. Removed
     # after that decision: Sarvam VAD (P50 +600-800 ms), a 1.2 s Smart Turn fallback (talked over pauses) and Pipecat
     # without our rules (no faster). Their past runs still show on the page.
     "pipecat_smart_ai": {"engine": "pipecat", "label": "Pipecat: Smart Turn v3 + the brain says when finished",
@@ -66,7 +67,7 @@ VARIANTS = {
                                "modes": {"turn_mode": "smart_turn", "barge_in": "classify", "stt_provider": "sarvam",
                                          "noise_filter": "none", "turn_completion": "llm"}},
 }
-DEFAULT_VARIANTS = ("builtin", "pipecat_smart_ai")
+DEFAULT_VARIANTS = ("builtin", "pipecat_smart")
 RATE, FRAME = 16000, 320  # 20 ms frames at 16 kHz
 LOUD = 200  # agent audio above this peak (about -44 dBFS) counts as "audible"
 SILENT_GAP_S = 0.4  # a stop in the agent's audio at least this long counts as "went quiet"

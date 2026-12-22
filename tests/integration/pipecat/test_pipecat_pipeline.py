@@ -266,6 +266,21 @@ def test_the_word_rule_still_works_when_the_ai_check_is_off():
     run(go())
 
 
+def test_by_default_a_slow_caller_cut_off_with_a_full_stop_is_waited_for():
+    """Call eacbecae, 22 Dec: "Um. I want to." was answered before the caller finished. No setting: the defaults."""
+    async def go():
+        h, script = await _harness()
+        await script.say(h, 900, "Um. I want to.")
+        await h.quiet(1300)
+        assert h.link.questions == []  # nothing sent to the brain yet
+        await script.say(h, 700, "know about home loans.")
+        await h.quiet(2500)
+        await h.stop()
+        assert h.link.questions == ["Um. I want to. know about home loans."]
+
+    run(go())
+
+
 def test_smart_turn_decisions_are_recorded_for_the_turn_timings():
     """What Smart Turn decided (verdict, how sure, model time) and whether its silence fallback ended the turn."""
     from types import SimpleNamespace

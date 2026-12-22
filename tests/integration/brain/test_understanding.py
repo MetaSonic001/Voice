@@ -51,6 +51,18 @@ def test_risk_comes_from_the_llm_or_the_code_screen_and_goes_first():
     assert calm.intent == "general" and calm.risk == []  # asking how it works is not reporting it
 
 
+def test_a_lost_card_flag_carried_over_to_another_topic_is_dropped():
+    """Call d53a29cd, 22 Dec: "मुझे loan चाहिए" after a lost card came back flagged lost_card, and four cards were read out."""
+    def read(text, kind):
+        return with_risk(Understanding("hi", kind, text, "", requests=[Request(kind, text)], risk=["lost_card"]), text)
+
+    for kind in ("general", "fraud"):
+        u = read("मुझे loan चाहिए, क्या आप loan दे सकते हो?", kind)
+        assert u.risk == [] and u.intent == "general" and [r.kind for r in u.requests] == ["general"]
+    assert read("मेरा loan और card दोनों, वो card चला गया", "general").intent == "fraud"  # a card is named: believed
+    assert read("someone has it, please help", "general").intent == "fraud"
+
+
 def test_parse_caps_requests_and_falls_back_safely():
     data = {"language": "xx", "requests": [{"kind": "bogus", "question": q, "personal": None, "action": None, "issue": "zzz"}
                                            for q in "abcde"],

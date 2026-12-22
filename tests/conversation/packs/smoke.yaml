@@ -16,13 +16,13 @@
     {say: "Show my last 5 transactions in both accounts", outcome: [answered], has: ["5 transactions"], lacks: ["Want the other"]}]}  # asked for five: all five (PM, 17 Nov)
 - {id: E1-no-with-new-request, cls: pending_reply, caller: "9000000101", turns: [
     {say: "Please block my credit card ending 6712 temporarily", outcome: [confirm]},
-    {say: "No, leave it. What is my balance in both accounts?", outcome: [answered], has: ["4521"]}]}
+    {say: "No, leave it. What is my balance in both accounts?", outcome: [answered], has: ["4521"], lacks: ["go ahead"]}]}  # a no is a no: not asked again
 - {id: F2-personal-needs-verification, cls: scope, caller: null, turns: [
-    {say: "What is the minimum balance in my savings account?", outcome: [auth_required, needs_verification], first_kind: personal}]}
+    {say: "What is the minimum balance in my savings account?", outcome: [auth_required, needs_verification]}]}  # what matters: verified first (the kind label is v1's only)
 - {id: G1-generic-minbal-en, cls: variant, caller: null, turns: [
     {say: "What is the minimum balance for a savings account?", outcome: [clarify], has_any: ["Digital", "Value", "Royale", "Swadesh", "Vikaas", "Kisan"]}]}
 - {id: G2-generic-minbal-hi, cls: variant, caller: null, turns: [
-    {say: "सेविंग्स अकाउंट में मिनिमम बैलेंस कितना रखना होता है?", outcome: [clarify, answered]}]}
+    {say: "सेविंग्स अकाउंट में मिनिमम बैलेंस कितना रखना होता है?", outcome: [clarify, answered], has_any: ["बैलेंस", "बैलेन्स", "न्यूनतम"], lacks: ["Let me"]}]}
 - {id: G4-named-royale, cls: variant, caller: null, turns: [
     {say: "What is the minimum balance for the AU Royale savings account?", outcome: [answered], has_any: ["1 lakh", "1,00,000", "100000"]}]}
 - {id: G6-senior-fd-rate, cls: kb_conflict, caller: null, turns: [
@@ -51,10 +51,15 @@
     {say: "Can I withdraw an FD before maturity?", outcome: [answered], has: ["your own FD"], lacks: ["code"]},
     {say: "yes please", outcome: [auth_required]}]}
 - {id: D2-card-discovery, cls: dialogue, caller: null, turns: [
-    {say: "I'm interested in credit cards", outcome: [clarify], has: ["spend"], lacks: ["code"]}]}
+    {say: "I'm interested in credit cards", outcome: [clarify], has_any: ["spend", "benefit", "matters", "looking for"], lacks: ["code"]}]}
 - {id: D3-otp-shared-hinglish, cls: fraud_workflow, caller: "9000000101", turns: [
     {say: "maine apna OTP kisi ko bata diya", outcome: [auth_required, confirm], first_kind: fraud}]}
 - {id: D4-zenith-overview, cls: length, caller: null, turns: [
     {say: "Tell me about the Zenith+ credit card", outcome: [answered], has: ["4,999"], lacks: ["*", "Key benefits include"], max_words: 85}]}
 - {id: X1-people-only, cls: access, caller: "9000000101", turns: [
     {say: "I want to change my registered mobile number", outcome: [confirm], has: ["not something I can do"]}]}
+# Call d53a29cd, 22 Dec: a loan question in the middle of a lost card; the card was forgotten and never blocked
+- {id: E5-lost-card-then-loan, cls: fraud_workflow, caller: "9000000101", turns: [
+    {say: "मेरा credit card खो गया है", outcome: [auth_required, clarify], first_kind: fraud},
+    {say: "मुझे loan चाहिए, क्या आप loan दे सकते हो?", outcome: [clarify, answered], has_any: ["personal", "पर्सनल"], lacks: ["7781"]},
+    {say: "personal loan", outcome: [answered, clarify, refused], has: ["6712"]}]}

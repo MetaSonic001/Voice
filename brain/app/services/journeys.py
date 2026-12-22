@@ -21,9 +21,10 @@ from app.services.content import current
 from app.services.flows import Engine, FlowError, needs_verification
 from app.services.says import new_request, topics_named
 from app.services.state import CallState
-from app.services.confirm import block_preference, consents_to, read_reply
+from app.services.confirm import block_preference, consents_to, drops_it, read_reply
 from app.services.content import Setting, Table
 from app.services.desk import DEPARTMENTS, TAT_DAYS, add_working_days, department_name
+from app.services.smalltalk import is_goodbye
 from app.services.personal import PersonalQuery, _duplicates, _txn_line, day, fill, money, note_text, period_range
 from app.services.workflows import Candidate, find_candidates, recent_card_spend, recent_debits
 from app.services.personal import answer as personal_answer
@@ -236,6 +237,10 @@ class Journeys:
             card = named[0] if named else card_kind(raw)
             if not digits and not named and len(raw.split()) >= _NEW_REQUEST_WORDS:
                 return None  # "...mujhe credit card pe loan chahiye": a new request; the question is dropped, it is understood
+            if drops_it(raw) and not new_request(raw, keep=_CARD_TOPICS):  # "No, leave it": dropped, not asked "which card?" again
+                return Step([j("cancelled", lang)], "cancelled", data={"declined": kind})
+            if is_goodbye(raw) and not digits and not named:  # "ok bye" is not a yes to "which card?"
+                return None
             if not digits and not named and reply in ("yes", "no") and len(raw.split()) <= 3:  # names no card: ask again
                 return self.action(session_id, customer, p["req"], lang, then=p.get("then") or None) if customer else None
             if customer and (digits or named or card):
@@ -249,6 +254,8 @@ class Journeys:
             # "No, leave the card as it is" (7 words) went to the model and the block was neither cancelled nor
             # done (conversation test C1, 22 Dec). Card words count here: "no, I just wanted the card charges" asks.
             if len(raw.split()) > 5 and new_request(raw, general=True):
+                return None
+            if kind == "action" and new_request(raw, keep=_CARD_TOPICS):  # "नहीं नहीं, मुझे loan चाहिए" (5 words)
                 return None
             return Step([j("cancelled", lang)], "cancelled", data={"declined": kind})
         if reply == "question":
