@@ -88,7 +88,25 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
 | First audio of the real answer (voice) | 3.6 s typical, 5.8 s slow | 12 Nov, Groq + Edge. Re-measure on Bedrock (`/bench`) |
 | Search on CPU | rerank 16 passages 13–37 s; one query embedding ~0.2 s | 20 Nov |
 
-## Latest change: 22 Dec (two live office calls: d53a29cd Hindi, eacbecae English), fixes (`vaani` branch only)
+## Latest change: 23 Dec, the model reads replies, one list of requests, more natural speech (ADR 0043; `vaani` branch only)
+
+| Found (four live calls, 22 Dec, and the smoke run) | Fixed |
+|---|---|
+| "Mujhe block nahi karna hai" ran two engines and offered a transfer | The model reads any reply that is not a plain yes or no, in its one call. Code decides; only code's own clear yes changes a card |
+| "Tell me about home loans" got "temporarily or permanently?" | A new topic is answered, then the card question is asked again, at most twice |
+| "Block my card and tell me my balance" forgot the balance; "money got deducted" was ignored | `@also` puts them on the one agenda; code offers them next |
+| A question the caller spoke over was lost; "Can I." got a home loan answer | The model sees unanswered questions; an unfinished sentence gets "Yes, go on." |
+| "personal loan" turned a Hindi call English | A reply that only names a product keeps the language |
+| "हाँ" while the code was awaited: over 2 s of silence, twice | Code answers at once, no LLM call |
+| **Privacy:** an account answer ending in a question sent its values to the model next turn | Values are never in the history; the model sees slots |
+
+- **Also:** a "sound like a person" part with six short examples in the prompt; reworded stiff lines; the greeting says "AI assistant"; `docs/rbi-compliance-check.md`; pack `replies` (9 items) and attacks AT58-AT60.
+- **Offline tests:** 934 passed, 1 skipped (39 of them Pipecat, run on their own). A new test proves that no model output changes a card, for 7 wrong outputs x 5 replies.
+- **Not measured:** the real model on the new prompt, speed, live voice. **Brain restart needed.** Next, office laptop: pack `replies`, the smoke pack once, the free speed check, then the same four calls.
+- **Not done, on purpose:** cleaning "uh / um" out of the search words (not proven to help); Hinglish in Devanagari for the voice (needs a comparison by ear); Promptfoo and Garak.
+- **Known:** the Pipecat tests can stall when run beside the other parts, also before this change. Run them on their own.
+
+## Earlier: 22 Dec (two live office calls: d53a29cd Hindi, eacbecae English), fixes (`vaani` branch only)
 
 Both calls ran before the smoke-pack fixes below.
 
@@ -488,6 +506,8 @@ clouatre-labs benchmark):
   - Green FD 7.90%: is it right?
   - From the Cisco headers (`gateway/CISCO.md` §5, C1–C4): greet by name before the keypad check? Header language overrides our default? Ask AU to send the IVR's PIN result? Allow the transfer back to CVP in UAT?
 - **Redis at the first multi-copy deployment** (ADR 0021 says yes; the AWS proposal says no). Decide with B2.3.
+- **Lost card:** should the caller get a complaint number with date and time? Today no ticket is made. See `docs/rbi-compliance-check.md`.
+- **AU compliance:** are RBI's liability directions for small finance banks final? We found only the March 2026 draft. Also approve the "AI assistant" greeting.
 - **Judge data:** may redacted transcripts go to the judge model? On Bedrock it is the same model and provider.
 - **Calls per container:** 9 or 8 (`MAX_LIVE_CALLS`). Decide after the UAT load check.
 - Highest-rate questions from a table can pick the wrong row (the figure check passes any real figure). Better table chunking, or a deterministic lookup?

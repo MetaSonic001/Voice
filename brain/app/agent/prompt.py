@@ -54,8 +54,9 @@ def static_system(names: list[str] | None = None) -> str:
 
 
 def turn_text(question: str, memory: AgentMemory, verified: bool, slots: Slots | None, passages: list[Hit],
-              history: list[dict], facts_line: str = "") -> str:
-    parts = [memory.view()]
+              history: list[dict], facts_line: str = "", open_question: str = "", still_open: list[str] | None = None,
+              cut_off: list[str] | None = None) -> str:
+    parts = [memory.view(still_open, cut_off)]
     if facts_line:
         parts.append(f"Caller details: {facts_line}")
     if verified and slots is not None:
@@ -70,8 +71,10 @@ def turn_text(question: str, memory: AgentMemory, verified: bool, slots: Slots |
         parts.append("Passages: none yet.")
     recent = history[-RECENT_TURNS:]
     if recent:
-        parts.append("Last turns:\n" + "\n".join(f"Caller: {h.get('question', '')}\nYou: {h.get('answer', '')}"
+        parts.append("Last turns:\n" + "\n".join(f"Caller: {h.get('question', '')}\nYou: {h.get('shown') or h.get('answer', '')}"
                                                 for h in recent))
+    if open_question:
+        parts.append(f"OPEN QUESTION (you just asked it; write @reply): {open_question}")
     parts.append(f"Caller now: {question}")
     return "\n\n".join(parts)
 
@@ -88,8 +91,9 @@ def passages_text(passages: list[Hit], question: str = "") -> str:
 
 
 def messages(question: str, memory: AgentMemory, verified: bool, slots: Slots | None, passages: list[Hit],
-             history: list[dict], facts_line: str = "", names: list[str] | None = None) -> list[dict]:
-    user = turn_text(question, memory, verified, slots, passages, history, facts_line)
+             history: list[dict], facts_line: str = "", names: list[str] | None = None, open_question: str = "",
+             still_open: list[str] | None = None, cut_off: list[str] | None = None) -> list[dict]:
+    user = turn_text(question, memory, verified, slots, passages, history, facts_line, open_question, still_open, cut_off)
     return [{"role": "system", "content": static_system(names)}, {"role": "user", "content": user}]
 
 

@@ -2611,7 +2611,7 @@ Each file is a FastAPI router: it checks the input, calls one service and return
 | File | Why | Inside |
 |---|---|---|
 | `agent/turn.py` | One turn for products, accounts and general | `Agent.turn()`: early passages, one streamed call, header → policy, capability + second call, checks, memory, trace. `NotMine` hands the turn to v1 before anything is said |
-| `agent/protocol.py` | Read the model's header while it streams | `OutputReader`: `@dept`, `@lang`, `@do name {json}`, then words |
+| `agent/protocol.py` | Read the model's header while it streams | `OutputReader`: `@dept`, `@lang`, `@do name {json}`, `@reply`, `@also`, `@covers`, then words |
 | `agent/policy.py` | Code decides, the model asks | `decide()`: v1 / answer / verify / run / refuse; risk and injection words stay with v1 |
 | `agent/slots.py` | Bank figures never reach the model | `holdings()` builds `acct.1.balance`-style slots and a value-free index; `Slots.fill()` puts the values in |
 | `agent/checks.py` | Nothing unchecked is said | per sentence: unsafe output, the figure check, slot names |
@@ -2620,6 +2620,11 @@ Each file is a FastAPI router: it checks the input, calls one service and return
 | `agent/prompt.py` | The prompt, cache-friendly | fixed system part (rules of all departments), then the turn part |
 | `capabilities/registry.py` | What code can do for the model | `Capability` (schema, verified-only, timeout) and `REGISTRY` |
 | `capabilities/products.py`, `accounts.py`, `identity.py` | The first three | `kb_search`, `transactions`, `verify` |
+
+**Replies to card questions (ADR 0043, 23 Dec):** code answers a clear yes, a plain no and a clearly named choice. Any
+other reply goes to the model's one call, which writes `@reply no / choose / yes / other / unfinished`. Code then
+decides (`Journeys.as_read`). No model output can change a card. `@also` puts another request from the same sentence on
+the call's one agenda (`services/agenda.py`). The next turn sees account answers with slots, never values.
 
 Prompts: `content/prompts/agent.md` and `dept_products.md`, `dept_accounts.md`, `dept_general.md`.
 

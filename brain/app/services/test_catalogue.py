@@ -270,7 +270,7 @@ def build(tests_dir: Path, runs: Path, suites: list[dict]) -> dict:
         if s.get("path"):
             files, tests, _ = _pytest_suite(repo, s["path"])
         elif sid == "conversation":
-            tests = [r for p in ("smoke", "regression", "attacks") for r in _pack(packs, p)]
+            tests = [r for p in ("smoke", "replies", "regression", "attacks") for r in _pack(packs, p)]
         elif sid == "redteam":
             tests = _redteam(packs)
         elif sid in ("golden", "retrieval"):

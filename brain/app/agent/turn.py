@@ -24,7 +24,7 @@ import re
 import time
 from datetime import datetime
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.agent import departments, policy, prompt
 from app.agent.capabilities import REGISTRY, Context, Result
@@ -34,6 +34,7 @@ from app.agent.protocol import Header, OutputReader
 from app.agent.search import EarlySearch, about_own_data, worth_searching
 from app.agent.slots import Slots, holdings
 from app.domain import Hit
+from app.services import agenda
 from app.services.confirm import declines, drops_it
 from app.services.content import phrase
 from app.services.dialogue import describe_facts
@@ -47,6 +48,7 @@ from app.services.smalltalk import is_goodbye
 from app.services.turns import Reply, TurnEvent
 
 logger = logging.getLogger("app.agent")
+MAX_REASKS = 2  # a question left for another topic is asked again at most twice (call 5c565b7c: three times running)
 
 
 def intent_of(dept: str, capability: str, verified_used: bool, passages: int) -> str:
@@ -77,7 +79,8 @@ class TurnInput:
     timings: dict
     data: dict
     early: EarlySearch | None = None
-    left: dict | None = None  # the open question the caller left with these words (v1's pending holder), if any
+    left: dict | None = None  # the open question these words reply to or leave (v1's pending holder), if any
+    cut_off: list[str] = field(default_factory=list)  # masked questions the caller talked over before any answer
 
 
 def _ms(t: float) -> int:
@@ -109,15 +112,19 @@ class Agent:
             raise NotMine(why)
         mem = AgentMemory.from_dict(t.state.agent)
         mem.turn += 1
+        t.cut_off = list(dict.fromkeys([*mem.cut_off, *t.cut_off]))[-2:]
         before = mem.stack()
-        self._park(t, mem)
         customer = await asyncio.to_thread(self.auth.verified_customer, t.session_id) if (self.auth and t.session_id) else None
         verified = customer is not None
         slots = holdings(customer, self.s.demo_today) if verified else Slots()
         passages = await self._early_passages(t)
-        msgs = prompt.messages(t.question, mem, verified, slots if verified else None, passages, t.history,
-                               describe_facts(t.facts), policy.enabled(self.s))
         run = _Run(t, mem, slots, passages, self)
+        run.open = t.left if departments.guarding(str((t.left or {}).get("kind") or "")) else None
+        asked = self.journeys.open_question(run.open, customer) if (run.open and self.journeys) else ""
+        run.listed = agenda.open_items(t.state)[:4]
+        msgs = prompt.messages(t.question, mem, verified, slots if verified else None, passages, t.history,
+                               describe_facts(t.facts), policy.enabled(self.s), asked,
+                               [agenda.label(i, "en") for i in run.listed], t.cut_off)
         msgs[-1]["content"] += prompt.language_line(clear_language(t.question, run.lang))
         run.tasks_before = before
         try:
@@ -159,6 +166,8 @@ class Agent:
         asked = str(left.get("question") or "") or (str(t.history[-1].get("answer") or "") if t.history else "")
         if asked.startswith("("):  # history's privacy placeholder, not words to say again (C1.3, 22 Dec)
             asked = ""
+        if asked and int(left.get("reasks") or 0) >= MAX_REASKS and not is_lost_card(left):
+            return  # asked again twice already and passed over each time: the caller has moved on
         if asked:
             mem.park(f"{dept} request", left, asked)
             t.data["vaani_parked"] = str(left.get("kind"))
@@ -182,12 +191,13 @@ class Agent:
             state.agenda_meta["lost_reminded"] = True
         if not reply.answer or task.question in reply.answer:  # "umm", or "say that again": open again, nothing to add
             return []
-        return [phrase("core.resume", reply.language), task.question]
+        return [_resume_line(task, reply.language), task.question]
 
     async def reopen(self, session_id: str | None, task: Task) -> None:
         """A parked request's question is open again (v1's pending holder, a fresh timer): the caller's yes runs it."""
         if self.traces and session_id and task.pending:
-            again = {**task.pending, "at": datetime.now().astimezone().isoformat()}
+            again = {**task.pending, "at": datetime.now().astimezone().isoformat(),
+                     "reasks": int(task.pending.get("reasks") or 0) + 1}
             await asyncio.to_thread(self.traces.set_pending, session_id, again)
 
     async def _early_passages(self, t: TurnInput) -> list[Hit]:
@@ -220,6 +230,7 @@ class Agent:
         mem.department = dept
         mem.note(dept, t.question, "security check")
         t.state.agent = mem.to_dict()
+        run.keep_requests()
         t.data["vaani"] = run.trace("needs_verification")
         run.log_turn("needs_verification", [])
         async for event in self.auth_step(t.tid, t.session_id, result, run.lang, "personal"):
@@ -245,6 +256,11 @@ class _Run:
         self.early_count = len(passages)  # passages from the early search; any after these came from a capability
         self.second_header: dict | None = None  # the second call's header, kept for the record
         self.tasks_before: list[dict] = []  # the task stack when the turn started (before any request was parked)
+        self.open: dict | None = None  # the question of code's own that these words may answer
+        self.listed: list[dict] = []  # the open requests shown to the model, in the order it saw them
+        self.refused = ""  # the line that says "I won't", still to be said before the rest of the reply
+        self.ack = ""  # that line, once said
+        self.shown: list[str] = []  # what was said, with slots instead of the caller's values (for the next turns)
         self.calls: list[dict] = []  # each LLM call: the messages sent, what the model wrote, its reasoning summary
 
     @property
@@ -273,6 +289,8 @@ class _Run:
 
     async def capability(self, msgs: list[dict], customer) -> AsyncIterator[TurnEvent]:
         cap = REGISTRY[self.header.capability]
+        for event in self._say_refused():
+            yield event
         if not self.spoken and cap.kind == "read":  # no bridge line: never leave the caller in silence while code works
             text = phrase("core.one_moment", self.lang)
             self.spoken.append(text)
@@ -350,6 +368,8 @@ class _Run:
                 for sentence in splitter.flush():
                     event = self._say(sentence)
                     if event:
+                        for before in self._say_refused():
+                            yield before
                         yield event
         finally:
             await stream.aclose()
@@ -382,7 +402,8 @@ class _Run:
             return [event] if event else []
         if self.mute or (first and (self.decision.action not in ("answer", "run") or self._is_action())):
             return []  # verify / refuse / an action: the model's words are not said (code says the right line)
-        return [e for e in map(self._say, splitter.feed(value)) if e]
+        said = [e for e in map(self._say, splitter.feed(value)) if e]
+        return (self._say_refused() + said) if said else []
 
     def _on(self, header: Header, first: bool, verified: bool) -> TurnEvent | None:
         """The header arrived. Code decides; nothing has been said yet, so a v1 department can still hand over."""
@@ -401,6 +422,9 @@ class _Run:
                 self.data["refused_because"] = (f"no source after {ran}" if header.cannot
                                                 else f"asked for {header.capability} again after {ran}")
             return None
+        if (how := self._reply_read(header)) is not None:
+            self.header, self.decision = header, policy.Decision("reply", how, self.mem.department)
+            return TurnEvent("understood", self.lang, "confirmation")
         if header.capability == policy.RESUME and not any(x.status == "parked" for x in self.mem.tasks):
             # "@do resume" right after the keypad code, with nothing parked: the caller means the request that was
             # waiting for the code. Code runs that one (office C1, 23 Dec: the block was refused as "no details").
@@ -423,6 +447,66 @@ class _Run:
             raise NotMine(self.decision.reason)
         return TurnEvent("understood", self.lang, self.intent)
 
+    def _reply_read(self, header: Header) -> str | None:
+        """What the model says the caller's words mean for code's open question. A string: code answers this turn from
+        that reading (journeys.as_read; it never changes a card). None: the turn goes on as a normal request, with the
+        open question parked, or dropped after a "no"."""
+        how = header.reply
+        if how == "unfinished" and not header.capability:  # any turn: "Can I." / "Hi. So. I want to."
+            return how
+        if self.open is None:
+            return None
+        if not how and header.capability == policy.RESUME:
+            how = "yes"  # "go back to it" while it is still open
+        self.data["reply_read"] = how or "other"
+        if how in ("yes", "choose"):
+            return how
+        if how == "no":
+            if header.department in ("", "other") and not header.capability and header.other in ("", "fraud"):
+                return how
+            # another request may follow the "no" (a capability, words, or another team's request): `finish` sees whether
+            # one did
+            step = self.agent.journeys.declined(self.open, self.lang)
+            self.refused, self.t.data["journey"] = "said once", dict(step.data)
+            self.t.state.mark(str(self.open.get("kind")), declined=True)
+            return None
+        Agent._park(self.t, self.mem)
+        return None
+
+    def _say_refused(self) -> list[TurnEvent]:
+        """After a "no" with another request in it: one short "I won't", before the answer to that request."""
+        if not self.refused:
+            return []
+        self.refused = ""
+        lost = is_lost_card(self.open)
+        text = phrase("journey.wont_lost" if lost else "journey.wont", self.lang)
+        self.ack = text  # kept apart from self.spoken: it is not an answer to the other request
+        return [TurnEvent("sentence", self.lang, self.intent, text, speech_text(text, self.lang))]
+
+    def keep_requests(self) -> None:
+        """The call's one list of open requests (services/agenda.py): what the model says the caller also asked goes on
+        it, what this reply covers comes off. Labels are checked like any spoken sentence."""
+        for n in self.header.covers:
+            if 1 <= n <= len(self.listed):
+                self.listed[n - 1]["status"] = "done"
+        known = {_plain(i.get("quote") or "") for i in self.t.state.agenda} | {_plain(self.t.question)}
+        extra = []
+        for a in self.header.also:
+            if a["problem"] == "unrecognised_debit":
+                if not any(i.get("kind") == "followup_unrecognised_debit" for i in self.t.state.agenda):
+                    agenda.add(self.t.state, [], followup="unrecognised_debit")
+                continue
+            if not a["ask"].strip() or _plain(a["ask"]) in known:
+                continue
+            known.add(_plain(a["ask"]))
+            label = a["label"] if "{" not in a["label"] and len(a["label"].split()) <= 8 else ""
+            extra.append({"label": (self._checker().sentence(label) or "").rstrip(".?।") if label else "", "quote": a["ask"]})
+        if extra:
+            for item in agenda.add(self.t.state, [], extra_asks=extra):
+                item["via"] = "vaani"
+        if self.header.also:
+            self.data["also_asked"] = [a["label"] or a["problem"] for a in self.header.also]
+
     def _say(self, sentence: str) -> TurnEvent | None:
         text = self.checker.sentence(sentence)
         if not text:
@@ -435,9 +519,50 @@ class _Run:
         if self.lang == "hi" and is_bridge(text) and not re.search("[\u0900-\u097f]", text):
             text = phrase("core.one_moment", self.lang)  # an English "let me check" opening a Hindi reply (smoke G2)
         self.spoken.append(text)
+        self.shown.append(_without_values(sentence))
         return TurnEvent("sentence", self.lang, self.intent, text, speech_text(text, self.lang))
 
+    async def _answer_open(self) -> AsyncIterator[TurnEvent]:
+        """This turn only answers code's open question. Code decides from the model's reading and says its own lines."""
+        how = self.decision.reason
+        left = self.open
+        if left is None or self.agent.journeys is None:  # an unfinished sentence, nothing open
+            text = phrase("journey.go_on", self.lang)
+            said, outcome = [text], "clarify"
+        else:
+            step = await asyncio.to_thread(self.agent.journeys.as_read, self.t.session_id, left, how,
+                                           self.header.reply_args, self.lang)
+            await asyncio.to_thread(self.agent.traces.set_pending, self.t.session_id, step.pending)
+            self.data["journey"] = {**step.data, **({"waiting_for": step.pending["kind"]} if step.pending else {})}
+            said, outcome = step.sentences, step.outcome
+            if outcome == "cancelled":
+                self.t.state.mark(str(left.get("kind")), declined=True)
+        if how != "unfinished":
+            self.keep_requests()
+        else:  # what was cut off stays known: the caller is still in the middle of it
+            self.mem.cut_off = self.t.cut_off[-2:]
+        for text in said:
+            yield TurnEvent("sentence", self.lang, "confirmation", text, speech_text(text, self.lang))
+        self.mem.language = self.lang
+        self.mem.note(self.dept, self.t.question, outcome)
+        self.t.state.agent = self.mem.to_dict()
+        self.data["said_masked"] = _no_digits(" ".join(said))
+        self.data["vaani"] = self.trace(outcome)
+        self.log_turn(outcome, said)
+        full = " ".join(said)
+        yield TurnEvent("done", self.lang, "confirmation", reply=Reply(
+            self.t.tid, self.t.session_id, outcome, "confirmation", self.lang, full, speech_text(full, self.lang)))
+
     async def finish(self) -> AsyncIterator[TurnEvent]:
+        if self.refused and not (self.spoken or self.header.capability or self.header.cannot or self.checker.dropped):
+            self.decision = policy.Decision("reply", "no", self.dept)  # only a "no": nothing else was asked
+        if self.decision.action == "reply":
+            async for event in self._answer_open():
+                yield event
+            return
+        for event in self._say_refused():
+            yield event
+        self.keep_requests()
         dept, intent = self.dept, self.intent
         if self.action is not None and self.header.args.get("type") == "block":
             self.mem.drop_lost_card()  # the caller came back to blocking a card themselves: not asked twice
@@ -477,14 +602,26 @@ class _Run:
         else:
             outcome = "clarify" if answered[-1].rstrip().endswith("?") else "answered"
             reason = None
+        own_words = " ".join(self.shown) if (self.action is None and back is None) else ""
+        if self.action is not None:  # code's own lines: an action's without digits, a read's not at all (they hold values)
+            own_words = (_no_digits(" ".join(self.action.say)) if self._is_action() else "(you read them their transactions)")
+        if (resume is not None and resume.lost_card and int((resume.pending or {}).get("reasks") or 0) >= MAX_REASKS
+                and outcome in ("answered", "refused")):
+            self.mem.tasks.append(resume)  # asked twice already: kept, and asked again only as the call ends
+            resume = None
         if resume is not None and outcome in ("answered", "refused"):
-            for text in (phrase("core.resume", self.lang), resume.question):
+            for text in (_resume_line(resume, self.lang), resume.question):
                 yield TurnEvent("sentence", self.lang, intent, text, speech_text(text, self.lang))
                 answered.append(text)
             await self._reopen(resume)
         elif resume is not None:  # this turn asked something itself: the parked request waits one more turn
             self.mem.tasks.append(resume)
-        self.mem.department, self.mem.language = dept, self.lang
+        self.mem.department, self.mem.language, self.mem.cut_off = dept, self.lang, []
+        if resume is not None and self.data.get("vaani_resumed"):
+            own_words = f"{own_words} {_no_digits(resume.question)}".strip()
+        self.data["said_masked"] = f"{self.ack} {own_words or _no_digits(' '.join(answered))}".strip()
+        if self.ack:
+            answered = [self.ack, *answered]
         self.mem.note(dept, self.t.question, outcome)
         self.t.state.agent = self.mem.to_dict()
         self.data["vaani"] = self.trace(outcome)
@@ -526,7 +663,9 @@ class _Run:
                 # how the turn was made, step by step (the console's details and /calls show it)
                 "header": {"department": self.header.department, "other": self.header.other or None,
                            "language": self.header.language or None, "capability": self.header.capability or None,
-                           "args": self.header.args, "bad_args": self.header.bad_args, "cannot": self.header.cannot},
+                           "args": self.header.args, "bad_args": self.header.bad_args, "cannot": self.header.cannot,
+                           **({"reply": self.header.reply, "reply_args": self.header.reply_args} if self.header.reply else {}),
+                           **({"also": self.header.also} if self.header.also else {})},
                 "tasks_before": self.tasks_before, "tasks_after": self.mem.stack(),
                 "resumed": self.data.get("vaani_resumed"), "parked": self.data.get("vaani_parked"),
                 "calls": self.calls}
@@ -573,6 +712,29 @@ class _Run:
         width = max(len(k) for k, _ in rows)
         body = "\n".join(f"  {k:<{width}} | " + str(v).replace("\n", "\n  " + " " * width + " | ") for k, v in rows)
         logger.info(f"Vaani turn {self.mem.turn} ({self.dept}, {self.lang})\n{body}")
+
+
+def _resume_line(task: Task, lang: str) -> str:
+    """The words before a parked question is asked again: different the second time (call 5c565b7c said the same twice)."""
+    return phrase("core.resume_again" if int((task.pending or {}).get("reasks") or 0) else "core.resume", lang)
+
+
+_HOLDING_SLOT = re.compile(r"^(name|(acct|dc|fd|loan|cc)\.\d+\.[a-z0-9_]+)$")
+
+
+def _without_values(sentence: str) -> str:
+    """A reply as the next turns' model reads it: the slots it wrote, never what they held. A slot that only lived for
+    that turn (one transaction) becomes "(value)", so it is not used again."""
+    return re.sub(r"\{([^{}]*)\}", lambda m: m.group(0) if _HOLDING_SLOT.match(m.group(1)) else "(value)", sentence).strip()
+
+
+def _no_digits(text: str) -> str:
+    """Code's own line for the next turns' model: which card or date it named stays with code."""
+    return re.sub(r"₹?\s?\d[\d,.]*\d|\d", "••", text)
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"\W+", " ", text.lower()).strip()
 
 
 def _stack_line(stack: list[dict]) -> str:

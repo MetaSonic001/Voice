@@ -46,13 +46,14 @@ class AgentMemory:
     turn: int = 0
     ledger: list[str] = field(default_factory=list)
     tasks: list[Task] = field(default_factory=list)
+    cut_off: list[str] = field(default_factory=list)  # what the caller had begun to ask when they stopped mid-sentence
     system_sha: str = ""  # the system message the last turn used (its text is kept on the record when it changes)
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "AgentMemory":
         d = d or {}
         tasks = [Task(**{k: t[k] for k in Task.__dataclass_fields__ if k in t}) for t in d.get("tasks", [])]
-        known = {k: d[k] for k in ("department", "language", "turn", "ledger", "system_sha") if k in d}
+        known = {k: d[k] for k in ("department", "language", "turn", "ledger", "cut_off", "system_sha") if k in d}
         return cls(**known, tasks=tasks)
 
     def to_dict(self) -> dict:
@@ -112,8 +113,9 @@ class AgentMemory:
                              for k, v in (t.pending or {}).items() if k not in ("question", "at")}}
                 for t in self.tasks]
 
-    def view(self) -> str:
-        """What the model reads about the call so far (no values, no ids of the customer)."""
+    def view(self, still_open: list[str] | None = None, cut_off: list[str] | None = None) -> str:
+        """What the model reads about the call so far (no values, no ids of the customer). `still_open`: the call's one
+        list of open requests (services/agenda.py). `cut_off`: questions the caller talked over before any answer."""
         lines = [f"Department so far: {self.department}. Turn {self.turn}."]
         if self.ledger:
             lines.append("Earlier turns:\n" + "\n".join(self.ledger[-12:]))
@@ -124,4 +126,9 @@ class AgentMemory:
         if parked:  # what it was, never its words (they name the caller's card)
             lines.append("Parked (code asks again after your answer; @do resume if the caller goes back to it): "
                          + "; ".join(t.capability for t in parked[-3:]))
+        if still_open:
+            lines.append("Still open (code offers these later): "
+                         + "; ".join(f"{i}) {text}" for i, text in enumerate(still_open[:4], 1)))
+        if cut_off:
+            lines.append("Asked just now but never answered, because the caller went on speaking: " + " / ".join(cut_off[-2:]))
         return "\n".join(lines)

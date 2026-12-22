@@ -64,6 +64,7 @@ ADRs 0002â€“0021 were **recorded on 6 Nov 2026 for decisions made earlier** (2â€
 | [0040](0040-vaani-one-call-agent-for-products-and-accounts.md) | Vaani: one streamed LLM call per turn for products and accounts, with code-owned slots, policy, capabilities and call memory; other departments stay on v1 (`AGENT_ENGINE`) | Proposed |
 | [0041](0041-vaani-departments-as-packages.md) | Vaani departments as packages: a folder of code and a playbook each; policy, task stack and switches in code | Proposed |
 | [0042](0042-session-ownership-exact-consent-model-data.md) | A token per call session; card changes only on a clear yes to exactly that change; customer data kept out of the model's history and the judge | Accepted |
+| [0043](0043-model-reads-replies-code-decides.md) | The model reads unclear replies; only code can change a card | Accepted |
 
 ## Sources on the format
 

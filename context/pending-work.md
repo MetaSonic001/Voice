@@ -14,6 +14,7 @@ What is left, in three lists. Tick items here and log them in `progress-tracker.
 | A5 | Build the UAT `SEARCH_MODELS=embed` images before ECR | Local CPU development images now built; Linux UI production compilation passes. UAT model-bundled image and full live-stack startup remain separate checks. |
 | A6 | Live voice checks: a pause mid-sentence, a stop word while the agent speaks, the opener | Fixed in code, not heard live |
 | A7 | Known bug: an English turn answered in Hinglish after a Hindi turn | Fixed in code 23 Nov (`reply_language`); confirm live |
+| A11 | Pack `replies` on Bedrock, the smoke pack once, the free speed check, then repeat the four calls of 22 Dec | ADR 0043 changed the prompt; not measured on the real model |
 | A8 | Open product questions | Tracker, "Open questions" |
 | A9 | Verify live hot reload in Docker when permitted | Linux production UI compilation and TypeScript now pass with the AU certificate. Isolated live-reload check was declined. |
 | A10 | AU-owned hidden holdout and repeated fresh critical cases | Zero observed unauthorised disclosures/harmful actions required in agreed suite; report size/failures. Replay and four public examples are insufficient. |

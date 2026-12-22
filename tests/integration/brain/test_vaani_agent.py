@@ -47,6 +47,8 @@ class ScriptedLLM(FakeLLM):
         if "Result of transactions" in last:
             return "@dept deposits\n@lang en\nYour latest one is a {txn.1.kind} of {txn.1.amount} on {txn.1.date}."
         q = last.rsplit("Caller now:", 1)[-1].lower()
+        if "leave the card as it is" in q and "OPEN QUESTION" in last:
+            return "@dept cards\n@lang en\n@reply no\n"
         if "statement copy" in q:  # office smoke A1 / A3, 22 Dec: the @dept line forgotten
             return "@lang en\nYou can ask for that here. Which month do you need?"
         if "go back" in q:

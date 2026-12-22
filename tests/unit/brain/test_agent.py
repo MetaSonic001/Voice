@@ -503,3 +503,41 @@ def test_a_lost_card_is_caught_in_code_in_mixed_script(text):
     "मुझे खाता खोलना है", "credit card का bill कितना है?"])
 def test_other_card_sentences_are_not_a_lost_card(text):
     assert policy.stays_with_v1(text) == ""
+
+
+# ── what the model says a reply means (ADR 0043) ──
+
+def test_reply_also_and_covers_are_read_from_the_header():
+    header, text = _read(['@dept cards\n@lang en\n@reply cho', 'ose {"option": 2}\n@also {"label": "your balance", "ask": "What is '
+                          'my balance?"}\n@covers 1, 3\nSure.'])
+    assert (header.reply, header.reply_args, header.covers) == ("choose", {"option": 2}, [1, 3])
+    assert header.also == [{"label": "your balance", "ask": "What is my balance?", "problem": ""}] and text == "Sure."
+
+
+@pytest.mark.parametrize("line, reply", [("@reply maybe", ""), ("@reply", ""), ("@reply YES.", "yes"),
+                                         ('@reply choose {"option": ', "choose"), ("@reply choose [1]", "choose")])
+def test_a_broken_reply_line_is_never_more_than_a_reading(line, reply):
+    header, text = _read([f"@dept cards\n{line}\nHello."])
+    assert header.reply == reply and header.reply_args == {} and text == "Hello."
+
+
+@pytest.mark.parametrize("text", ["no", "No thank you.", "nahi ji", "नहीं", "leave it", "don't do it"])
+def test_plain_no(text):
+    from app.services.confirm import plain_no
+    assert plain_no(text)
+
+
+@pytest.mark.parametrize("text", ["", "no, the other one", "nahi, mujhe block nahi karna hai", "no?", "yes", "no problem",
+                                  "that", "please"])
+def test_not_only_a_no(text):
+    from app.services.confirm import plain_no
+    assert not plain_no(text)
+
+
+@pytest.mark.parametrize("text, call, expected", [
+    ("personal loan", "hi", "hi"), ("Personal loan.", "hinglish", "hinglish"), ("credit card", "hi", "hi"),
+    ("permanent", "hi", "hi"), ("personal loan", "en", "en"),
+    ("What is the personal loan rate?", "hi", "en"), ("मुझे पर्सनल लोन चाहिए", "en", "hi")])
+def test_naming_a_product_does_not_change_the_language(text, call, expected):
+    from app.services.language import reply_language
+    assert reply_language(text, "en", call) == expected

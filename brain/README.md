@@ -233,7 +233,7 @@ Every conversation (typed, voice notes, live calls) is saved as a **call record*
   **Record altered** (which turn, and whether it was changed or removed).
 - **Grounding level** per answer: high / medium / low from the best cited source's reranker score (≥ 0.5 / ≥ 0.15),
   the figure checks and how clearly the caller was heard. A label for reviewers and alerts: it never changes an answer.
-- **Opening disclosure:** every live call starts with "This is AU Small Finance Bank's virtual assistant. This call is
+- **Opening disclosure:** every live call starts with "This is AU Small Finance Bank's AI assistant. This call is
   recorded for quality and security." (English or Hindi), and the call record shows when it was played.
 - **Transcripts in the log:** one masked line per caller and agent turn (logger `app.transcript`, with the turn hash).
   Account figures never go to the log: the line says which fields were given.

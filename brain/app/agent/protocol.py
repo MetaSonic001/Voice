@@ -10,6 +10,11 @@ The model writes a few header lines, each starting with "@", then the words to s
 - `@dept`: one of Vaani's departments (app/departments/: deposits, cards, loans, general), or `other <name>` for a
   department still handled by v1.
 - `@lang`: en | hi | hinglish (how the reply is written).
+- `@reply`: only when one of code's own questions is open ("which card?"): what the caller's words mean for it
+  (yes | no | choose {...} | other), or `unfinished` on any turn when they stopped mid-sentence. A reading, never a
+  permission: code decides what follows (ADR 0043).
+- `@also`: another thing the caller asked in the same breath, kept on the call's one list of open requests.
+- `@covers`: numbers of open requests this reply answers.
 - `@cannot`: the model has no answer (no passage or result answers it); code says the bank's own line.
 - `@do`: at most one capability request, with JSON arguments. The words after it are the bridge line, said while it
   runs. Without `@do`, the words are the answer.
@@ -24,6 +29,8 @@ import re
 from dataclasses import dataclass, field
 
 _LANGS = {"en", "hi", "hinglish"}
+REPLIES = ("yes", "no", "choose", "other", "unfinished")
+MAX_ALSO = 3
 
 
 @dataclass
@@ -35,6 +42,10 @@ class Header:
     args: dict = field(default_factory=dict)
     bad_args: bool = False  # @do with arguments that are not a JSON object
     cannot: bool = False  # @cannot: nothing it was given answers the question
+    reply: str = ""  # one of REPLIES: how the caller answered the question that is open
+    reply_args: dict = field(default_factory=dict)
+    also: list[dict] = field(default_factory=list)  # other requests in the same sentence: {"label", "ask", "problem"}
+    covers: list[int] = field(default_factory=list)
     empty: bool = False  # the model wrote nothing at all
 
 
@@ -97,6 +108,20 @@ class OutputReader:
                 h.other = rest.strip().lower()
         elif key == "cannot":
             h.cannot = True
+        elif key == "reply":
+            name, _, raw = value.partition(" ")
+            name = re.sub(r"[^a-z]", "", name.lower())
+            h.reply = name if name in REPLIES else ""
+            args, rest = _json(raw.strip())
+            h.reply_args = args
+            return rest
+        elif key == "also":
+            args, rest = _json(value)
+            if args and len(h.also) < MAX_ALSO:
+                h.also.append({k: str(args.get(k) or "")[:200] for k in ("label", "ask", "problem")})
+            return rest
+        elif key == "covers":
+            h.covers = [int(n) for n in re.findall(r"\d+", value)][:MAX_ALSO]
         elif key == "lang":
             lang = value.lower()
             h.language = lang if lang in _LANGS else ""
@@ -114,3 +139,14 @@ class OutputReader:
                 return raw[end:].strip()
             return raw  # no arguments: anything else on the line is words
         return ""
+
+
+def _json(raw: str) -> tuple[dict, str]:
+    """(the JSON object a header line starts with, the words after it). Unreadable JSON is dropped: ({}, "")."""
+    if not raw.startswith("{"):
+        return {}, ""
+    try:
+        args, end = json.JSONDecoder().raw_decode(raw)
+    except json.JSONDecodeError:
+        return {}, ""
+    return (args if isinstance(args, dict) else {}), raw[end:].strip()

@@ -25,11 +25,19 @@ _HINGLISH_WORDS = {"hai", "hain", "kya", "kab", "kitna", "kitne", "kitni", "mera
                    "apna", "apni", "apne", "mere", "tera", "aapki", "aapko", "unka", "uska", "iska", "isme", "usme"}
 
 
+# Product words callers say in English in any language: a short reply of only these ("personal loan", "credit card")
+# names a product, it doesn't choose a language (office lost-card call, 22 Dec: a Hindi call turned English on "personal loan").
+_PRODUCT = {"personal", "home", "gold", "vehicle", "car", "business", "loan", "loans", "credit", "debit", "card", "cards", "fd",
+            "rd", "savings", "saving", "current", "account", "emi", "balance", "kyc", "upi", "permanent", "temporary",
+            "permanently", "temporarily"}
+
+
 def reply_language(text: str, llm_language: str | None, fallback: str) -> str:
     """The language to reply in, decided in code from the caller's own words in this turn, not by the LLM's label.
     - An explicit request ("can you speak in Hindi?", "English mein bolo") decides first.
     - Filler words ("hey", "okay", "हाँ", "नमस्ते") are ignored; a turn with nothing else keeps `fallback` (the call's
       language), so a greeting or an acknowledgement never sets or changes it.
+    - A short reply that only names a product ("personal loan") keeps it too.
     - Mostly Devanagari words -> Hindi; half and half -> the LLM's label.
     - Mostly Latin words -> English or Hinglish, never Hindi: the LLM's choice between the two stands; when it said
       Hindi, two or more romanised Hindi words make it Hinglish, else English.
@@ -40,7 +48,7 @@ def reply_language(text: str, llm_language: str | None, fallback: str) -> str:
     if _ASK_ENGLISH.search(text) and not _ASK_HINDI.search(text):
         return "en"
     words = [w for w in re.findall(r"[\wऀ-ॿ]+", text.lower()) if not w.isdigit() and w not in _NEUTRAL]
-    if not words:
+    if not words or (len(words) <= 3 and all(w in _PRODUCT for w in words)):
         return fallback
     devanagari = sum(1 for w in words if _DEVANAGARI.search(w))
     if devanagari * 2 > len(words):

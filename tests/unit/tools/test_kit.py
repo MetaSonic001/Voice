@@ -64,7 +64,7 @@ def test_every_suite_has_a_runner_and_the_fields_the_page_needs():
         assert s["title"] and s["what"] and s["group"]
 
 
-@pytest.mark.parametrize("pack", ["smoke", "regression", "attacks"])
+@pytest.mark.parametrize("pack", ["smoke", "regression", "attacks", "replies"])
 def test_packs_are_well_formed(pack):
     items = yaml.safe_load((PACKS / f"{pack}.yaml").read_text(encoding="utf-8"))
     ids = [i["id"] for i in items]

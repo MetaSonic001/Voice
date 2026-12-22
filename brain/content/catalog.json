@@ -855,6 +855,14 @@
         "core.one_moment",
         "core.refuse_plain",
         "core.resume",
+        "core.resume_again",
+        "core.otp_waiting",
+        "journey.go_on",
+        "journey.to_be_sure",
+        "journey.wont",
+        "journey.wont_lost",
+        "journey.cancelled_lost",
+        "card.which_block",
         "account.which",
         "account.ending",
         "core.tools_off",
@@ -2484,8 +2492,16 @@
    "text": "I'm sorry, I don't have the details on that one.",
    "note": "Vaani: a refusal while an earlier request is waiting (no colleague offer: the earlier question is asked next)"
   },
+  "core.resume_again": {
+   "text": "And there's one thing we hadn't finished.",
+   "note": "Vaani: said instead of core.resume the second time the same question is asked again"
+  },
+  "core.otp_waiting": {
+   "text": "I'm just waiting for the code. Please type it on your keypad whenever you have it.",
+   "note": "Said to a plain \"yes\" / \"okay\" while the keypad code is awaited"
+  },
   "core.resume": {
-   "text": "Now, back to your earlier request.",
+   "text": "So, back to your earlier request.",
    "note": "Vaani: said before the question of a request the caller left for a side question (task stack, ADR 0041)"
   },
   "account.which": {
@@ -2519,6 +2535,27 @@
   },
   "journey.pos_still_off": {
    "text": "And about the card not working at shops: shop payments are still switched off on it."
+  },
+  "journey.cancelled_lost": {
+   "text": "All right, I won't block it. Just keep in mind that someone could still use that card, so call us any time and we'll block it right away. Is there anything else I can help you with?",
+   "name": "Lost card, not blocked",
+   "rule": "Caller said no to blocking a card they reported lost. The risk is said once."
+  },
+  "journey.wont": {
+   "text": "Okay, I won't do that.",
+   "note": "Vaani: a no to a card question, said before the answer to what else they asked"
+  },
+  "journey.wont_lost": {
+   "text": "Okay, I won't block it, but someone could still use that card.",
+   "note": "Vaani: the same, for a card reported lost"
+  },
+  "journey.go_on": {
+   "text": "Yes, go on.",
+   "note": "Vaani: the caller stopped in the middle of a sentence"
+  },
+  "journey.to_be_sure": {
+   "text": "Sorry, I want to be sure I get this right.",
+   "note": "Vaani: said before a card question is asked again because the answer was not a clear yes or no"
   },
   "journey.cancelled": {
    "text": "No problem, I won't. Is there anything else I can help you with?",
@@ -3236,6 +3273,9 @@
   "card.ending": {
    "text": "{card} ending {l4}"
   },
+  "card.which_block": {
+   "text": "Which card should I block: {list}?"
+  },
   "card.which": {
    "text": "Sure, I can do that. Which card is it: {list}?"
   },
@@ -3351,7 +3391,7 @@
    "text": "Before you go, you'd also asked about {a}. Shall I cover that?"
   },
   "voice.greeting": {
-   "text": "Hello! This is AU Small Finance Bank's virtual assistant. This call is recorded for quality and security. You can ask me in English or Hindi.",
+   "text": "Hello! This is AU Small Finance Bank's AI assistant. This call is recorded for quality and security. You can ask me in English or Hindi.",
    "note": "The first line is the disclosure every call must start with: an AI assistant, and the call is recorded. Check any change with compliance."
   },
   "voice.reprompt": {

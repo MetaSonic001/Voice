@@ -502,7 +502,7 @@ export default function Console() {
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             <div className="mx-auto max-w-3xl space-y-4 p-3 sm:p-4">
               <p className="mx-auto max-w-md rounded-md bg-muted px-3 py-2 text-center text-xs text-muted-foreground">
-                You are talking to AU Small Finance Bank&apos;s virtual assistant. Conversations are recorded for quality and security.
+                You are talking to AU Small Finance Bank&apos;s AI assistant. Conversations are recorded for quality and security.
               </p>
               {messages.length === 0 && (
                 <div className="mx-auto max-w-lg space-y-3 py-6 text-center text-sm text-muted-foreground">

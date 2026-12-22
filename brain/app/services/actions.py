@@ -99,7 +99,7 @@ def plan(customer: Customer, req: dict, lang: str) -> tuple[CardAction | None, s
         listing = ", ".join(card_label(k, getattr(c, "variant", ""), c.last4, lang) for k, c in cards)
         return None, w("none_match", lang, l4=last4, list=listing), True
     if len(usable) != 1:
-        return None, w("which", lang, list=", ".join(card_label(k, getattr(c, "variant", ""), c.last4, lang) for k, c in (usable or cards))), True
+        return None, w("which_block" if req.get("type") == "block" else "which", lang, list=", ".join(card_label(k, getattr(c, "variant", ""), c.last4, lang) for k, c in (usable or cards))), True
     kind, card = usable[0]
     label = card_label(kind, getattr(card, "variant", ""), card.last4, lang)
     action = req["type"]

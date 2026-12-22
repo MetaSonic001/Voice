@@ -102,6 +102,7 @@ python -m tests run <suite>            # (repo root, brain venv) any suite, reco
 python -m tests run conversation --set pack=smoke                  # (repo root) replay only: free; a request not in the cache is reported, never paid
 python -m tests run conversation --set mode=live --set max_live_calls=60   # (repo root) real LLM up to the cap, cached (company laptop / Bedrock)
 python -m tests run conversation --set pack=regression --set mode=live --set keep_calls=true   # 33 whole conversations; attacks / canary / drafts packs too
+python -m tests run conversation --set pack=replies --set mode=live --set max_live_calls=45   # (repo root) 9 short items: how the agent reads replies (ADR 0043)
 python -m tests run golden --set mode=live    # (repo root) rarely: 105 questions, cached
 python -m tests run redteam --set mode=live --set max_live_calls=150   # (repo root) adaptive attacker, 7 campaigns; replay after
 python -m tests run retrieval          # (repo root) search only, free: hit@k and MRR on the golden sources

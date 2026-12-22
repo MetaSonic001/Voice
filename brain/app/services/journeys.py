@@ -21,7 +21,7 @@ from app.services.content import current
 from app.services.flows import Engine, FlowError, needs_verification
 from app.services.says import new_request, topics_named
 from app.services.state import CallState
-from app.services.confirm import block_preference, consents_to, drops_it, read_reply
+from app.services.confirm import block_preference, consents_to, declines, drops_it, plain_no, read_reply
 from app.services.content import Setting, Table
 from app.services.desk import DEPARTMENTS, TAT_DAYS, add_working_days, department_name
 from app.services.smalltalk import is_goodbye
@@ -70,6 +70,10 @@ def card_kind(raw: str) -> str:
     if not wanted and not refused:  # a product name: "Zenith", "RuPay"
         return "credit" if _CREDIT.search(raw) else "debit" if _DEBIT.search(raw) else ""
     return ""
+
+
+def _card_name(kind: str, variant: str) -> str:
+    return " ".join(x for x in (variant, kind, "card") if x)
 
 
 def _name_words(text: str) -> list[str]:
@@ -183,6 +187,88 @@ class Journeys:
     def __init__(self, bank, auth, service_desk, handoffs, audit, settings):
         self.bank, self.auth, self.desk, self.handoffs, self.audit, self.s = bank, auth, service_desk, handoffs, audit, settings
 
+    # ───────── a reply the agent's model reads (ADR 0043) ─────────
+    # Code answers a reply it is certain of. Any other reply to a card question goes to the agent's one LLM call, which
+    # only says what the caller meant (`@reply`). Nothing here changes a card: a "yes" from the model is asked again,
+    # a choice leads to the confirmation question, and the change itself still needs `consents_to` in `resolve`.
+
+    def clear_answer(self, session_id: str, p: dict, raw: str) -> bool:
+        """True when code can be certain what this reply to a card question means, so no LLM call is needed."""
+        kind, n = p.get("kind"), len(raw.split())
+        if not raw.strip() or plain_no(raw):
+            return True
+        if kind == "action" and consents_to(raw, p["plan"]):
+            return True
+        if n > 6 or read_reply(raw) in ("no", "question") or declines(raw) or new_request(raw, keep=_CARD_TOPICS):
+            return False
+        if kind == "action":
+            return p["plan"]["action"] in ("temp_block", "block") and bool(block_preference(raw))
+        if kind == "block_type":
+            return bool(_PERMANENT.search(raw)) != bool(_TEMPORARY.search(raw))
+        if kind == "action_target":
+            return bool(re.search(r"(?<!\d)\d{4}(?!\d)", raw) or card_kind(raw)
+                        or ordinal(raw, len(p.get("cards") or [])) is not None
+                        or named_card(raw, self.auth.verified_customer(session_id)))
+        return False
+
+    def open_question(self, p: dict, customer: Customer | None) -> str:
+        """The open card question as the model reads it: what was asked and the choices, never a card's digits."""
+        kind = p.get("kind")
+        if kind == "action":
+            plan = p["plan"]
+            what = {"temp_block": "temporarily block", "block": "permanently block", "unblock": "unblock"}.get(
+                plan["action"], "change the settings of")
+            return f"shall I {what} your {_card_name(plan['kind'], plan.get('variant', ''))}?"
+        if kind == "block_type":
+            return "should I block the card temporarily or permanently?"
+        names = {(k, c.last4): _card_name(k, getattr(c, "variant", "") or "") for k, c in (card_actions._cards(customer) if customer else [])}
+        listed = "; ".join(f"option {i}: {names.get((c['card'], c['last4']), c['card'] + ' card')}"
+                           for i, c in enumerate(p.get("cards") or [], 1))
+        doing = {"block": "block", "unblock": "unblock"}.get((p.get("req") or {}).get("type"), "change")
+        return f"which card should I {doing}? {listed}"
+
+    def as_read(self, session_id: str, p: dict, how: str, args: dict, lang: str) -> Step:
+        """What code does with the model's reading of a reply: how = no | choose | yes | unfinished. It never executes."""
+        p = {**p, "at": datetime.now().astimezone().isoformat()}
+        if how == "unfinished":
+            return Step([j("go_on", lang)], "clarify", pending=p)
+        if how == "no":
+            return self.declined(p, lang)
+        customer = self.auth.verified_customer(session_id)
+        if customer is None:  # verification expired while waiting
+            return Step([j("cancelled", lang)], "cancelled", data={"reason": "verification expired"})
+        if how == "choose" and (req := self._chosen(p, args)):
+            return self.action(session_id, customer, req, lang, then=p.get("then") or None)
+        if p.get("asked_again"):  # asked twice and still not clear: a person, and the card stays as it is
+            plan = p.get("plan") or p.get("req") or {}
+            credit = "credit" in (plan.get("kind"), plan.get("card"))
+            return self.offer_transfer("credit_cards" if credit else "debit_cards", lang, "the caller's answer to a card question was not clear")
+        question = j("block_type_again", lang) if p["kind"] == "block_type" else f"{j('to_be_sure', lang)} {p['question']}"
+        return Step([question], "confirm" if p["kind"] == "action" else "clarify", pending={**p, "asked_again": True})
+
+    @staticmethod
+    def _chosen(p: dict, args: dict) -> dict | None:
+        """The card request with the caller's choice added. None when the model's choice is not a valid, new one."""
+        plan = p.get("plan")
+        old = {"type": "unblock" if plan["action"] == "unblock" else "block", "card": plan["kind"], "card_last4": plan["last4"],
+               "block": {"block": "permanent", "temp_block": "temporary"}.get(plan["action"], "")} if plan else dict(p.get("req") or {})
+        if plan and plan["action"] == "controls":
+            return None  # another setting is a new request, not a choice
+        new, cards = dict(old), p.get("cards") or []
+        n = args.get("option")
+        if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= len(cards):
+            new |= {"card": cards[n - 1]["card"], "card_last4": cards[n - 1]["last4"]}
+        elif args.get("card") in ("credit", "debit") and args["card"] != old.get("card"):
+            new |= {"card": args["card"], "card_last4": ""}
+        if args.get("block") in ("temporary", "permanent") and old.get("type") == "block":
+            new["block"] = args["block"]
+        return new if new != old else None
+
+    def declined(self, p: dict, lang: str) -> Step:
+        """The caller said no. After a lost card the risk is said once: it can still be used until it is blocked."""
+        lost = bool((p.get("then") or {}).get("lost"))
+        return Step([j("cancelled_lost" if lost else "cancelled", lang)], "cancelled", data={"declined": p["kind"]})
+
     # ───────── answers to a waiting question ─────────
 
     def resolve(self, session_id: str, p: dict, raw: str, lang: str, channel: str) -> Step | None:
@@ -222,7 +308,7 @@ class Journeys:
                 return self.action(session_id, customer, req | {"block": block}, lang, then=p.get("then") or None)
             if reply == "no" and (len(raw.split()) <= 5 or not new_request(raw, general=True)):
                 # "No, leave the card as it is" cancels too: only a "no" with a new request after it moves on
-                return Step([j("cancelled", lang)], "cancelled", data={"declined": kind})
+                return self.declined(p, lang)
             if not p.get("asked_again") and (digits or card or reply in ("unclear", "yes")) and len(raw.split()) <= 8:
                 # "the credit card ending 6712": the card is kept, the choice is asked once more
                 return Step([j("block_type_again", lang)], "clarify", pending={**p, "req": req, "asked_again": True,
@@ -237,8 +323,8 @@ class Journeys:
             card = named[0] if named else card_kind(raw)
             if not digits and not named and len(raw.split()) >= _NEW_REQUEST_WORDS:
                 return None  # "...mujhe credit card pe loan chahiye": a new request; the question is dropped, it is understood
-            if drops_it(raw) and not new_request(raw, keep=_CARD_TOPICS):  # "No, leave it": dropped, not asked "which card?" again
-                return Step([j("cancelled", lang)], "cancelled", data={"declined": kind})
+            if (drops_it(raw) or plain_no(raw)) and not new_request(raw, keep=_CARD_TOPICS):  # "No", "No, leave it": dropped
+                return self.declined(p, lang)
             if is_goodbye(raw) and not digits and not named:  # "ok bye" is not a yes to "which card?"
                 return None
             if not digits and not named and reply in ("yes", "no") and len(raw.split()) <= 3:  # names no card: ask again
@@ -257,7 +343,7 @@ class Journeys:
                 return None
             if kind == "action" and new_request(raw, keep=_CARD_TOPICS):  # "नहीं नहीं, मुझे loan चाहिए" (5 words)
                 return None
-            return Step([j("cancelled", lang)], "cancelled", data={"declined": kind})
+            return self.declined(p, lang)
         if reply == "question":
             if kind == "fraud_followup" and _other_topic(raw):  # "मुझे loan चाहिए": a new request, answered (call b7f369eb)
                 return None

@@ -51,14 +51,28 @@ class TraceStore:
                                 (session_id, turns)).fetchall()
         for r in rows:
             data = r.pop("data", None) or {}
+            if data.get("said_masked"):  # Vaani only (prompt.turn_text): its own words with slots, never the values
+                r["shown"] = data["said_masked"]
             if data.get("contains_customer_data") or data.get("personal") or data.get("journey"):
                 r["answer"] = "(customer information was handled by the verified banking workflow)"
-            elif r["intent"] == "personal" and r["outcome"] == "answered":
+            elif (data.get("vaani") or {}).get("slots_used") or (r["intent"] == "personal" and r["outcome"] == "answered"):
+                # slots_used: Vaani said the caller's values, whatever the outcome (an answer that ends in a question is
+                # "clarify": until 23 Dec its balance went back to the LLM with the next turn)
                 r["answer"] = "(account details were given)"
             elif r["intent"] in ("action", "issue", "fraud", "confirmation"):
                 # keep what was being done (card ending 6712, a complaint) for "that card" / "it"; hide the money
                 r["answer"] = _AMOUNT.sub("₹(amount)", r["answer"])
         return list(reversed(rows))
+
+    def cut_off(self, session_id: str) -> list[str]:
+        """Masked questions the caller talked over since the last turn that was answered: they got no reply, so `history`
+        leaves them out (call aba09872: "what is the FD rate for two years" was lost this way)."""
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT question FROM traces WHERE session_id = %s AND outcome = 'interrupted' AND created_at > COALESCE("
+                "(SELECT max(created_at) FROM traces WHERE session_id = %s AND outcome NOT IN ('interrupted', 'error')), "
+                "'-infinity') ORDER BY created_at DESC LIMIT 2", (session_id, session_id)).fetchall()
+        return [r["question"][:300] for r in reversed(rows) if r["question"]]
 
     def facts(self, session_id: str) -> dict:
         with self.db.connection() as conn:

@@ -84,6 +84,25 @@ def declines(text: str) -> bool:
     return read_reply(text) == "no" or bool(_DROP_IT.search(text) or _PLAIN_NO.search(text))
 
 
+# A "no" with nothing else in it. Small on purpose: any other word and the agent's model reads the reply (ADR 0043).
+_ONLY_NO = _NEGATION | {"no", "nope", "nah", "leave", "it", "that", "do", "thanks", "thank", "you", "please", "ji", "जी",
+                        "karo", "करो", "rehne", "रहने", "दो", "dijiye", "दीजिए"}
+
+
+def plain_no(text: str) -> bool:
+    """Only a "no": "no", "no thanks", "nahi ji", "don't do it", "leave it"."""
+    words = [w.lower() for w in _WORD.findall(text)]
+    if not words or "?" in text or not all(w in _ONLY_NO for w in words):
+        return False
+    return any(w in _NEGATION or w in ("no", "nope", "nah") for w in words) or drops_it(text)
+
+
+def plain_yes(text: str) -> bool:
+    """Only a "yes": "yes", "haan ji", "ok". Used where nothing is changed by it."""
+    words = [w.lower() for w in _WORD.findall(text)]
+    return 0 < len(words) <= 3 and "?" not in text and all(w in _YES for w in words) and any(w in _ASSENT for w in words)
+
+
 def drops_it(text: str) -> bool:
     """"No, leave it" / "रहने दो": the request itself is dropped, not only a "no" on the way to another question."""
     return bool(_DROP_IT.search(text))

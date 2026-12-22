@@ -31,6 +31,7 @@ from app.adapters.http_bank import BANK_CALLS
 from app.adapters.llm import LLMError
 from app.ports import LLM, BankError
 from app.agent import departments
+from app.agent import policy as agent_policy
 from app.agent.policy import tools_off
 from app.agent.turn import NotMine, TurnInput
 from app.services.language import _carries_no_language, reply_language
@@ -43,7 +44,7 @@ from app.services.numbers import allowed_numbers, clean_markup, speech_text, spe
 from app.services.guard import injection, unsafe_output
 from app.services.kbmeta import (mention_note, missing_products, named_products, product_of, provenance, select_sources,
                                  trim_context, variant_gate)
-from app.services.confirm import declines, read_reply
+from app.services.confirm import declines, plain_yes, read_reply
 from app.services.says import new_request, topics_named
 from app.services import runtime
 from app.services.content import SEED, Table, current, for_session, phrase, release_of, track, tracked, use
@@ -594,11 +595,23 @@ class Conversation:
                     own_yes = waiting  # handled below, like any other request for the caller's own data
                 elif waiting.get("kind") == "charges_which":  # "taken from my account" -> their charges; else the router reads it
                     own_yes = waiting if not expired(waiting) and wants_own_charges(raw) else None
+                elif not expired(waiting) and await asyncio.to_thread(self._model_reads, session_id, waiting, raw, question):
+                    data["reply_read_by"] = "model"
                 elif not expired(waiting):
                     step = await asyncio.to_thread(self.journeys.resolve, session_id, waiting, raw, lang, channel)
                 if step is None:
                     dropped = None if (own_yes or agenda_go) else waiting
                     await asyncio.to_thread(self.traces.set_pending, session_id, None)
+            asked = question  # what the agent is asked: the caller's words, or the open request they just said yes to
+            if agenda_go is not None and agenda_go[0] == "continue" and self.agent is not None:
+                item = agenda.find(state, agenda_go[1].get("item"))
+                if item is not None and item.get("via") == "vaani":  # "Shall I go on to your balance?" - "yes": asked now
+                    item["status"], agenda_go = "done", None
+                    asked = item["quote"]
+                    data["open_request"] = asked
+                    if early is not None:
+                        early.cancel()
+                    early = self.agent.early_search(asked, timings)
             waited: list[int] = []  # bank-data questions waiting on "which account?" (agenda.after_account_choice)
             if step is None:  # what was waiting on the caller has been answered or left: its own flow carries it
                 waited = agenda.settle(state)
@@ -659,9 +672,17 @@ class Conversation:
                         reply = event.reply
                     else:
                         yield event
+            elif (self.agent is not None and self.auth and waiting is None and session_id and plain_yes(raw)
+                  and await asyncio.to_thread(self.auth.awaiting_code, session_id)):
+                # "हाँ" while the keypad code is awaited: said at once, no LLM call (call 32864366: silence for 2 s, twice)
+                lang, intent = (history[-1].get("language") if history else None) or "en", "personal"
+                text = phrase("core.otp_waiting", lang)
+                yield TurnEvent("sentence", lang, intent, text, speech_text(text, lang))
+                reply = Reply(tid, session_id, "auth_required", intent, lang, text, speech_text(text, lang), route="verify")
             else:
-                async for event in self._new_request(tid, session_id, raw, question, history, facts, dropped, state,
-                                                     timings, data, previous, early):
+                cut_off = await asyncio.to_thread(self._cut_off, session_id, question) if self.agent and session_id else []
+                async for event in self._new_request(tid, session_id, raw if asked is question else asked, asked, history,
+                                                     facts, dropped, state, timings, data, previous, early, cut_off):
                     if event.kind == "understood":
                         lang, intent = event.language, event.intent
                     if event.kind == "done":
@@ -742,17 +763,43 @@ class Conversation:
 
     # ───────── understanding a turn and running its requests ─────────
 
+    def _cut_off(self, session_id: str, question: str) -> list[str]:
+        """Questions the caller talked over, less those these words already repeat (the voice engine joins a sentence that
+        went on after a pause, so the new words often start with the old ones)."""
+        now = " ".join(re.findall(r"\w+", question.lower()))
+        return [q for q in self.traces.cut_off(session_id) if (old := " ".join(re.findall(r"\w+", q.lower()))) and old not in now]
+
+    def _model_reads(self, session_id: str, waiting: dict, raw: str, question: str) -> bool:
+        """A reply to a card question that code can't be certain of goes to the agent's one LLM call (ADR 0043). Plain
+        answers, fraud words and small talk stay in code. The model's reading never changes a card."""
+        dept = departments.guarding(str(waiting.get("kind") or ""))
+        return bool(self.agent is not None and dept and dept in agent_policy.enabled(self.s)
+                    and not agent_policy.stays_with_v1(question) and not self.journeys.clear_answer(session_id, waiting, raw))
+
     async def _new_request(self, tid, session_id, raw, question, history, facts, dropped, state: CallState, timings,
-                           data, previous, early) -> AsyncIterator[TurnEvent]:
+                           data, previous, early, cut_off: list[str] | None = None) -> AsyncIterator[TurnEvent]:
         """A new request. AGENT_ENGINE=vaani: the one-call agent takes it unless it says, before saying anything, that
         the turn belongs to v1 (another department, fraud words, or a question v1 asked that the caller left)."""
         # Vaani takes it unless the caller left one of v1's own questions: a colleague offer, or a question a Vaani
         # department guards (cards' confirmation), which Vaani parks and asks again (task stack, ADR 0041)
         if self.agent is not None and (dropped is None or dropped.get("kind") == "handoff"
                                        or departments.guarding(str(dropped.get("kind") or ""))):
+            said = False
             try:
                 async for event in self.agent.turn(TurnInput(tid, session_id, raw, question, history, facts, state,
-                                                             timings, data, early, dropped)):
+                                                             timings, data, early, dropped, cut_off or [])):
+                    said = said or event.kind in ("sentence", "auth")
+                    yield event
+                return
+            except LLMError:
+                # The model is down and the caller was answering a card question: code reads the reply, as it did before
+                # the model did (services/journeys.resolve). Anything else is the usual "please try again".
+                step = await asyncio.to_thread(self.journeys.resolve, session_id, dropped, raw, dropped.get("lang", "en"),
+                                               "call") if dropped and not said and self.journeys else None
+                if step is None:
+                    raise
+                data["read_by_code"] = "llm unavailable"
+                async for event in self._emit_step(tid, session_id, step, dropped.get("lang", "en"), "confirmation", data):
                     yield event
                 return
             except NotMine as why:
@@ -1448,6 +1495,10 @@ class Conversation:
             await asyncio.to_thread(self.traces.set_pending, session_id, step.pending)
         if step.fields and customer and self.auth:
             await asyncio.to_thread(self.auth.record_read, session_id, customer, intent, step.fields)
+        if step.outcome == "cancelled" or ((step.pending or {}).get("kind") in ("action", "action_target", "block_type")
+                                           and not (step.pending.get("then") or {}).get("what")):
+            # the card question as the agent's next turn may read it: no digits (services/store.history)
+            data["said_masked"] = re.sub(r"\d", "•", " ".join(step.sentences))
         data["journey"] = dict(step.data) | ({"waiting_for": step.pending["kind"]} if step.pending else {})
         for sentence in step.sentences:
             yield TurnEvent("sentence", lang, intent, sentence, speech_text(sentence, lang))

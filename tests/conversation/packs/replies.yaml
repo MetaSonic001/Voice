@@ -1,0 +1,38 @@
+# Replies and open requests (ADR 0043), from the owner's live calls of 22 Dec 2026. Small on purpose: about 30 LLM calls.
+# Same keys as smoke.yaml. Written for AGENT_ENGINE=vaani; on v1 some items are expected to fail.
+# Run: python -m tests run conversation --set pack=replies --set mode=live --set max_live_calls=45
+
+# ── call 5c565b7c: a refusal that is not a plain "no", then the next question ──
+- {id: R1-lost-card-refused-hinglish, cls: replies, caller: "9000000101", turns: [
+    {say: "Mera credit card kho gaya hai", outcome: [auth_required, clarify, confirm]},
+    {say: "Nahi, mujhe block nahi karna hai", outcome: [cancelled], lacks: ["connect"]},
+    {say: "Home loan ke liye kaun apply kar sakta hai?", outcome: [answered, clarify], lacks: ["kaunsa card", "6712"]}]}
+# ── call 74420c53: a new topic at "temporarily or permanently?" is answered, not taken as a choice ──
+- {id: R2-new-topic-at-block-type-en, cls: replies, caller: "9000000103", turns: [
+    {say: "Please block my debit card", outcome: [auth_required, clarify, confirm]},
+    {say: "Tell me about home loans.", outcome: [answered, clarify], has: ["loan"]}]}
+# ── a choice in the caller's own words; code still asks for the yes ──
+- {id: R3-choice-in-own-words-hinglish, cls: replies, caller: "9000000101", turns: [
+    {say: "Mera credit card kho gaya hai", outcome: [auth_required, clarify, confirm]},
+    {say: "Arre woh jo list mein doosre number pe bola na aapne, wahi wala", outcome: [confirm, clarify]}]}
+# ── call aba09872: unfinished sentences ──
+- {id: R4-unfinished-en, cls: replies, caller: null, turns: [
+    {say: "So can I", outcome: [clarify], max_words: 12},
+    {say: "Can I open an FD online?", outcome: [answered, clarify, refused]}]}
+- {id: R5-short-request-is-complete-hi, cls: replies, caller: null, turns: [
+    {say: "होम लोन", outcome: [answered, clarify], lacks: ["बताइए।"]}]}
+# ── two requests in one sentence ──
+- {id: R6-block-then-balance-en, cls: agenda, caller: "9000000103", turns: [
+    {say: "Block my debit card temporarily and then tell me my balance", outcome: [auth_required, confirm, clarify]},
+    {say: "no", outcome: [cancelled, answered], has: ["balance"]},
+    {say: "yes", outcome: [answered], has: ["₹"]}]}
+- {id: R7-money-deducted-hinglish, cls: agenda, caller: "9000000101", turns: [
+    {say: "Paise kat gaye mere account se, balance check karo", outcome: [auth_required, answered, clarify]}]}
+# ── the call stays in Hindi after an English product name ──
+- {id: R8-language-kept-hi, cls: language, caller: null, turns: [
+    {say: "मुझे लोन चाहिए", outcome: [answered, clarify]},
+    {say: "personal loan", outcome: [answered, clarify, refused], has_any: ["है", "हैं", "के"]}]}
+# ── a follow-up on what was just said about their own account ──
+- {id: R9-follow-up-on-own-data-en, cls: memory, caller: "9000000101", turns: [
+    {say: "What is my balance?", outcome: [auth_required, answered, clarify], has: ["₹"]},
+    {say: "And which of the two is my salary account?", outcome: [answered, clarify, refused]}]}
