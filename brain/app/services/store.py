@@ -101,12 +101,6 @@ class TraceStore:
                                "('error', 'interrupted') ORDER BY created_at DESC LIMIT 1", (session_id,)).fetchone()
         return row["answer"] if row else None
 
-    def last_answer_record(self, session_id: str) -> dict | None:
-        with self.db.connection() as conn:
-            return conn.execute("SELECT question, answer, intent, data FROM traces WHERE session_id = %s "
-                                "AND answer <> '' AND outcome NOT IN ('error', 'interrupted') "
-                                "ORDER BY created_at DESC LIMIT 1", (session_id,)).fetchone()
-
     def has_event(self, session_id: str, kind: str) -> bool:
         with self.db.connection() as conn:
             return conn.execute("SELECT 1 FROM call_events WHERE session_id = %s AND kind = %s LIMIT 1",

@@ -1,8 +1,8 @@
 """Every sentence the model writes is checked in code before the caller hears it.
 
-1. Safety: no instructions, secrets or prompt text (services/guard.unsafe_output, the same check as v1).
+1. Safety: no instructions, secrets or prompt text (services/guard.unsafe_output, one check for every reply).
 2. Figures: a number the model wrote itself (outside a slot) must appear in what it was given: the caller's words,
-   the passages, the holdings index or a capability's facts (services/numbers, the same figure check as v1).
+   the passages, the holdings index or a capability's facts (services/numbers, one figure check for every reply).
 3. Slots: every slot must exist in the table; code fills it with the trusted value.
 
 A sentence that fails is dropped and recorded; it is never repaired by guessing.

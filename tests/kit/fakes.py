@@ -47,8 +47,6 @@ class FakeLLM:
     async def json(self, model, system, user, schema, max_tokens=400, effort=None):
         """Understanding v2 by keyword rules. " and then " (or "; ") splits a turn into separate requests."""
         question = user.rsplit("Caller:", 1)[-1].strip()
-        if "Conversation so far" in user and False:  # (history is not used by the fake)
-            pass
         pending = "The assistant just asked:" in user
         parts = [p.strip() for p in re.split(r"\band then\b|;", question) if p.strip()] or [question]
         found = re.search(r"^Already found: (.*)$", user, re.M)  # the agenda's second look: only what was not found

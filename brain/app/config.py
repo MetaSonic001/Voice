@@ -49,9 +49,8 @@ class Settings(BaseSettings):
     llm_reasoning_summary: str = ""
 
     # ── Vaani: the one-call agent (brain/app/agent/, ADR 0040) ──
-    # AGENT_ENGINE=vaani: new requests in its departments (products, accounts, general) go to the one-call agent; any
-    # other department, a fraud or "a person please" sentence, or a question v1 is waiting on stays with v1.
-    # v1 = the agent is off (the kill switch for the new engine: set v1 and restart).
+    # AGENT_ENGINE=vaani: the one-call agent takes every turn that needs understanding, in all departments (ADR 0044).
+    # v1 = the older engine takes them (the kill switch: set v1 and restart). AGENT_DISABLED sends one department back.
     agent_engine: str = "v1"
     agent_model: str = ""  # empty = ANSWER_MODEL
     agent_reasoning_effort: str = "low"

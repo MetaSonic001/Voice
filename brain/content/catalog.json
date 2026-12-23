@@ -88,7 +88,6 @@
         "bank.balance",
         "bank.balance_hold",
         "bank.avail_line",
-        "bank.avail_hold",
         "bank.hold_not_debit",
         "bank.hold_what",
         "bank.hold_pending",
@@ -102,8 +101,7 @@
        "name": "When there is nothing to show",
        "messages": [
         "bank.no_hold_any",
-        "bank.pending_none",
-        "bank.no_hold"
+        "bank.pending_none"
        ]
       }
      ]
@@ -128,7 +126,6 @@
         "bank.txn_only_one",
         "bank.txn_merged_only",
         "bank.txn_tail",
-        "bank.txn_total",
         "bank.note_atm_not_dispensed",
         "bank.note_upi_pending",
         "bank.note_emi_insufficient",
@@ -221,7 +218,6 @@
         "bank.loan_count",
         "bank.emi_next_of",
         "bank.emi_count",
-        "bank.emi_paid",
         "bank.emi_last_debit",
         "bank.emi_paid_due_only",
         "bank.emi_last_failed",
@@ -246,7 +242,6 @@
        "name": "When there is nothing to show",
        "messages": [
         "bank.emi_no_history",
-        "bank.no_payment_made",
         "bank.no_loan"
        ]
       }
@@ -308,8 +303,7 @@
        "name": "Ask which one or offer more",
        "messages": [
         "bank.dc_offer_unblock",
-        "bank.dc_offer_pos",
-        "bank.offer_change"
+        "bank.dc_offer_pos"
        ]
       },
       {
@@ -2765,9 +2759,6 @@
    "name": "Available amount",
    "rule": "Caller asked what they can use now; no hold, account active."
   },
-  "bank.avail_hold": {
-   "text": "₹{hold} of it is on hold for {reason}."
-  },
   "bank.hold_not_debit": {
    "text": "No. The ₹{hold} is on hold for {reason}. It hasn't been taken from your account as a completed payment yet. Until it clears, you can use ₹{avail}.",
    "note": "\"has that 2,500 been deducted?\" about a hold: a hold is not a completed payment"
@@ -2819,9 +2810,6 @@
   },
   "bank.txn_each_only": {
    "text": "I found only {k} transaction{s} on your account ending {l4}."
-  },
-  "bank.no_hold": {
-   "text": "There's nothing on hold, so all of it is available."
   },
   "bank.which": {
    "text": "You have {n} accounts. {list}. Which one would you like me to check?",
@@ -2949,9 +2937,6 @@
    "locked": "Word list the code uses to build sentences (grammar), not a sentence to edit.",
    "note": "one transaction as a spoken sentence (built in _txn_line): when, what, how much, to or from whom, and its status. \"Nothing extra\" for a completed one; the other statuses say plainly what happened to the money."
   },
-  "bank.txn_total": {
-   "text": "That adds up to ₹{amt} across {k} payments from the account ending {l4}."
-  },
   "bank.txn_none": {
    "text": "I don't see a matching transaction on the account ending {l4}."
   },
@@ -3043,9 +3028,6 @@
   "bank.emi_count": {
    "text": "You've paid {paid} EMIs and {left} are left."
   },
-  "bank.emi_paid": {
-   "text": "Your EMI of ₹{emi} due on {date} was paid successfully."
-  },
   "bank.emi_last_debit": {
    "text": "The last EMI taken from your account for your {type} loan{ending} was ₹{emi}, on {date}."
   },
@@ -3105,9 +3087,6 @@
   },
   "bank.foreclose_team": {
    "text": "The exact amount to close it, including any charge, comes from our loan team as a foreclosure letter. I can connect you to them."
-  },
-  "bank.no_payment_made": {
-   "text": "I haven't made any payment."
   },
   "bank.no_loan": {
    "text": "I don't see any loan in your name."
@@ -3220,9 +3199,6 @@
   },
   "bank.no_dc": {
    "text": "I don't see a debit card in your name."
-  },
-  "bank.offer_change": {
-   "text": "Would you like me to change anything?"
   },
   "bank.sum_accounts": {
    "text": "You have {n} savings {word} with ₹{amt} in total.",

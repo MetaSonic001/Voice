@@ -42,7 +42,7 @@ export function AgentTurn({ rec }: { rec: VaaniRecord }) {
       {h && (
         <Part title="What the model asked for (its header)">
           <p className="font-mono break-words">
-            @dept {h.department || "-"}{h.other ? ` ${h.other}` : ""} · @lang {h.language || "-"}
+            @dept {h.department || "-"} · @lang {h.language || "-"}
             {h.capability ? <> · @do {h.capability} {JSON.stringify(h.args)}</> : " · no @do (the words are the answer)"}
             {h.cannot && " · @cannot"}{h.bad_args && " · arguments not readable"}
           </p>

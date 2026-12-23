@@ -34,9 +34,7 @@ from pathlib import Path
 from app.config import ROOT
 
 SEED_DIR = ROOT / "content"
-EDITABLE_PROMPTS = ("answer_style", "judge", "summary")  # prompts/*.md a release may change
-LOCKED_PROMPTS = ("answer_rules", "understand", "translate", "copilot_review", "copilot_draft",
-                  "agent")  # agent: Vaani (agent/prompt.py). Its department playbooks are locked too (`dept_<name>`)
+EDITABLE_PROMPTS = ("answer_style", "judge", "summary")  # prompts/*.md a release may change; every other one is locked
 PIN_HOURS = 3  # a call keeps its release this long (calls are minutes long)
 PM_PREFIX = "pm."  # responses a product manager created on /journeys (not used by code-managed journeys)
 DEFINITIONS = ("flows", "phrases", "intents", "tests")  # whole items a release replaces (None removes a PM-created one)

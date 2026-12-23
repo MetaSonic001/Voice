@@ -52,9 +52,6 @@ class CallMixer(BaseAudioMixer):
         if len(self._desk) < self.rate * 2 * 2:  # keep at most 2 s queued (a stalled desk must not grow memory)
             self._desk += pcm
 
-    def clear_desk(self) -> None:
-        self._desk.clear()
-
     async def mix(self, audio: bytes) -> bytes:
         samples = np.frombuffer(audio, dtype=np.int16).astype(np.float32)
         n = len(samples)

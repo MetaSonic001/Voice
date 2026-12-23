@@ -16,15 +16,18 @@ from datetime import date
 from app.domain import Customer
 from app.services.personal import day, money
 
-SLOT = re.compile(r"\{([a-z]+(?:\.[a-z0-9_]+)+)\}")
+SLOT = re.compile(r"\{(name|[a-z]+(?:\.[a-z0-9_]+)+)\}")
 
 # What each kind of holding offers, for the model's static instructions (agent/prompt.py).
 FIELDS = {
     "acct": "type, last4, balance, available, hold, hold_reason, status, min_balance, avg_balance",
+    "chg": "amount, date (a charge taken from an account)",
     "dc": "variant, last4, status",
     "fd": "last4, amount, rate, tenure_months, maturity_date, maturity_amount, payout, status",
-    "loan": "kind, last4, rate, rate_type, outstanding, emi, next_due, emis_left, emis_paid, sanctioned, status",
-    "cc": "variant, last4, limit, outstanding, total_due, minimum_due, due_date, status",
+    "loan": "kind, last4, rate, rate_type, outstanding, emi, next_due, emis_left, emis_paid, sanctioned, status, old_rate, rate_changed_on, bounce_charge",
+    "cc": "variant, last4, limit, available, outstanding, total_due, minimum_due, due_date, status, annual_fee, "
+          "lounge_left, last_payment, last_payment_on",
+    "req": "ref (only after request_status)",
     "txn": "date, amount, kind, channel, status, desc, account (its last four; only after the transactions capability)",
 }
 
@@ -65,13 +68,17 @@ def render(value: object, key: str, lang: str) -> str:
 
 
 _MONEY = ("balance", "available", "hold", "min_balance", "avg_balance", "amount", "maturity_amount", "outstanding",
-          "emi", "sanctioned", "limit", "total_due", "minimum_due")
+          "emi", "sanctioned", "limit", "total_due", "minimum_due", "annual_fee", "last_payment", "bounce_charge")
 
 
 def holdings(customer: Customer, today: date) -> Slots:
     """The verified caller's holdings: values for code, an index without values for the model."""
     s = Slots(values={"name": customer.name.split()[0] if customer.name else ""})
     s.index.append("Caller verified. {name} = their first name.")
+    if customer.rm_name:
+        s.values["rm.name"] = customer.rm_name
+        s.index.append("Priority customer. {rm.name} = their relationship manager.")
+    charged = 0
     for i, a in enumerate(customer.accounts, 1):
         k = f"acct.{i}"
         s.values.update({f"{k}.type": f"{a.type} savings account", f"{k}.last4": a.last4, f"{k}.balance": float(a.balance),
@@ -86,8 +93,17 @@ def holdings(customer: Customer, today: date) -> Slots:
             d = f"dc.{i}"
             s.values.update({f"{d}.variant": a.debit_card.variant, f"{d}.last4": a.debit_card.last4,
                              f"{d}.status": a.debit_card.status})
-            line += f"; debit card {d}, {a.debit_card.status}"
+            line += f"; debit card {d}, {a.debit_card.status}, works for: " + (
+                ", ".join(n for n, on in (("ATM", a.debit_card.atm), ("shops", a.debit_card.pos), ("online", a.debit_card.ecom),
+                                          ("tap to pay", a.debit_card.contactless), ("abroad", a.debit_card.international)) if on)
+                or "nothing")
+        if a.is_salary:
+            line += "; salary account"
         s.index.append(line)
+        for c in a.charges[:3]:
+            charged += 1
+            s.values.update({f"chg.{charged}.amount": float(c.amount), f"chg.{charged}.date": c.date})
+            s.index.append(f"chg.{charged}: charge on {k}, {c.type.replace('_', ' ')}, {'reversed' if c.reversed else 'not reversed'}")
     for i, f in enumerate(customer.fds, 1):
         k = f"fd.{i}"
         s.values.update({f"{k}.last4": f.last4, f"{k}.amount": float(f.principal), f"{k}.rate": f.rate,
@@ -104,13 +120,26 @@ def holdings(customer: Customer, today: date) -> Slots:
                          f"{k}.emi": float(ln.emi), f"{k}.next_due": ln.next_due, f"{k}.emis_left": ln.emis_left,
                          f"{k}.emis_paid": ln.emis_paid, f"{k}.sanctioned": float(ln.sanctioned), f"{k}.status": ln.status})
         bounced = bool(ln.emis) and ln.emis[0].status == "bounced"
-        s.index.append(f"{k}: {ln.type} loan, {ln.rate_type} rate, {ln.status}, last EMI bounced: {'yes' if bounced else 'no'}")
+        if bounced:
+            s.values[f"{k}.bounce_charge"] = float(ln.emis[0].charge)
+        line = f"{k}: {ln.type} loan, {ln.rate_type} rate, {ln.status}, last EMI bounced: {'yes' if bounced else 'no'}"
+        if ln.rate_changes:
+            s.values.update({f"{k}.old_rate": ln.rate_changes[0].old_rate, f"{k}.rate_changed_on": ln.rate_changes[0].date})
+            line += ", rate changed: yes"
+        s.index.append(line)
     for i, c in enumerate(customer.credit_cards, 1):
         k = f"cc.{i}"
         s.values.update({f"{k}.variant": c.variant, f"{k}.last4": c.id[-4:], f"{k}.limit": float(c.limit),
                          f"{k}.outstanding": float(c.outstanding), f"{k}.total_due": float(c.total_due),
                          f"{k}.minimum_due": float(c.minimum_due), f"{k}.due_date": c.due_date, f"{k}.status": c.status})
-        s.index.append(f"{k}: credit card, {c.status}, bill due: {'yes' if c.total_due > 0 else 'no'}")
+        s.values.update({f"{k}.available": float(c.available), f"{k}.lounge_left": max(c.lounge_per_quarter - c.lounge_used_quarter, 0)})
+        line = f"{k}: credit card, {c.status}, bill due: {'yes' if c.total_due > 0 else 'no'}, abroad: {'on' if c.international else 'off'}"
+        if c.annual_fee is not None:
+            s.values[f"{k}.annual_fee"] = float(c.annual_fee)
+        if c.last_payment_amount is not None:
+            s.values.update({f"{k}.last_payment": float(c.last_payment_amount), f"{k}.last_payment_on": c.last_payment_on})
+            line += f", last bill payment {c.last_payment_status or 'received'}"
+        s.index.append(line)
     if len(s.index) == 1:
         s.index.append("No accounts, deposits, loans or cards on record.")
     return s

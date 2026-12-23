@@ -61,8 +61,8 @@ CASES = [
      [RATES], {"action": "run", "capability": "kb_search"}),
     ("cards: an action, confirmed by code", "Please block my debit card for now, I'll unblock it later", True, [],
      {"dept": "cards", "action": "run", "capability": "card_action", "args": {"type": "block"}}),
-    ("not a Vaani department: v1 takes it", "I want to increase my debit card limit for online shopping", True, [],
-     {"action": "v1"}),
+    ("what we can't do on a call: a person is offered", "I want to increase my debit card limit for online shopping", True, [],
+     {"action": "run"}),
 ]
 
 
@@ -90,7 +90,7 @@ async def one(llm, s, case) -> bool:
     ok &= expect.get("slots", set()) <= set(checker.used)
     ok &= not checker.dropped
     print(f"\n[{'PASS' if ok else 'FAIL'}] {name}")
-    print(f"  header: dept={header.department or '-'} other={header.other or '-'} lang={header.language or '-'} "
+    print(f"  header: dept={header.department or '-'} lang={header.language or '-'} "
           f"do={header.capability or '-'} {header.args or ''} -> code decides: {decision.action} {decision.reason} (department {decision.department or '-'})")
     print(f"  caller hears: {' '.join(heard) or '(nothing: code says its own line)'}")
     if checker.dropped:

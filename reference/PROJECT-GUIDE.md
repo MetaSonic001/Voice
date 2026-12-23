@@ -2606,27 +2606,37 @@ Each file is a FastAPI router: it checks the input, calls one service and return
   `TurnEvent` shapes; the "are these passages good enough to answer from?" rule; the reply-language rule. Both engines
   use them.
 
-### 33.6b `brain/app/agent/` and `brain/app/capabilities/`: Vaani, the one-call agent (ADR 0040, `AGENT_ENGINE=vaani`)
+### 33.6b `brain/app/agent/` and `brain/app/departments/`: Vaani, the one-call agent (`AGENT_ENGINE=vaani`)
+
+ADR 0040 (one call), 0041 (departments as packages), 0043 (reading replies), 0044 (every department).
 
 | File | Why | Inside |
 |---|---|---|
-| `agent/turn.py` | One turn for products, accounts and general | `Agent.turn()`: early passages, one streamed call, header → policy, capability + second call, checks, memory, trace. `NotMine` hands the turn to v1 before anything is said |
-| `agent/protocol.py` | Read the model's header while it streams | `OutputReader`: `@dept`, `@lang`, `@do name {json}`, `@reply`, `@also`, `@covers`, then words |
-| `agent/policy.py` | Code decides, the model asks | `decide()`: v1 / answer / verify / run / refuse; risk and injection words stay with v1 |
-| `agent/slots.py` | Bank figures never reach the model | `holdings()` builds `acct.1.balance`-style slots and a value-free index; `Slots.fill()` puts the values in |
+| `agent/turn.py` | One turn, in any department | early passages, one streamed call, header → policy, capability, checks, memory, trace. It names no department |
+| `agent/protocol.py` | Read the model's header while it streams | `@dept`, `@lang`, `@do name {json}`, `@reply`, `@also`, `@covers`, then words |
+| `agent/policy.py` | Code decides, the model asks | `decide()`: answer / verify / run / refuse; `reroute()`: the fraud safety net and a capability's own redirect |
+| `agent/departments.py`, `agent/capabilities.py` | The two registries | `Department` (about, capabilities, team, `screen`), `Capability` (access, arguments, `run`, `redirect`, `intro`, `bank_down`) |
+| `agent/slots.py` | Bank figures never reach the model | `holdings()` builds slots and a value-free index; code fills the values in |
 | `agent/checks.py` | Nothing unchecked is said | per sentence: unsafe output, the figure check, slot names |
-| `agent/memory.py` | The call's memory, owned by code | department, one ledger line per turn, open tasks (kept in `CallState.agent`) |
-| `agent/search.py` | Search no longer waits for the LLM | `EarlySearch`: starts on the raw words beside the PII check |
-| `agent/prompt.py` | The prompt, cache-friendly | fixed system part (rules of all departments), then the turn part |
-| `capabilities/registry.py` | What code can do for the model | `Capability` (schema, verified-only, timeout) and `REGISTRY` |
-| `capabilities/products.py`, `accounts.py`, `identity.py` | The first three | `kb_search`, `transactions`, `verify` |
+| `agent/memory.py` | The call's memory, owned by code | department, one line per turn, the requests that wait (kept in `CallState.agent`) |
+| `agent/search.py`, `agent/prompt.py` | Speed | the early search beside the PII check; the prompt in cache order |
+| `services/open_questions.py` | Every question of ours that is waiting | which department, asked again or not, urgent or not; what code can read for certain; what the model may see of it |
+| `departments/<name>/` | One folder per department | its manifest and its own capabilities; rules in `content/departments/<name>/playbook.md` |
 
-**Replies to card questions (ADR 0043, 23 Dec):** code answers a clear yes, a plain no and a clearly named choice. Any
-other reply goes to the model's one call, which writes `@reply no / choose / yes / other / unfinished`. Code then
-decides (`Journeys.as_read`). No model output can change a card. `@also` puts another request from the same sentence on
-the call's one agenda (`services/agenda.py`). The next turn sees account answers with slots, never values.
+| Department | Its capabilities (all also have `kb_search` and `connect_person`) |
+|---|---|
+| deposits | `verify`, `transactions`, `report_problem` |
+| cards | `verify`, `card_action` |
+| loans, priority | `verify` |
+| payments | `transactions`, `report_problem` |
+| fraud | `report_fraud` |
+| sales | `request_callback` |
+| general | `report_problem`, `request_status` |
+| digital, investments | none more |
 
-Prompts: `content/prompts/agent.md` and `dept_products.md`, `dept_accounts.md`, `dept_general.md`.
+**A reply to a question of ours.** Code answers a plain yes or no and a clearly named choice. Anything else goes to the
+one call (`@reply`), and code decides what follows (`Journeys.as_read`). No model output can change a card. A request the
+caller left for another topic is asked again; an offer of ours is not.
 
 ### 33.7 `brain/app/voice/`: ears, mouth and manners
 

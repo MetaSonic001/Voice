@@ -1,5 +1,8 @@
 # Tests for the office laptop
 
+> 23 Dec: L1, S4, S5 and R1 are finished and their scripts were removed (git history has them). Still here: `agent_probe`,
+> `vaani_probe`, `conversation_probe`, `compare_probe`, `latency_probe`.
+
 Cost words: **free** (no paid API), **small** (a handful of Bedrock / Sarvam calls), **medium** (tens of
 conversations, capped). Paste outputs back into the chat.
 

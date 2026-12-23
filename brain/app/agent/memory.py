@@ -6,12 +6,14 @@ Saved inside the call's existing state record (`CallState.agent`, a JSON column 
 - `department`: the scope of the last turn (its rules are loaded into the next call).
 - `ledger`: one short line per turn (topic and outcome), so turn 12 can refer back to turn 1 without the whole history.
 - `tasks`: requests that are not finished (waiting for the keypad code, failed, unknown). A finished task leaves.
-  It is also the task stack (ADR 0041): a guarded question the caller left for a side question ("shall I block your
-  card?" -> "what's the FD rate?") is parked here with its open question, and asked again once the side question is
-  answered (last parked, first asked). Code decides when; the model only sees that it is waiting.
+  It is also the task stack (ADR 0041, 0044): a question the caller left for another topic ("shall I raise a
+  complaint?" -> "what's the FD rate?") is parked here in its own words, and asked again once that topic is answered
+  (last parked, first asked). Code decides when; the model only sees that it is waiting.
 """
 
 from dataclasses import asdict, dataclass, field
+
+from app.services.open_questions import subject, urgent
 
 MAX_LEDGER = 40  # about 15 tokens a line; older lines are dropped first
 STATUSES = ("open", "waiting_code", "parked", "done", "failed", "unknown")
@@ -25,18 +27,13 @@ class Task:
     args: dict = field(default_factory=dict)
     status: str = "open"  # one of STATUSES
     turn: int = 0  # the turn that asked for it
-    pending: dict | None = None  # parked: the open question code asked (v1's pending holder), restored on resume
+    pending: dict | None = None  # parked: the open question code asked, restored on resume
     question: str = ""  # parked: the words of that question, said again on resume
 
     @property
-    def lost_card(self) -> bool:
-        """A lost or stolen card still to be blocked: it stays until it is blocked or the caller drops it."""
-        return self.status == "parked" and is_lost_card(self.pending)
-
-
-def is_lost_card(pending: dict | None) -> bool:
-    """An open question of the lost-card steps (which card? shall I block it?): services/journeys.py `_lost_card`."""
-    return bool(((pending or {}).get("then") or {}).get("lost"))
+    def urgent(self) -> bool:
+        """A lost card or an unknown payment still to be dealt with: it stays until then or until the caller drops it."""
+        return self.status == "parked" and urgent(self.pending)
 
 
 @dataclass
@@ -66,43 +63,41 @@ class AgentMemory:
         self.ledger.append(f"T{self.turn} {department}: {short} -> {outcome}")
         del self.ledger[:-MAX_LEDGER]
 
-    def open_tasks(self) -> list[Task]:
-        return [t for t in self.tasks if t.status not in ("done",)]
-
-    def settle(self, capability: str, status: str) -> None:
-        """The latest task for this capability reached `status`; a done task is removed."""
-        for t in reversed(self.tasks):
-            if t.capability == capability and t.status != "done":
-                t.status = status
-                break
-        self.tasks = [t for t in self.tasks if t.status != "done"]
+    def take_waiting(self) -> Task | None:
+        """The request that was waiting for the keypad code, now that the caller is verified. All of them leave."""
+        waiting = [t for t in self.tasks if t.status == "waiting_code"]
+        self.tasks = [t for t in self.tasks if t.status != "waiting_code"]
+        return waiting[-1] if waiting else None
 
     def park(self, capability: str, pending: dict, question: str) -> None:
-        if is_lost_card(pending):
-            self.drop_lost_card()  # one at a time: the newest question is where that request stands
+        self.drop_same(pending)  # one at a time: the newest question is where that request stands
         self.tasks.append(Task(capability, {}, "parked", self.turn, pending, question))
-        parked = [t for t in self.tasks if t.status == "parked" and not t.lost_card]
+        parked = [t for t in self.tasks if t.status == "parked" and not t.urgent]
         for old in parked[:-MAX_PARKED]:
             self.tasks.remove(old)
 
     def unpark(self) -> Task | None:
-        """The newest parked request still worth asking again, taken off the stack (older stale ones are dropped). A
-        lost card goes first and never goes stale (call d53a29cd, 22 Dec: it was forgotten after a loan question)."""
-        self.tasks = [t for t in self.tasks if t.status != "parked" or t.lost_card or self.turn - t.turn <= PARKED_TURNS]
-        parked = sorted((t for t in self.tasks if t.status == "parked"), key=lambda t: t.lost_card)
+        """The newest parked request still worth asking again, taken off the stack (older stale ones are dropped). An
+        urgent one goes first and never goes stale (call d53a29cd, 22 Dec: a lost card was forgotten after a loan
+        question)."""
+        self.tasks = [t for t in self.tasks if t.status != "parked" or t.urgent or self.turn - t.turn <= PARKED_TURNS]
+        parked = sorted((t for t in self.tasks if t.status == "parked"), key=lambda t: t.urgent)
         if not parked:
             return None
         self.tasks.remove(parked[-1])
         return parked[-1]
 
-    def take_lost_card(self) -> Task | None:
-        """The parked lost card, taken off the stack; None when there is none."""
-        found = next((t for t in self.tasks if t.lost_card), None)
-        self.drop_lost_card()
-        return found
+    def parked(self) -> list[Task]:
+        return [t for t in self.tasks if t.status == "parked"]
 
-    def drop_lost_card(self) -> None:
-        self.tasks = [t for t in self.tasks if not t.lost_card]
+    def drop_same(self, pending: dict | None) -> None:
+        """The caller came back to this request themselves: a parked question about the same thing is not asked again."""
+        about = subject(pending)
+        self.tasks = [t for t in self.tasks if t.status != "parked"
+                      or not (subject(t.pending) == about or (t.urgent and urgent(pending)))]
+
+    def drop_urgent(self) -> None:
+        self.tasks = [t for t in self.tasks if not t.urgent]
 
     def stack(self) -> list[dict]:
         """The task stack as the record and the log show it: each unfinished or parked request, what it waits for and
@@ -119,10 +114,10 @@ class AgentMemory:
         lines = [f"Department so far: {self.department}. Turn {self.turn}."]
         if self.ledger:
             lines.append("Earlier turns:\n" + "\n".join(self.ledger[-12:]))
-        waiting = [t for t in self.open_tasks() if t.status != "parked"]
+        waiting = [t for t in self.tasks if t.status not in ("parked", "done")]
         if waiting:
             lines.append("Not finished: " + "; ".join(f"{t.capability} ({t.status})" for t in waiting[-3:]))
-        parked = [t for t in self.tasks if t.status == "parked"]
+        parked = self.parked()
         if parked:  # what it was, never its words (they name the caller's card)
             lines.append("Parked (code asks again after your answer; @do resume if the caller goes back to it): "
                          + "; ".join(t.capability for t in parked[-3:]))

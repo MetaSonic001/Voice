@@ -65,6 +65,7 @@ ADRs 0002â€“0021 were **recorded on 6 Nov 2026 for decisions made earlier** (2â€
 | [0041](0041-vaani-departments-as-packages.md) | Vaani departments as packages: a folder of code and a playbook each; policy, task stack and switches in code | Proposed |
 | [0042](0042-session-ownership-exact-consent-model-data.md) | A token per call session; card changes only on a clear yes to exactly that change; customer data kept out of the model's history and the judge | Accepted |
 | [0043](0043-model-reads-replies-code-decides.md) | The model reads unclear replies; only code can change a card | Accepted |
+| [0044](0044-one-agent-for-every-department.md) | One agent for every department, and one way to handle any open question | Accepted |
 
 ## Sources on the format
 

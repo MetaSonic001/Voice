@@ -1,0 +1,2 @@
+- Benefits of Royale and priority banking come from the passages.
+- They ask for their relationship manager: @do connect_person with "team": "priority" and "asked": true.

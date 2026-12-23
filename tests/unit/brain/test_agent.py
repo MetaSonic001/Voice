@@ -8,7 +8,7 @@ import pytest
 from app.agent import policy
 from app.agent.checks import Checker
 from app.agent.memory import MAX_LEDGER, AgentMemory, Task
-from app.agent.protocol import OutputReader
+from app.agent.protocol import Header, OutputReader
 from app.agent.search import worth_searching
 from app.agent.slots import Slots, holdings
 from app.config import Settings
@@ -39,8 +39,8 @@ def test_no_header_means_no_department():
 
 
 def test_other_department_and_bad_arguments():
-    header, _ = _read(["@dept other fraud\n@do kb_search {not json}\nok"])
-    assert header.department == "other" and header.other == "fraud" and header.bad_args
+    header, _ = _read(["@dept fraud\n@do kb_search {not json}\nok"])
+    assert header.department == "fraud" and header.bad_args
 
 
 def test_words_on_the_same_line_as_the_arguments_are_the_bridge_line():
@@ -58,7 +58,7 @@ def test_a_header_line_without_newline_at_the_end():
 
 # ── policy ──
 
-S = Settings(agent_disabled="transactions")
+S = Settings(agent_disabled="transactions,fraud")
 
 
 def _h(chunks):
@@ -67,8 +67,9 @@ def _h(chunks):
 
 @pytest.mark.parametrize("chunks,verified,action", [
     (["@dept deposits\nThe rate is..."], False, "answer"),
-    (["@dept other fraud\n"], True, "v1"),
-    (["@dept products\nan old department name"], True, "v1"),
+    (["@dept fraud\n"], True, "v1"),  # switched off in S
+    (["@dept products\nno such department"], True, "answer"),
+    (["@dept complaints\n@do report_problem {}\n"], True, "run"),
     (["\nno header at all"], True, "v1"),
     (["@dept deposits\n@do verify {}\nSure."], False, "verify"),
     (["@dept deposits\n@do verify {}\nSure."], True, "answer"),
@@ -109,9 +110,33 @@ def test_kill_switch_per_department_or_capability():
     assert policy.decide(_h(["@dept cards\n@do card_action {}\n"]), True, only_action).action == "refuse"
 
 
-def test_fraud_words_never_reach_the_agent():
-    assert policy.stays_with_v1("someone took money from my account without my permission") == "risk"
-    assert policy.stays_with_v1("what is the FD rate for 2 years") == ""
+@pytest.mark.parametrize("words, what", [
+    ("someone took money from my account without my permission", "unrecognised_debit"), ("my card is lost", "lost_card"),
+    ("maine apna OTP kisi ko bata diya", "otp_shared"),
+    ("mera card kahin gir gaya hai", "lost_card"), ("card mil nahi raha", "lost_card"), ("I can't find my credit card", "lost_card"),
+    ("what is the FD rate for 2 years", ""), ("how do I block my card if I lose it?", ""), ("what happens if I lose my card", ""),
+    ("please connect me to your fraud team", ""), ("block my card", ""), ("mera naya card abhi tak mila nahi", ""), ("OTP nahi mil raha", ""),
+    ("I found my lost card, please unblock it", ""), ("what are the charges for replacing a lost card", ""),
+    ("Paise kat gaye mere account se, balance check karo", ""),
+])
+def test_a_report_the_bank_cannot_miss_starts_the_fraud_steps_whatever_the_model_filed(words, what):
+    header = Header(department="deposits")  # the model took it for a plain question
+    policy.reroute(header, words, Settings())
+    assert (header.capability, header.args.get("what", "")) == (("report_fraud", what) if what else ("", ""))
+    if what:
+        assert policy.decide(header, True, Settings()).department == "fraud"
+
+
+def test_the_safety_net_keeps_the_details_the_model_heard():
+    header = Header(department="fraud", capability="report_fraud", args={"what": "lost_card", "card": "credit"})
+    assert policy.reroute(header, "I lost my credit card", Settings()) == "" and header.args["card"] == "credit"
+
+
+def test_with_the_fraud_department_switched_off_the_older_engine_takes_it():
+    off = Settings(agent_disabled="fraud")
+    header = Header(department="deposits")
+    policy.reroute(header, "I lost my card", off)
+    assert policy.decide(header, True, off).action == "v1"
 
 
 # ── search gate ──
@@ -171,8 +196,7 @@ def test_memory_round_trip_ledger_and_tasks():
     for i in range(MAX_LEDGER + 5):
         again.note("products", f"q{i}", "answered")
     assert len(again.ledger) == MAX_LEDGER
-    again.settle("transactions", "done")
-    assert again.tasks == []
+    assert again.take_waiting().args == {"count": 5} and again.tasks == [] and again.take_waiting() is None
 
 
 def test_passages_go_to_the_model_whole_with_their_source():
@@ -264,33 +288,36 @@ def test_kb_search_after_a_vector_timeout_uses_keywords_only():
 @pytest.mark.parametrize("words,why", [("Thank you so much", "small talk"), ("ok bye", "small talk"),
                                        ("so, you know,", "small talk"), ("can you repeat that", "small talk"),
                                        ("What is the FD rate for 2 years?", "")])
-def test_small_talk_goes_to_v1s_code_replies(words, why):
-    from app.agent.policy import stays_with_v1
-
-    assert stays_with_v1(words) == why
+def test_small_talk_needs_no_model(words, why):
+    assert policy.answered_in_code(words) == why
 
 
 # ── the task stack: a guarded question the caller left is parked and asked again (ADR 0041) ──
 
+UNBLOCK = {"kind": "action", "plan": {"action": "unblock"}}
+
+
 def test_parked_requests_come_back_last_in_first_out_and_go_stale():
     m = AgentMemory(turn=1)
-    m.park("cards request", {"kind": "action"}, "Shall I block your debit card ending 4455?")
+    m.park("cards request", UNBLOCK, "Shall I unblock your debit card ending 4455?")
     m.turn = 2
-    m.park("cards request", {"kind": "block_type"}, "Temporarily or permanently?")
+    m.park("cards request", {"kind": "block_type", "req": {"type": "block"}}, "Temporarily or permanently?")
     again = AgentMemory.from_dict(m.to_dict())
     assert again.unpark().question == "Temporarily or permanently?"
-    assert again.unpark().pending == {"kind": "action"} and again.unpark() is None
+    assert again.unpark().pending == UNBLOCK and again.unpark() is None
     stale = AgentMemory(turn=1)
-    stale.park("cards request", {"kind": "action"}, "Shall I?")
+    stale.park("cards request", UNBLOCK, "Shall I?")
     stale.turn = 9
     assert stale.unpark() is None and not stale.tasks
 
 
-def test_only_department_guarded_questions_are_parked():
-    from app.agent import departments
+def test_the_callers_requests_are_asked_again_our_offers_are_not():
+    from app.services.open_questions import KINDS, asks_again, department
 
-    assert departments.guarding("action") == "cards" and departments.guarding("block_type") == "cards"
-    assert departments.guarding("handoff") == "" and departments.guarding("") == ""
+    assert {k for k in KINDS if asks_again({"kind": k})} == {"action", "action_target", "block_type", "fraud_pick",
+                                                             "fraud_followup", "ticket"}
+    assert not asks_again(None) and not asks_again({"kind": "flow_ask"}) and department({"kind": "flow_ask"}) == ""
+    assert department({"kind": "action"}) == "cards" and department(LOST) == "fraud" and department({"kind": "ticket"}) == "general"
 
 
 # ── the prompt's cached part never changes between turns or callers (Bedrock caches an identical prefix) ──
@@ -394,9 +421,7 @@ def test_resume_is_the_engines_own_step_and_parked_requests_show_without_their_w
 @pytest.mark.parametrize("words,greeting", [("Hello", True), ("hi there", True), ("namaste ji", True),
                                             ("Hi, FD rate?", False), ("hello what is the fd rate", False)])
 def test_only_a_plain_greeting_stays_with_code(words, greeting):
-    from app.agent import policy
-
-    assert (policy.stays_with_v1(words) == "small talk") is greeting
+    assert (policy.answered_in_code(words) == "small talk") is greeting
 
 
 def test_a_let_me_check_line_with_words_in_between_is_a_bridge_but_an_answer_is_not():
@@ -488,21 +513,25 @@ def test_only_one_lost_card_is_kept_the_newest():
     mem.park("cards request", LOST, "Which card?")
     mem.park("cards request", LOST | {"kind": "action"}, "Shall I block 6712?")
     assert [t.question for t in mem.tasks] == ["Shall I block 6712?"]
-    assert mem.take_lost_card().question == "Shall I block 6712?" and mem.tasks == []
+    assert mem.unpark().question == "Shall I block 6712?" and mem.tasks == []
 
 
 @pytest.mark.parametrize("text", [
     "अच्छा, actually मेरा credit card खो गया है। क्या आप मुझे मदद कर सकते हो?", "मेरा card गुम हो गया", "मेरा debit card कहीं गिर गया",
     "मेरा card नहीं मिल रहा है", "मेरा कार्ड खो गया है", "मेरा wallet खो गया", "I lost my card", "mera card kho gaya hai"])
 def test_a_lost_card_is_caught_in_code_in_mixed_script(text):
-    assert policy.stays_with_v1(text) == "risk"
+    from app.agent.departments import screened
+
+    assert screened(text) == ("report_fraud", {"what": "lost_card"})
 
 
 @pytest.mark.parametrize("text", [
     "मुझे loan चाहिए, क्या आप loan दे सकते हो?", "मुझे credit card चाहिए", "card से payment नहीं हुआ", "मेरा card अभी तक नहीं मिला",
     "मुझे खाता खोलना है", "credit card का bill कितना है?"])
 def test_other_card_sentences_are_not_a_lost_card(text):
-    assert policy.stays_with_v1(text) == ""
+    from app.agent.departments import screened
+
+    assert screened(text) is None
 
 
 # ── what the model says a reply means (ADR 0043) ──

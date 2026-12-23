@@ -43,8 +43,8 @@ def test_the_action_is_planned_by_v1_and_left_waiting_for_a_yes():
     ctx = Context(question="block my card", settings=Settings(), customer=object(), session_id="s1", lang="en",
                   journeys=j)
     result = asyncio.run(card_action(ctx, {"type": "block", "card": "debit", "block": "temporary"}))
-    assert result.say == ["Shall I temporarily block your debit card ending 4455?"]
-    assert result.outcome == "confirm" and result.pending["kind"] == "action"
+    assert result.step.sentences == ["Shall I temporarily block your debit card ending 4455?"]
+    assert result.step.outcome == "confirm" and result.step.pending["kind"] == "action"
     assert j.asked[0][1]["type"] == "block" and j.asked[0][0] == "s1"
 
 
@@ -55,31 +55,15 @@ def test_no_verified_session_means_nothing_runs():
     assert result.status == "unavailable" and not j.asked
 
 
-# ── a lost card always ends in v1's fraud journey (ADR 0041 review, 21 Dec) ──
+# ── a block because the card is out of the caller's hands is fraud, however the model filed it ──
 
-@pytest.mark.parametrize("words", ["mera card kahin gir gaya hai", "card mil nahi raha", "mera debit card kho gaya",
-                                   "I can't find my credit card", "card gum ho gaya", "my card is lost",
-                                   "मेरा कार्ड खो गया"])
-def test_lost_card_words_go_to_fraud_before_the_model(words):
-    from app.agent import policy
-
-    assert policy.stays_with_v1(words) == "risk"
-
-
-@pytest.mark.parametrize("words", ["mera naya card abhi tak mila nahi", "OTP nahi mil raha",
-                                   "what happens if I lose my card", "block my card", "main card block karna chahta hoon"])
-def test_not_lost_card_words_stay_with_the_agent(words):
-    from app.agent import policy
-
-    assert policy.stays_with_v1(words) == ""
-
-
-@pytest.mark.parametrize("reason,action", [("lost", "v1"), ("stolen", "v1"), ("not with me", "v1"), ("other", "run"),
-                                           ("", "run")])
-def test_a_block_the_model_files_for_a_lost_card_also_goes_to_fraud(reason, action):
-    """Phrasings the fraud words miss: the model marks the reason, and code sends it to the same fraud journey."""
+@pytest.mark.parametrize("reason,name", [("lost", "report_fraud"), ("stolen", "report_fraud"), ("not with me", "report_fraud"),
+                                         ("other", "card_action"), ("", "card_action")])
+def test_a_block_the_model_files_for_a_lost_card_goes_to_fraud(reason, name):
     from app.agent import policy
     from app.agent.protocol import Header
 
-    header = Header(department="cards", capability="card_action", args={"type": "block", "reason": reason})
-    assert policy.decide(header, True, Settings()).action == action
+    header = Header(department="cards", capability="card_action", args={"type": "block", "card": "debit", "reason": reason})
+    policy.reroute(header, "", Settings())
+    assert header.capability == name and header.args["card"] == "debit"
+    assert policy.decide(header, True, Settings()).department == ("fraud" if name == "report_fraud" else "cards")

@@ -446,7 +446,6 @@ _DEDUCTED = re.compile(r"\b(deduct\w*|debited|cut|kat\w*|taken|gone|nikal\w*)\b|
 _WHAT_FOR = re.compile(r"\b(what('s| is) (it|this|that)( payment)? for|kis(ke|ki)? liye|kis cheez)\b|किसके लिए|किस लिए", re.I)
 _USE_NOW = re.compile(r"\b(use|usable|available|spend|kharch\w*|istemaal|istemal)\b|इस्तेमाल|उपलब्ध|खर्च", re.I)
 _INCLUDE_ASKED = re.compile(r"\b(include[sd]?|including|counted|count in)\b|शामिल", re.I)  # about a total just given
-_INCLUDES = re.compile(r"\b(include[sd]?|including|received|sent me|incoming|aaye|aaya)\b|शामिल|आए|आया", re.I)
 _PAYMENTS_OUT = re.compile(r"\b(payments?|paid|spent|sent|bheje|kharch\w*)\b|पेमेंट|भेजे|खर्च", re.I)
 _MONEY_IN = re.compile(r"\b(received|from|credit\w*|incoming|aaye|aaya|mile)\b|आए|आया|मिले", re.I)
 _EACH_ACCOUNT = re.compile(r"\b(each|every|har)\s+(of\s+my\s+)?(accounts?|khat\w*)\b|हर\s+(अकाउंट|खात)", re.I)

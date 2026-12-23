@@ -6,7 +6,8 @@ from types import SimpleNamespace
 
 from app.services.confirm import read_reply
 from app.services.flows import Engine
-from app.services.journeys import Journeys, Step, ordinal, pending
+from app.services.journeys import Journeys, Step, pending
+from app.services.open_questions import ordinal
 
 
 def test_ordinals_pick_from_the_list_read_out():
@@ -34,7 +35,7 @@ def test_a_new_topic_while_the_fraud_team_is_offered_is_a_new_request():
 def test_a_question_about_the_fraud_keeps_the_offer():
     offer = pending("fraud_followup", "en", what="", reason="lost card", ticket=None)
     step = _journeys().resolve("s1", offer, "will I get the money back on my credit card?", "en", "voice")
-    assert step is not None and step.outcome == "confirm" and step.pending == offer
+    assert step is not None and step.outcome == "confirm" and step.pending == {**offer, "question": step.sentences[-1]}
 
 
 # ───────── a card changes only on a clear yes to exactly that change (ADR 0042) ─────────

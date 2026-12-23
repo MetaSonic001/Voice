@@ -1,6 +1,6 @@
 """Deposits: savings and current accounts, fixed and recurring deposits. Product questions from the knowledge base;
 the verified caller's own accounts, deposits and transactions (read only). Closing a deposit, KYC or address changes
-and fee reversals go to people (v1's deposits team).
+go to people; a charge they question can be sent for review (report_problem).
 
 Playbook: brain/content/departments/deposits/playbook.md
 """
@@ -13,7 +13,7 @@ DEPARTMENT = register(Department(
     name="deposits",
     about="savings and current accounts, fixed deposits, recurring deposits: rates, charges, minimum balance, rules; "
           "and the caller's own accounts, deposits, balances and transactions (read only)",
-    capabilities=("kb_search", "verify", "transactions"),
+    capabilities=("kb_search", "verify", "transactions", "report_problem", "connect_person"),
     team="deposits",
     passage_note=table_note,
     more_passages=covering_part,

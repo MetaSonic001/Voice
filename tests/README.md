@@ -10,7 +10,7 @@ Every test of the voice agent, in one place (ADR 0039). Results show on the UI p
 | `integration/` | The whole brain (or Pipecat) with a fake LLM and fake voice on a throwaway Postgres | free, ~3 min |
 | `security/` | Keypad-only codes, no OTP or PII in logs or prompts, injection and secret-request guards, clean slate | free |
 | `resilience/` | What callers get when Bedrock, Sarvam, the bank or search fail | free |
-| `conversation/` | `packs/` (smoke 24, regression 33, attacks 25, golden 105, redteam 7 campaigns), `packs_run.py`, `redteam.py` (adaptive attacker), `checks.py` (the code checks every reply gets), `golden.py`, `retrieval.py`, `cache/` (replay cache, not in git) | replay = free; live = paid |
+| `conversation/` | `packs/` (smoke 24, departments 16, replies 9, regression 33, attacks 25, golden 105, redteam 7 campaigns), `packs_run.py`, `redteam.py` (adaptive attacker), `checks.py` (the code checks every reply gets), `golden.py`, `retrieval.py`, `cache/` (replay cache, not in git) | replay = free; live = paid |
 | `voice/engine/` | The engine test: recorded calls into the voice set-ups over WebRTC with real Sarvam (was `voicetest/`; its README) | paid |
 | `voice/turntaking/` | The turn-taking bench: 70 scripted moments through real Silero and Smart Turn (was `brain/pipecat_bench/`) | free |
 | `load/` | Many callers at once on the real brain with a stand-in LLM: latency, errors, CPU, memory, loop lag, calls per vCPU | free |

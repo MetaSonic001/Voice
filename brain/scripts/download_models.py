@@ -36,7 +36,6 @@ REPOS = {
     "BAAI/bge-reranker-v2-m3": ["config.json", "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json",
                                 "sentencepiece.bpe.model", "model.safetensors"],
 }
-WEIGHTS = ("pytorch_model.bin", "model.safetensors")
 # Download from this commit instead of main (bge-m3: SFconvertbot's safetensors conversion, refs/pr/130)
 REVISIONS = {"BAAI/bge-m3": "9a0624b896d81da7492a910ffa53731274b6cf3d"}
 # ONNX (--onnx): local folder -> (repo, commit, files). Each folder holds onnx/model.onnx + its weights and the tokenizer.

@@ -43,7 +43,8 @@ class Script(FakeLLM):
 def llm(client, container):
     c, script = container.conversation, Script()
     old = c.agent
-    c.agent = Agent(script, c.retriever, container.settings, c.auth, c.journeys, c.traces, auth_step=c._auth_step)
+    c.agent = Agent(script, c.retriever, container.settings, c.auth, c.journeys, c.traces, auth_step=c._auth_step,
+                    settle_step=c._settle_step)
     yield script
     c.agent = old
 
@@ -134,7 +135,7 @@ def test_a_refusal_at_which_card_is_understood_in_one_call(client, container, ll
     """"Nahi, mujhe block nahi karna hai" ran both engines (4.3 s) and offered a transfer."""
     sid, which = _verified(client, RAVI, LOST)
     assert "block" in which["answer"].lower(), which  # the question now says what it is for
-    llm.replies["block nahi karna"] = "@dept other fraud\n@lang hinglish\n@reply no\n"
+    llm.replies["block nahi karna"] = "@dept fraud\n@lang hinglish\n@reply no\n"
     n = len(llm.seen)
     reply = _ask(client, sid, "Nahi, mujhe block nahi karna hai.")
     assert reply["outcome"] == "cancelled" and "use" in reply["answer"], reply  # the risk is said once
@@ -294,6 +295,6 @@ def test_when_the_model_is_down_code_reads_the_reply(client, container, llm):
 
 def test_no_and_a_person_instead_drops_the_card_question(client, container, llm):
     sid, which = _verified(client, RAVI, LOST)
-    llm.replies["rather speak"] = "@dept other handover\n@lang en\n@reply no\n"
+    llm.replies["rather speak"] = '@dept general\n@lang en\n@reply no\n@do connect_person {"team": "credit_cards", "asked": true}\n'
     reply = _ask(client, sid, "not that, I would rather speak with somebody from your side about it")
-    assert not reply["answer"].endswith(which["answer"]) and "blocked" not in reply["answer"], reply
+    assert reply["outcome"] == "handoff" and which["answer"] not in reply["answer"] and "blocked" not in reply["answer"], reply

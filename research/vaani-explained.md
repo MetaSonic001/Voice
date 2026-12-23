@@ -1,5 +1,9 @@
 # Vaani, explained in full: what we built, why, what broke, what we fixed, and how it works now
 
+> **Since 23 Dec (ADR 0044):** every department is on the agent, including fraud, payments, complaints, sales and a
+> transfer to a person. Where this document says a turn "goes to v1", or that fraud words are caught before the model, or
+> that only card questions are "guarded", read ADR 0044 instead.
+
 Written 23 Dec 2026, branch `vaani` at `adb920a`. One document for the whole story. It pulls together
 `architecture-explained.md` (the design, 20-21 Dec), `vaani-office-findings.md` (the office runs, 21-22 Dec),
 `baseline.md` (v1's measured numbers) and the tracker, and adds everything since (22-23 Dec).

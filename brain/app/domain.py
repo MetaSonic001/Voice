@@ -76,7 +76,6 @@ class Hit:
 # What one request can be. "fraud" is never chosen by the LLM: code turns a request into a fraud request when a risk
 # flag is present (the LLM's `risk` list or the code screens in services/guard.py).
 REQUEST_KINDS = ("general", "personal", "action", "issue", "human", "new_customer", "smalltalk", "out_of_scope")
-INTENTS = REQUEST_KINDS + ("fraud", "manipulation")
 RISKS = ("unrecognised_debit", "lost_card", "otp_shared", "fraud_other")
 PENDING_REPLIES = ("none", "accept", "decline", "question", "answer")
 PRODUCTS = ("", "savings_account", "current_account", "fd", "rd", "credit_card", "debit_card", "loan", "other")

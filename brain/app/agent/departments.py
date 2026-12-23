@@ -3,15 +3,10 @@
 A department is a package `app/departments/<name>/` whose `__init__.py` defines `DEPARTMENT = Department(...)`, plus
 its playbook `brain/content/departments/<name>/playbook.md` (read as the locked prompt `dept_<name>`). Adding one:
 write both, list the package in `app/departments/__init__.py`, add its tests under `tests/unit/brain/departments/`.
-
-Departments not listed here (fraud, complaints, payments, sales, transfers) are still v1's: the model names them with
-`@dept other <name>` and v1 takes the turn before anything is said.
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-
-V1_DEPARTMENTS = ("fraud", "complaints", "payments", "sales", "priority", "handover")  # still v1's (agent prompt: @dept other)
 
 
 @dataclass(frozen=True)
@@ -19,12 +14,11 @@ class Department:
     name: str
     about: str  # one line the model reads in the department index
     capabilities: tuple[str, ...]  # the only capabilities a turn of this department may run
-    team: str  # v1's team (catalog settings.departments) a colleague offer transfers to
+    team: str  # the bank's team (catalog settings.departments) a colleague offer transfers to
     passage_note: Callable[[str, str], str] | None = field(default=None, compare=False)  # (question, passage) -> note
-    # v1 pending-question kinds this department's flows leave open that must not be lost when the caller asks
-    # something else first: they are parked on the task stack and asked again (cards: the confirmation, which card,
-    # temporary or permanent)
-    guarded: tuple[str, ...] = ()
+    # the caller's words -> (capability, args) that must run whatever the model filed (fraud: "my card was stolen").
+    # A safety net for the few sentences the bank can't afford to miss, not a way to route
+    screen: Callable[[str], tuple[str, dict] | None] | None = field(default=None, compare=False)
     # (question, kept passages, every ranked search result) -> results to add: a passage the answer needs that ranked
     # below the cut (deposits: the part of a rate table holding the row for the tenure asked)
     more_passages: Callable[[str, list, list], list] | None = field(default=None, compare=False)
@@ -34,7 +28,7 @@ _ALL: dict[str, Department] = {}
 
 
 def register(d: Department) -> Department:
-    assert d.name not in _ALL and d.name not in V1_DEPARTMENTS and d.name != "other", d.name
+    assert d.name not in _ALL and d.name != "other", d.name
     _ALL[d.name] = d
     return d
 
@@ -54,9 +48,9 @@ def owner_of(capability: str) -> list[str]:
     return [d.name for d in all_departments().values() if capability in d.capabilities]
 
 
-def guarding(kind: str) -> str:
-    """The department whose open question this is, if it must be parked rather than dropped ("" = not guarded)."""
-    return next((d.name for d in all_departments().values() if kind and kind in d.guarded), "")
+def screened(question: str) -> tuple[str, dict] | None:
+    """The capability a department's safety net says must run for these words, or None."""
+    return next((found for d in all_departments().values() if d.screen and (found := d.screen(question))), None)
 
 
 def passage_notes(question: str, text: str) -> str:

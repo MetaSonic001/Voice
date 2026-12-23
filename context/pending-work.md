@@ -14,7 +14,8 @@ What is left, in three lists. Tick items here and log them in `progress-tracker.
 | A5 | Build the UAT `SEARCH_MODELS=embed` images before ECR | Local CPU development images now built; Linux UI production compilation passes. UAT model-bundled image and full live-stack startup remain separate checks. |
 | A6 | Live voice checks: a pause mid-sentence, a stop word while the agent speaks, the opener | Fixed in code, not heard live |
 | A7 | Known bug: an English turn answered in Hinglish after a Hindi turn | Fixed in code 23 Nov (`reply_language`); confirm live |
-| A11 | Pack `replies` on Bedrock, the smoke pack once, the free speed check, then repeat the four calls of 22 Dec | ADR 0043 changed the prompt; not measured on the real model |
+| A11 | On Bedrock: pack `departments` (cap 55), pack `replies` (cap 45), then `smoke` (cap 60) once; the free speed check; four live calls | ADR 0043 and 0044 changed the prompt; not measured on the real model |
+| A12 | Delete the older engine (its understanding prompt, word lists and most `bank.*` sentences) once A11 passes | ADR 0044: it is only the kill switch now |
 | A8 | Open product questions | Tracker, "Open questions" |
 | A9 | Verify live hot reload in Docker when permitted | Linux production UI compilation and TypeScript now pass with the AU certificate. Isolated live-reload check was declined. |
 | A10 | AU-owned hidden holdout and repeated fresh critical cases | Zero observed unauthorised disclosures/harmful actions required in agreed suite; report size/failures. Replay and four public examples are insufficient. |
@@ -49,6 +50,6 @@ What is left, in three lists. Tick items here and log them in `progress-tracker.
 
 ## Not planned (on purpose)
 
-- Microservices, LangChain, Pipecat, Kafka, a separate vector database (ADR 0002, 0003, 0021).
+- Microservices, LangChain, Kafka, a separate vector database (ADR 0002, 0003, 0021).
 - An LLM reranking call, or a small CPU reranker: measured, slower and no better (ADR 0031).
 - Server-side WebRTC: phone calls don't use it (ADR 0012).

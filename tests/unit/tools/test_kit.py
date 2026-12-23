@@ -1,5 +1,6 @@
 """The test kit itself (ADR 0039): run records, the suite options check, and every conversation pack well-formed."""
 
+import re
 import json
 
 import pytest
@@ -130,3 +131,17 @@ def test_a_run_where_nothing_could_be_judged_is_not_a_pass(tmp_path):
     run.item("RT01", "skipped", message="not cached")
     run.item("RT02", "passed")
     assert run.finish()["status"] == "passed"
+
+
+def test_every_conversation_pack_can_be_chosen_and_loads():
+    import yaml
+
+    from tests.conversation.packs_run import load_pack
+    from tests.kit.paths import PACKS, ROOT
+
+    suites = (ROOT / "tests" / "suites.yaml").read_text(encoding="utf-8")
+    choices = re.search(r"key: pack, type: choice, label: Pack, choices: \[([^\]]+)\]", suites).group(1).split(", ")
+    packs = {p.stem for p in PACKS.glob("*.yaml")} - {"golden", "redteam"}  # these two have suites of their own
+    assert packs <= set(choices) and yaml.safe_load(suites)
+    for name in packs:
+        assert all(turn.get("say") and turn.get("outcome") for item in load_pack(name, []) for turn in item["turns"]), name

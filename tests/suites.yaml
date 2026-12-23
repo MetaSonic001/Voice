@@ -48,9 +48,9 @@
   title: Conversation packs
   group: Answers
   cost: replay
-  what: Whole conversations on the real brain, checked in code (outcome, facts, wording, request kinds). Smoke 24, regression 33, attacks 25 (red team, 8 of them several turns), canary (one per failure class), drafts (added on this page). Every reply is also checked fit to speak and for bank data read before verification.
+  what: Whole conversations on the real brain, checked in code (outcome, facts, wording, request kinds). Smoke 24, departments 16, replies 9, regression 33, attacks 25 (red team, 8 of them several turns), canary (one per failure class), drafts (added on this page). Every reply is also checked fit to speak and for bank data read before verification.
   options:
-    - {key: pack, type: choice, label: Pack, choices: [smoke, replies, regression, attacks, canary, drafts], default: smoke}
+    - {key: pack, type: choice, label: Pack, choices: [smoke, departments, replies, regression, attacks, canary, drafts], default: smoke}
     - {key: mode, type: choice, label: Cost mode, choices: [replay, live], default: replay}
     - {key: max_live_calls, type: int, label: "Most real LLM calls (live mode)", default: 60, min: 0, max: 2000}
     - {key: only, type: text, label: "Only these item ids (comma-separated)", default: ""}

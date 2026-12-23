@@ -1,5 +1,9 @@
 # Capabilities, policy and call state (draft)
 
+> **Since 23 Dec (ADR 0044):** every department is on the agent, including fraud, payments, complaints, sales and a
+> transfer to a person. Where this document says a turn "goes to v1", or that fraud words are caught before the model, or
+> that only card questions are "guarded", read ADR 0044 instead.
+
 **Status:** draft for Phase 1. Each capability will become one entry in `brain/app/capabilities/registry.py` (plain
 Python dataclasses; no new library). Names are proposals.
 

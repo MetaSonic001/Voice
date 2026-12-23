@@ -88,7 +88,26 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
 | First audio of the real answer (voice) | 3.6 s typical, 5.8 s slow | 12 Nov, Groq + Edge. Re-measure on Bedrock (`/bench`) |
 | Search on CPU | rerank 16 passages 13–37 s; one query embedding ~0.2 s | 20 Nov |
 
-## Latest change: 23 Dec, the model reads replies, one list of requests, more natural speech (ADR 0043; `vaani` branch only)
+## Latest change: 23 Dec (2), one agent for every department (ADR 0044; `vaani` branch only, not committed)
+
+- **Why:** the owner asked for one real agent across the whole domain map, not fixes for single cases.
+- **Departments:** fraud, payments, sales and priority are new; complaints, request status and "a person please" are in
+  general. Ten in all. The bank steps underneath (`services/journeys.py`) are the tested ones.
+- **Open questions:** one table (`services/open_questions.py`) replaces the card-only rule. It works the same for "which
+  payment?", "shall I raise it?", "shall I connect you?" and a card.
+- **Fraud words** are now a safety net behind the model, and no longer fire on "I found my lost card" or "charges for a
+  lost card".
+- **Speed:** no LLM call after the keypad code when a request is waiting (one call less; about 0.9 s at the office median).
+- **Own data added:** charges on the account, which uses a debit card is on for, salary account, annual fee, lounge visits
+  left, last bill payment, last rate change, EMI bounce charge, relationship manager; transactions by payee or period.
+- **Removed:** 8 finished one-off scripts, 6 sentences no code spoke, 9 unused names and 2 unused imports.
+- **Prompt:** about 5,260 tokens (was 4,440; estimate), limit 6,000.
+- **Tests:** 962 passed, 1 skipped (was 934; 39 are Pipecat, run on their own); `bun run build` passes. New:
+  `test_vaani_departments.py` (18 conversations), pack `departments` (16 items in English, Hindi and Hinglish).
+- **Not measured:** the real model on this prompt, speed, live voice.
+- **Needs a brain restart.** Next: `pending-work.md` A11, then A12.
+
+## Earlier: 23 Dec, the model reads replies, one list of requests, more natural speech (ADR 0043; `vaani` branch only)
 
 | Found (four live calls, 22 Dec, and the smoke run) | Fixed |
 |---|---|

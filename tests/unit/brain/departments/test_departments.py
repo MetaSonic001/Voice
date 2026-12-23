@@ -1,4 +1,4 @@
-"""Every Vaani department (ADR 0041) is complete: a manifest, a playbook, capabilities that exist, a team v1 knows.
+"""Every Vaani department (ADR 0041) is complete: a manifest, a playbook, capabilities that exist, a team that exists.
 A new department passes these without new tests here; its own behaviour gets its own test file next to this one."""
 
 import pytest
@@ -13,8 +13,8 @@ pytestmark = [pytest.mark.unit, pytest.mark.brain]
 ALL = departments.all_departments()
 
 
-def test_the_pilot_departments_are_there():
-    assert list(ALL) == ["deposits", "cards", "loans", "digital", "investments", "general"]
+def test_every_department_of_the_domain_map_is_there():
+    assert list(ALL) == ["deposits", "cards", "loans", "payments", "fraud", "digital", "investments", "sales", "priority", "general"]
 
 
 @pytest.mark.parametrize("name", list(ALL))
@@ -22,9 +22,8 @@ def test_a_department_is_complete(name):
     d = ALL[name]
     assert d.about and d.capabilities
     assert set(d.capabilities) <= set(REGISTRY), f"{name} lists a capability nobody registered"
-    assert d.team in read_seed()["settings"]["departments"], f"{name}: v1 has no team {d.team!r}"
+    assert d.team in read_seed()["settings"]["departments"], f"{name}: the bank has no team {d.team!r}"
     assert current().prompts.get(f"dept_{name}"), f"brain/content/departments/{name}/playbook.md is missing"
-    assert name not in departments.V1_DEPARTMENTS
 
 
 def test_every_capability_belongs_to_a_department():

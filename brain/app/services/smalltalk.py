@@ -39,10 +39,6 @@ def is_repeat(text: str) -> bool:
     return bool(_REPEAT.search(text.strip()))
 
 
-def is_greeting(text: str) -> bool:
-    return bool(_HELLO.search(text.strip())) and len(words(text)) <= 4
-
-
 _GREETING_WORDS = {"hi", "hello", "hey", "hii", "helo", "namaste", "namaskar", "namaskaar", "good", "morning", "afternoon",
                    "evening", "ji", "there", "sir", "madam", "maam", "ma'am", "नमस्ते", "नमस्कार", "हेलो", "हैलो", "जी"}
 

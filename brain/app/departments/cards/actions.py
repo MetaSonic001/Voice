@@ -1,6 +1,6 @@
 """card_action: block (temporary or permanent), unblock, or switch a debit card's channels, for a verified caller.
 
-The model only fills the request from the caller's words. Everything after that is v1's card journey
+The model only fills the request from the caller's words. Everything after that is the bank's card journey
 (services/journeys.Journeys.action and services/actions.py), already tested on real calls:
 - it asks "temporarily or permanently?" and "which card?" when the caller didn't say;
 - it plans the change from the card's current state (already blocked, permanently blocked, nothing to change);
@@ -21,17 +21,19 @@ TYPES = ("block", "unblock", "controls")
 FRAUD_REASONS = ("lost", "stolen", "fraud", "misused", "not_with_me")
 
 
-def to_fraud(args: dict) -> str:
-    """A block because the card is out of the caller's hands is fraud first: v1's fraud journey takes it (blocks for
-    good, asks about recent spends, offers the fraud team). The fraud words in policy catch most of these before the
-    model; this catches the phrasings they miss, so both paths end in the same journey."""
+def to_fraud(args: dict) -> tuple[str, dict] | None:
+    """A block because the card is out of the caller's hands is fraud first: it is blocked for good, recent spends are
+    asked about and the fraud team is offered. However the model filed it, it ends in the same steps."""
     reason = str(args.get("reason") or "").lower().replace(" ", "_")
-    return f"risk (card {reason})" if reason in FRAUD_REASONS else ""
+    if reason not in FRAUD_REASONS:
+        return None
+    kept = {k: args[k] for k in ("card", "last4", "block") if args.get(k)}
+    return "report_fraud", {"what": "lost_card" if reason in ("lost", "stolen", "not_with_me") else "other", **kept}
 
 
 def request(args: dict) -> dict:
-    """v1's card request from the model's arguments. Any other type (replacement, limits, PIN...) is "other": v1 says
-    it can't be done on this line and offers the card team (its own wording)."""
+    """The card request from the model's arguments. Any other type (replacement, limits, PIN...) is "other": code says it
+    can't be done on this line and offers the card team."""
     kind = str(args.get("type") or "").lower()
     card = str(args.get("card") or "").lower()
     block = str(args.get("block") or "").lower()
@@ -53,17 +55,16 @@ async def card_action(ctx: Context, args: dict) -> Result:
     step = await asyncio.to_thread(ctx.journeys.action, ctx.session_id, ctx.customer, req, ctx.lang)
     note = {"request": {k: v for k, v in req.items() if v and k not in ("risk", "opened", "department")},
             "outcome": step.outcome, "waiting_for": (step.pending or {}).get("kind")}
-    return Result(say=list(step.sentences), pending=step.pending, outcome=step.outcome, note=note)
+    return Result(step=step, note=note)
 
 
 register(Capability(
-    name="card_action", access="verified", kind="action",
+    name="card_action", access="verified", kind="action", intent="action",
     what="Prepare a change to one of the caller's cards: block it (temporarily or permanently), unblock a temporarily "
          "blocked card, or switch a debit card's ATM, shop, online, tap-to-pay or international use on or off (credit "
          "cards: international only). Code asks which card or which kind of block if needed, and always asks the "
-         "caller to confirm before anything changes. Never for a lost or stolen card or fraud (that is @dept other "
-         "fraud), limits, PIN, replacement or anything else.",
+         "caller to confirm before anything changes. Not for limits, PIN or a replacement.",
     args='{"type": "block|unblock|controls", "card": "debit|credit|", "last4": "<digits if said>", '
          '"block": "temporary|permanent|", "reason": "lost|stolen|fraud|not_with_me|other|", '
          '"atm|pos|ecom|contactless|international": "on|off"}',
-    run=card_action, hands_over=to_fraud))
+    run=card_action, redirect=to_fraud))

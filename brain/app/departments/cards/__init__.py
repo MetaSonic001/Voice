@@ -1,9 +1,9 @@
 """Cards: debit and credit cards. Product questions (variants, fees, lounge access, rewards) from the knowledge base;
 the verified caller's own cards and credit card bills (read only); and the card changes this line may make itself:
-block, unblock and channel controls, each after an explicit "yes" (card_action, run by v1's tested card journey).
+block, unblock and channel controls, each after an explicit "yes" (card_action, run by services/journeys.action).
 
-A lost or stolen card, an unknown payment or a shared OTP is fraud first: those words never reach the model (policy,
-fraud first) and v1's fraud journey takes the turn. Limits, PIN, replacement and bill payments go to the card teams.
+A lost or stolen card, an unknown payment or a shared OTP is the fraud department's, also when the model files it here
+(`card_action` moves it, actions.to_fraud). Limits, PIN, replacement and bill payments go to the card teams.
 
 Playbook: brain/content/departments/cards/playbook.md
 """
@@ -15,7 +15,6 @@ DEPARTMENT = register(Department(
     name="cards",
     about="debit and credit cards: variants, fees, lounge access, rewards; the caller's own cards and credit card bills "
           "(read only); blocking, unblocking and switching card channels on or off (with the caller's yes)",
-    capabilities=("kb_search", "verify", "card_action"),
+    capabilities=("kb_search", "verify", "card_action", "connect_person"),
     team="debit_cards",
-    guarded=("action", "action_target", "block_type"),  # left for a side question: parked, then asked again
 ))

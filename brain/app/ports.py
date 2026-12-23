@@ -5,11 +5,7 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Protocol
 
-from app.domain import Customer, ParsedDoc, Transcript
-
-
-class Parser(Protocol):
-    def parse(self, path: Path, options: dict) -> ParsedDoc: ...
+from app.domain import Customer, Transcript
 
 
 class Embedder(Protocol):

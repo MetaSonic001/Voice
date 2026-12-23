@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app import tokens
 from app.adapters.http_bank import HttpBank
 from app.mockbank.core import BankConfig, MockBank, create_app, parse_faults
-from app.ports import BankError, BankUnconfirmed
+from app.ports import BankError
 from app.services import actions
 
 SERVICE, SECRET = "svc-token", b"test-secret-for-customer-tokens"

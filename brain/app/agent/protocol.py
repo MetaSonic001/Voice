@@ -7,8 +7,7 @@ The model writes a few header lines, each starting with "@", then the words to s
     @do transactions {"account": "acct.1", "count": 5}
     Let me pull up your last five transactions.
 
-- `@dept`: one of Vaani's departments (app/departments/: deposits, cards, loans, general), or `other <name>` for a
-  department still handled by v1.
+- `@dept`: one of the departments (app/departments/).
 - `@lang`: en | hi | hinglish (how the reply is written).
 - `@reply`: only when one of code's own questions is open ("which card?"): what the caller's words mean for it
   (yes | no | choose {...} | other), or `unfinished` on any turn when they stopped mid-sentence. A reading, never a
@@ -36,7 +35,6 @@ MAX_ALSO = 3
 @dataclass
 class Header:
     department: str = ""
-    other: str = ""  # with department "other": which department the model named
     language: str = ""
     capability: str = ""
     args: dict = field(default_factory=dict)
@@ -102,10 +100,7 @@ class OutputReader:
         key, _, value = line[1:].partition(" ")
         value = value.strip()
         if key == "dept":
-            name, _, rest = value.partition(" ")
-            h.department = name.lower()
-            if h.department == "other":
-                h.other = rest.strip().lower()
+            h.department = value.partition(" ")[0].lower()
         elif key == "cannot":
             h.cannot = True
         elif key == "reply":

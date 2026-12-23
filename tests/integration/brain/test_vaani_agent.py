@@ -56,13 +56,13 @@ class ScriptedLLM(FakeLLM):
         if "loan चाहिए" in q:
             return "@dept loans\n@lang hi\nआपको कौन सा loan चाहिए: home, personal, gold, vehicle या business?"
         if "apply for the loan" in q:
-            return "@dept other sales"
+            return '@dept sales\n@lang en\n@do request_callback {"product": "loan"}\nSure.'
         if "personal loan" in q:  # a new topic in the middle of a card confirmation (no figure: no source here)
             return "@dept loans\n@lang en\nI can help with a personal loan. Our loans team can share the current offers."
         if "savings rate" in q:
             return "@dept deposits\n@lang en\nWhich savings account do you mean, Ivy or Zenith?"
         if "cheque book" in q:
-            return "@dept other handover\n"
+            return '@dept deposits\n@lang en\n@do connect_person {"team": "deposits", "asked": false, "about": "a new cheque book"}\n'
         if "freeze my card" in q:  # office C1, 23 Dec: after the keypad code the model wrote "@do resume"
             if "NOT verified" in last:
                 return '@dept cards\n@lang en\n@do card_action {"type": "block", "card": "debit", "block": ""}\nSure.'
@@ -109,7 +109,8 @@ def llm(client, container):
     container.worker.run_pending()
     scripted = ScriptedLLM()
     c = container.conversation
-    c.agent = Agent(scripted, c.retriever, container.settings, c.auth, c.journeys, c.traces, auth_step=c._auth_step)
+    c.agent = Agent(scripted, c.retriever, container.settings, c.auth, c.journeys, c.traces, auth_step=c._auth_step,
+                    settle_step=c._settle_step)
     yield scripted
     c.agent = None
     client.delete(f"/api/v1/documents/{r.json()['id']}", params={"purge": "true"})  # the session's other tests don't see it
@@ -226,17 +227,6 @@ def test_own_data_needs_the_keypad_then_slots_are_filled_by_code(client, llm):
     assert "9,46,213" not in seen and "946213" not in seen and "Anjali" not in seen
 
 
-def test_other_departments_and_fraud_words_stay_with_v1(client, llm):
-    sid = _session(client)
-    cheque = _ask(client, sid, "I need a new cheque book")
-    assert _vaani(client, cheque).get("vaani_to_v1") == "department handover"
-    before = len(llm.seen)
-    fraud = _ask(client, _session(client), "someone took money from my account without my permission")
-    assert len(llm.seen) == before and _vaani(client, fraud).get("vaani_to_v1") == "risk"
-    lost = _ask(client, _session(client), "I lost my debit card, please block it")
-    assert len(llm.seen) == before and _vaani(client, lost).get("vaani_to_v1") == "risk"  # fraud first, in code
-
-
 def test_a_card_block_is_confirmed_by_code_and_done_only_after_yes(client, container, llm):
     """Cards on Vaani (ADR 0041): the model only fills the request. v1's card journey says the confirmation line, the
     caller's yes is read in code, the bank is updated and read back, and only then is "done" said with a reference."""
@@ -247,7 +237,7 @@ def test_a_card_block_is_confirmed_by_code_and_done_only_after_yes(client, conta
     ok = client.post("/api/v1/auth/verify", json={"session_id": sid, "code": code}).json()["reply"]
     data = _vaani(client, ok)
     assert data["vaani"]["department"] == "cards" and data["vaani"]["capability"]["name"] == "card_action"
-    assert len(data["vaani_llm"]) == 1 and "Done" not in ok["answer"]  # code's lines, no second LLM call
+    assert not data.get("vaani_llm") and "Done" not in ok["answer"]  # the request already waits: no LLM call after the code
     if ok["outcome"] == "clarify":  # two debit cards: v1's journey asks which one; the reply is read in code
         assert data["journey"]["waiting_for"] == "action_target", data["journey"]
         ok = _ask(client, sid, re.findall(r"\b\d{4}\b", ok["answer"])[0])
@@ -401,7 +391,7 @@ def test_a_conversation_kb_then_an_action_then_a_new_topic_keeps_the_action_and_
     assert first["call"] == 1 and first["output"].startswith("@dept deposits")
     assert "Caller now: What is the recurring deposit interest rate?" in first["messages"][-1]["content"]
     assert "OUTPUT FORMAT" in first["system"] and first["system_chars"] == len(first["system"])  # full text: turn 1
-    assert rec["header"] == {"department": "deposits", "other": None, "language": "en", "capability": None,
+    assert rec["header"] == {"department": "deposits", "language": "en", "capability": None,
                              "args": {}, "bad_args": False, "cannot": False}
     assert rec["decision"] == "answer" and rec["tasks_before"] == [] and rec["tasks_after"] == []
 
@@ -530,14 +520,13 @@ def test_a_loan_question_in_the_middle_of_a_lost_card_is_answered_then_the_card_
     assert "6712" not in after["answer"] and "2208" not in after["answer"], after
 
 
-def test_a_lost_card_is_asked_again_after_a_turn_v1_answered(client, container, llm):
+def test_a_lost_card_waits_behind_another_question_of_ours_then_is_asked_again(client, container, llm):
     sid, which = _lost(client)
     reply = _ask(client, sid, "Can someone apply for the loan for me now?")
-    assert _vaani(client, reply).get("vaani_to_v1") == "department sales"
-    if not reply["answer"].endswith(which["answer"]):  # v1 left a question of its own open: the card waits for the next turn
-        assert container.conversation.traces.pending(sid) and container.conversation.states.load(sid).agent["tasks"], reply
-        reply = _ask(client, sid, "What is the recurring deposit interest rate?")
-    assert reply["answer"].endswith(which["answer"]), reply
+    assert container.conversation.traces.pending(sid)["kind"] == "lead" and not reply["answer"].endswith(which["answer"]), reply
+    assert container.conversation.states.load(sid).agent["tasks"]  # one question at a time: the card is parked, not lost
+    reply = _ask(client, sid, "What is the recurring deposit interest rate?")
+    assert "6.75%" in reply["answer"] and reply["answer"].endswith(which["answer"]), reply
     assert container.conversation.traces.pending(sid)["kind"] == "action_target"
 
 

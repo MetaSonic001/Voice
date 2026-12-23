@@ -83,7 +83,6 @@ Run in `$V`. Total: about 13 Bedrock calls.
 
 | Id | Command | Cost |
 |---|---|---|
-| S4 | `docker compose stop brain`, then `Get-Content research\scripts\search_probe.py \| docker compose run --rm --no-deps -T brain python -`, then `docker compose start brain` (wait for healthy again) | free |
 | A1 | `Get-Content research\scripts\agent_probe.py \| docker compose exec -T brain python -` | 5 calls |
 | A2 | `Get-Content research\scripts\vaani_probe.py \| docker compose exec -T brain python -` | about 8 calls |
 

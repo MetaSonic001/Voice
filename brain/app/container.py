@@ -383,7 +383,8 @@ def build(settings: Settings, *, start_worker: bool = True, overrides: dict | No
     if settings.agent_engine == "vaani":  # the one-call agent (agent/turn.py, ADR 0040); v1 keeps everything else
         from app.agent.turn import Agent
 
-        conversation.agent = Agent(llm, retriever, settings, auth, journeys, traces, auth_step=conversation._auth_step)
+        conversation.agent = Agent(llm, retriever, settings, auth, journeys, traces, auth_step=conversation._auth_step,
+                                   settle_step=conversation._settle_step)
     if settings.pii_guard:  # loads the model once (seconds) and warms it up; a missing model stops the start
         from app.adapters.pii_model import PIIModelMasker
 

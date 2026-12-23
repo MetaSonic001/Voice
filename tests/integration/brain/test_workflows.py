@@ -53,10 +53,10 @@ def test_several_matching_payments_are_listed_and_the_caller_chooses(container):
     imran = container.bank.customer(container.bank.find_by_mobile(IMRAN).cif)
     two = [Candidate("card", 500, "Cafe A", "2026-10-30", "CARD", "success", card_kind="credit", card_last4=imran.credit_cards[0].last4),
            Candidate("card", 900, "Shop B", "2026-10-31", "CARD", "success", card_kind="credit", card_last4=imran.credit_cards[0].last4)]
-    from app.services import journeys as jmod
+    from app.services.open_questions import pick_payment
 
-    assert jmod._pick_candidate("the second one", two) is two[1] and jmod._pick_candidate("it was 500", two) is two[0]
-    assert jmod._pick_candidate("hmm not sure", two) is None and jmod._pick_candidate("around 50", two) is None
+    assert pick_payment("the second one", two) is two[1] and pick_payment("it was 500", two) is two[0]
+    assert pick_payment("hmm not sure", two) is None and pick_payment("around 50", two) is None
     assert journeys is not None and auth is not None
 
 

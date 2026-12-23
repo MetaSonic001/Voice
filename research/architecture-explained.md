@@ -1,5 +1,9 @@
 # How it works: v1, the plan, and Vaani as built
 
+> **Since 23 Dec (ADR 0044):** every department is on the agent, including fraud, payments, complaints, sales and a
+> transfer to a person. Where this document says a turn "goes to v1", or that fraud words are caught before the model, or
+> that only card questions are "guarded", read ADR 0044 instead.
+
 Updated 21 Dec 2026. First written 20 Dec for the tech team's questions, as a **target** design. It now covers three
 things side by side:
 

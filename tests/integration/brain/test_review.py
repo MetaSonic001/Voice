@@ -3,8 +3,6 @@
 import random
 import re
 
-import pytest
-
 from app.services import review as rv
 from app.services.summary import Summariser
 

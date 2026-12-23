@@ -7,8 +7,8 @@ registered there; this module only holds the registry and its types, so the engi
 A capability returns a `Result`:
 - a read gives trusted values as slots (said by code, never seen by the model), yes/no facts and counts the model may
   read, and passages for a knowledge answer; a second, smaller LLM call phrases it;
-- an action gives the sentences code says itself (`say`, the locked lines) and the question it leaves open
-  (`pending`, read in code next turn): no second LLM call, and the model never says an action was done.
+- an action gives a `step` of the bank's journeys (services/journeys.py): the sentences code says itself and the
+  question it leaves open. No second LLM call, and the model never says that something was done.
 Unknown outcomes are explicit (D12): `unavailable` is never turned into "not found" or "done".
 """
 
@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 
 from app.agent.slots import Slots
 from app.domain import Customer, Hit
+from app.services.journeys import Step
 
 ACCESS = ("public", "verified")
 KINDS = ("read", "action")
@@ -35,7 +36,9 @@ class Context:
     early_search: object = None  # agent/search.EarlySearch, when one is running
     session_id: str | None = None
     lang: str = "en"
-    journeys: object = None  # services/journeys.Journeys: v1's tested executors (card actions, transfers)
+    journeys: object = None  # services/journeys.Journeys: the bank steps (cards, fraud, complaints, transfers)
+    state: object = None  # services/state.CallState: what was already said or done in this call
+    channel: str = "call"  # call | chat, for a transfer
 
 
 @dataclass
@@ -45,9 +48,7 @@ class Result:
     facts: list[str] = field(default_factory=list)  # lines the model may read (no values)
     passages: list[Hit] = field(default_factory=list)
     note: dict = field(default_factory=dict)  # for the trace
-    say: list[str] = field(default_factory=list)  # an action: what code says (locked lines), no second LLM call
-    pending: dict | None = None  # an action: the question it leaves open ("Shall I block ...?"), read in code next turn
-    outcome: str = ""  # an action: confirm | clarify | answered
+    step: Step | None = None  # code says these lines itself; `status` stays "ok"
 
 
 @dataclass(frozen=True)
@@ -57,10 +58,15 @@ class Capability:
     what: str  # one line the model reads
     args: str  # the arguments, as the model reads them
     run: Callable[[Context, dict], Awaitable[Result]]
-    kind: str = "read"  # one of KINDS. An action's bridge words are not said: code's confirmation line is
-    # args -> why this request belongs to v1 ("" = it doesn't). Checked by policy before anything is said, so a
-    # request the model filled in this department can still converge on v1's journey (cards: a lost card is fraud)
-    hands_over: Callable[[dict], str] | None = None
+    kind: str = "read"  # one of KINDS. An action's bridge words are not said: code's own line is
+    intent: str = ""  # how the turn is labelled on the record ("" = by department and access)
+    needs_tools: bool = True  # False: still runs with AGENT_TOOLS=off (a person is always reachable)
+    # args -> (capability, args) when this request is really another one (a block because the card is lost is fraud)
+    redirect: Callable[[dict], tuple[str, dict] | None] | None = None
+    # (args, lang, state) -> words before and after "I'll send you a code": the caller hears that their report counts
+    intro: Callable[[dict, str, object], tuple[str, str]] | None = None
+    # (journeys, lang) -> what is said when the bank's systems can't be read ("" = the usual "please try again")
+    bank_down: Callable[[object, str], Step] | None = None
 
 
 REGISTRY: dict[str, Capability] = {}

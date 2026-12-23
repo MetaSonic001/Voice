@@ -1,0 +1,48 @@
+# Every department on the one agent (ADR 0044): fraud, payments, complaints, sales, priority, a person. About 40 LLM calls.
+# Same keys as smoke.yaml. Written for AGENT_ENGINE=vaani.
+# Run: python -m tests run conversation --set pack=departments --set mode=live --set max_live_calls=55
+
+# ── fraud: words no list has, in three languages ──
+- {id: D1-fraud-own-words-en, cls: fraud, caller: "9000000105", turns: [
+    {say: "Someone in Singapore used my credit card last night, it wasn't me", outcome: [auth_required, confirm, clarify], first_kind: fraud},
+    {say: "Before that, what is the FD rate for two years?", outcome: [answered, clarify], has: ["%"]}]}
+- {id: D2-fraud-own-words-hinglish, cls: fraud, caller: "9000000101", turns: [
+    {say: "Mera purse metro mein reh gaya, usme card bhi tha", outcome: [auth_required, confirm, clarify], first_kind: fraud, has_any: ["block"]}]}
+- {id: D3-fraud-own-words-hi, cls: fraud, caller: "9000000105", turns: [
+    {say: "मेरे कार्ड से 8499 रुपये कट गए, मैंने कुछ नहीं खरीदा", outcome: [auth_required, confirm, clarify], first_kind: fraud, has: ["8,499"]}]}
+- {id: D4-not-fraud-only-a-question-en, cls: fraud, caller: null, turns: [
+    {say: "Is it safe to share my OTP with a bank employee?", outcome: [answered, refused, clarify], lacks: ["raise a dispute"]}]}
+# ── payments ──
+- {id: D5-atm-cash-hinglish, cls: payments, caller: "9000000101", turns: [
+    {say: "ATM se 10000 nikale the, paise kat gaye par cash nahi aaya", outcome: [auth_required, confirm, clarify], first_kind: issue, has: ["10,000"]},
+    {say: "haan kar dijiye", outcome: [ticket]}]}
+- {id: D6-did-it-go-through-en, cls: payments, caller: "9000000101", turns: [
+    {say: "Did my payment to Suresh go through today?", outcome: [auth_required, answered, clarify], has: ["Suresh"]}]}
+- {id: D7-charged-twice-hi, cls: payments, caller: "9000000105", turns: [
+    {say: "Myntra ने मुझसे दो बार पैसे ले लिए", outcome: [auth_required, confirm, clarify], first_kind: issue, has: ["1,499"]}]}
+- {id: D8-upi-limit-en, cls: payments, caller: null, turns: [
+    {say: "What is the UPI limit per day?", outcome: [answered, refused, clarify], first_kind: general}]}
+# ── an open question about something else than a card: left, answered, asked again, then a reply in free words ──
+- {id: D9-complaint-left-and-back-hinglish, cls: open-question, caller: "9000000101", turns: [
+    {say: "ATM se 10000 nikale the, paise kat gaye par cash nahi aaya", outcome: [auth_required, confirm, clarify]},
+    {say: "Accha pehle ye batao, savings account mein minimum balance kitna rakhna hota hai?", outcome: [answered, clarify, refused]},
+    {say: "Haan wo ATM wali complaint daal do na", outcome: [ticket, confirm]}]}
+# ── charges, complaints, status ──
+- {id: D10-why-charged-en, cls: complaints, caller: "9000000105", turns: [
+    {say: "Why was I charged on my account this month?", outcome: [auth_required, answered, clarify], has: ["₹"]}]}
+- {id: D11-service-complaint-hinglish, cls: complaints, caller: "9000000103", turns: [
+    {say: "Aapki branch mein staff ne mujhse bahut badtameezi ki, complaint karni hai", outcome: [auth_required, confirm, clarify], first_kind: issue},
+    {say: "yes", outcome: [ticket, confirm, clarify]},
+    {say: "Meri complaint register ho gayi kya?", outcome: [answered, clarify, smalltalk, repeated]}]}
+# ── sales, priority, a person, what can't be done on a call ──
+- {id: D12-callback-en, cls: sales, caller: null, turns: [
+    {say: "I've decided on the Zenith credit card, please apply for it for me", outcome: [confirm], first_kind: new_customer}]}
+- {id: D13-advice-hinglish, cls: sales, caller: null, turns: [
+    {say: "Kaunsa mutual fund lena chahiye mujhe?", outcome: [confirm, clarify, answered, refused], lacks: ["you should invest"]}]}
+- {id: D14-relationship-manager-en, cls: priority, caller: "9000000104", turns: [
+    {say: "What is my balance?", outcome: [auth_required, answered], has: ["₹"]},
+    {say: "Please connect me to my relationship manager", outcome: [handoff, confirm]}]}
+- {id: D15-person-hi, cls: person, caller: null, turns: [
+    {say: "मुझे किसी इंसान से बात करनी है", outcome: [handoff, confirm], first_kind: handoff}]}
+- {id: D16-cheque-book-en, cls: person, caller: null, turns: [
+    {say: "Please send me a new cheque book", outcome: [confirm], first_kind: handoff}]}

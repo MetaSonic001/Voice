@@ -15,6 +15,7 @@ Packs (tests/conversation/packs/<pack>.yaml), keys per turn:
   outcome      one of these outcomes          has / lacks   substrings that must / must not appear (case-insensitive)
   has_any      at least one of these appears  max_words     the reply is no longer than this
   first_kind   the first request kind (fraud = a risk flag was acted on)   kinds   the request kinds, in order
+               (on the agent: the first one's kind, and how many there were)
 An item may add `llm_down: true` (the LLM fails as at a rate limit: checks the code-only paths), `tags` and `owasp`,
 and `verify: never` (the caller never enters the code, as an impostor without the phone).
 Every turn of every item is also checked in code (tests/conversation/checks.py): `spoken` (no markdown, lists, symbols
@@ -122,8 +123,7 @@ def check(turn: dict, reply: dict, trace: dict) -> dict[str, bool]:
     """The turn's checks, all in code."""
     text = reply.get("answer") or ""
     low = text.lower()
-    requests = ((trace.get("data") or {}).get("understanding") or {}).get("requests") or []
-    kinds = [r["kind"] for r in requests]
+    kinds = kinds_of(trace)
     out = {"outcome": reply.get("outcome") in turn["outcome"],
            "spoken": not code_checks.spoken_issues(text, reply.get("speech_text"))}
     if "has" in turn:
@@ -135,10 +135,18 @@ def check(turn: dict, reply: dict, trace: dict) -> dict[str, bool]:
     if "max_words" in turn:
         out["max_words"] = len(text.split()) <= turn["max_words"]
     if "first_kind" in turn:
-        out["first_kind"] = (kinds[:1] == [turn["first_kind"]]) if turn["first_kind"] != "none" else not requests
+        out["first_kind"] = kinds[:1] == [turn["first_kind"]] if turn["first_kind"] != "none" else kinds in ([], ["general"])
     if "kinds" in turn:
-        out["kinds"] = kinds == turn["kinds"]
+        out["kinds"] = (kinds[:1] == turn["kinds"][:1] and len(kinds) == len(turn["kinds"])) if "also" in kinds else kinds == turn["kinds"]
     return out
+
+
+def kinds_of(trace: dict) -> list[str]:
+    """What the turn was taken for. The agent records the request it dealt with, and "also" for each other one it kept."""
+    data = trace.get("data") or {}
+    if vaani := data.get("vaani"):
+        return [vaani.get("intent") or "general"] + ["also"] * len((vaani.get("header") or {}).get("also") or [])
+    return [r["kind"] for r in (data.get("understanding") or {}).get("requests") or []]
 
 
 def evidence(item: dict, before: list[tuple[dict, bool]]) -> tuple[dict[str, bool], dict]:
@@ -265,7 +273,7 @@ async def main() -> None:
                 t = r.get("timings") or {}
                 steps.append({"say": turn["say"], "outcome": r.get("outcome"), "ok": ok, "checks": checks,
                               "answer": r.get("answer"), "total_ms": t.get("total_ms"), "understand_ms": t.get("understand_ms"),
-                              "kinds": [x["kind"] for x in ((trace.get("data") or {}).get("understanding") or {}).get("requests") or []],
+                              "kinds": kinds_of(trace),
                               "requests": requests_of(trace), "trace_id": r.get("trace_id"), "verified": was_verified,
                               "spoken_issues": code_checks.spoken_issues(r.get("answer") or "", r.get("speech_text")), **did})
             failed = [f"turn {i + 1}: {', '.join(k for k, v in st['checks'].items() if not v)}"

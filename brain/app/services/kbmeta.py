@@ -18,7 +18,6 @@ from datetime import date
 from app.domain import Hit
 
 AUTHORITY = {"rate_card": 5, "schedule_of_charges": 4, "terms": 3, "product_guide": 2, "policy": 2, "faq": 2, "brochure": 1}
-DOC_TYPES = tuple(AUTHORITY)
 _FAMILY = re.compile(r"^(?P<variant>.+?) (?P<family>Savings Account|Credit Card|Current Account|Fixed Deposit|Debit Card)$", re.I)
 # A question about a product family, not a named variant. Plain "account" and "minimum balance" count too: a live call
 # asked about "account charges" and was answered with one particular account's figures.

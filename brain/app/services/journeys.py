@@ -14,16 +14,18 @@ from datetime import datetime, timedelta
 
 from app.domain import Customer
 from app.services import actions as card_actions
-from app.services import agenda
+from app.services import agenda, open_questions
 from app.services.audit import mask_number
 from app.services.capabilities import RunContext
 from app.services.content import current
 from app.services.flows import Engine, FlowError, needs_verification
 from app.services.says import new_request, topics_named
 from app.services.state import CallState
-from app.services.confirm import block_preference, consents_to, declines, drops_it, plain_no, read_reply
+from app.services.confirm import block_preference, consents_to, drops_it, plain_no, read_reply
 from app.services.content import Setting, Table
 from app.services.desk import DEPARTMENTS, TAT_DAYS, add_working_days, department_name
+from app.services.open_questions import (CARD_TOPICS, OFFERS, PERMANENT, TEMPORARY, card_kind, named_card, ordinal,
+                                         pick_payment)
 from app.services.smalltalk import is_goodbye
 from app.services.personal import PersonalQuery, _duplicates, _txn_line, day, fill, money, note_text, period_range
 from app.services.workflows import Candidate, find_candidates, recent_card_spend, recent_debits
@@ -31,71 +33,7 @@ from app.services.personal import answer as personal_answer
 
 logger = logging.getLogger(__name__)
 PENDING_TTL = timedelta(minutes=5)
-_CREDIT = re.compile(r"credit|क्रेडिट|zenith|ananta|laksya", re.I)
-_DEBIT = re.compile(r"debit|डेबिट|atm card|rupay|visa", re.I)
-_KIND_WORD = re.compile(r"credit|क्रेडिट|debit|डेबिट", re.I)
-_NOT_AFTER = {"nahi", "nahin", "mat", "नहीं", "मत"}  # Hindi: "debit nahi" - the card word comes first
-_NOT_BEFORE = {"not", "don't", "dont"}  # English: "not the debit card"
-_LEADING_NO = re.compile(r"^(?:\s*(?:no|nahi|nahin|nope|नहीं|na)\b[\s,.!]*)+", re.I)
-_CLAUSE = re.compile(r"[,.;।!?]|\b(?:but|lekin|balki|instead|par)\b|लेकिन|बल्कि", re.I)
-_NAME_WORD = re.compile(r"[a-zऀ-ॿ]+|\d+", re.I)
 _NEW_REQUEST_WORDS = 9  # a reply this long that names no card is a new request, not "which card" (call d5bce0dd)
-
-
-def card_kind(raw: str) -> str:
-    """'credit' | 'debit' | '' from a reply to "which card?". A kind said with "not" / "nahi" next to it is the one the
-    caller does NOT mean: "debit nahi, credit wala" -> credit; "not the debit card" -> credit (call d5bce0dd took the
-    "debit" in "nahi, debit nahi" as the answer). A leading "no" / "nahi" answers the question, it negates nothing."""
-    text = _LEADING_NO.sub("", raw)
-    wanted, refused = set(), set()
-    for clause in _CLAUSE.split(text):
-        if not clause:
-            continue
-        toks = [t.lower() for t in re.findall(r"[\w'ऀ-ॿ]+", clause)]
-        kinds = [(i, "credit" if re.match(r"credit|क्रेडिट", t, re.I) else "debit") for i, t in enumerate(toks) if _KIND_WORD.match(t)]
-        hit = set()
-        for n, t in enumerate(toks):  # "nahi" refuses the card word just before it, "not" the one just after it
-            if t in _NOT_AFTER:
-                near = [k for k in kinds if 0 < n - k[0] <= 3]
-                hit.update(near[-1:])
-            elif t in _NOT_BEFORE:
-                near = [k for k in kinds if 0 < k[0] - n <= 3]
-                hit.update(near[:1])
-        for k in kinds:
-            (refused if k in hit else wanted).add(k[1])
-    if len(wanted) == 1:
-        return wanted.pop()
-    if not wanted and len(refused) == 1:  # "not the debit one": the other kind
-        return "credit" if refused.pop() == "debit" else "debit"
-    if not wanted and not refused:  # a product name: "Zenith", "RuPay"
-        return "credit" if _CREDIT.search(raw) else "debit" if _DEBIT.search(raw) else ""
-    return ""
-
-
-def _card_name(kind: str, variant: str) -> str:
-    return " ".join(x for x in (variant, kind, "card") if x)
-
-
-def _name_words(text: str) -> list[str]:
-    return _NAME_WORD.findall(text.lower().replace("+", " plus "))
-
-
-def named_card(raw: str, customer: Customer | None) -> tuple[str, str] | None:
-    """(kind, last4) of the one card whose product name the caller said ("the Zenith Plus one", "jenith plus"), with a
-    little room for how speech-to-text spells it. None if no card, or more than one, matches."""
-    if customer is None:
-        return None
-    from difflib import SequenceMatcher
-
-    heard = _name_words(raw)
-
-    def said(word: str) -> bool:
-        return any(w == word or (len(word) >= 4 and SequenceMatcher(None, w, word).ratio() >= 0.8) for w in heard)
-
-    found = {(k, c.last4) for k, c in card_actions._cards(customer)
-             if (name := [w for w in _name_words(getattr(c, "variant", "") or "") if w not in ("card", "debit", "credit")])
-             and all(said(w) for w in name)}
-    return found.pop() if len(found) == 1 else None
 
 
 @dataclass
@@ -108,6 +46,11 @@ class Step:
     pending: dict | None = None  # the question now waiting for an answer (None: nothing waiting)
     fields: list[str] = field(default_factory=list)  # account data disclosed
 
+    def __post_init__(self):
+        """A question keeps its own words, so it can be asked again after another topic (services/open_questions.py)."""
+        if self.sentences and open_questions.readable(self.pending) and not self.pending.get("question"):
+            self.pending = {**self.pending, "question": self.sentences[-1]}
+
 
 J = Table("journey")  # brain/content/catalog.json, "journey.*"
 
@@ -117,10 +60,6 @@ def j(key: str, lang: str, **values) -> str:
 
 
 _REPEAT_ASKED = re.compile(r"\b(explain|repeat|again|dobara|phir se)\b|दोबारा|फिर से", re.I)
-
-
-_PERMANENT = re.compile(r"\bperman\w*|\bfor good\b|\breplace\w*|\bnew card\b|naya card|hamesha|परमानेंट|स्थायी|हमेशा|नया कार्ड", re.I)
-_TEMPORARY = re.compile(r"\btempor\w*|\btemp\b|for now|for a while|abhi ke liye|kuch (time|der|din)|टेम्पररी|अस्थायी|अभी के लिए|कुछ (समय|दिन)", re.I)
 
 
 _REPLACEMENT = re.compile(r"\b(replace\w*|new card|another card)\b|naya card|नया कार्ड", re.I)
@@ -142,19 +81,9 @@ def expired(p: dict) -> bool:
 ISSUES = Setting("issues", lambda r: (r["department"], r["ticket"], r["category"], r["search"]))
 
 
-# Feminine forms too: "card" and "payment" are feminine in Hindi ("पहली card", call b7f369eb, 18 Dec).
-# A bare "pehle" / "पहले" is also "before" / "first, tell me...": it counts only as "pehle wala".
-_ORDINALS = ((0, r"\b(first|1st|pehla|pehli|pahla|pahli|pehle wal[aei])\b|पहला|पहली|पहले वाल[ाीे]"),
-             (1, r"\b(second|2nd|dusra|dusri|doosra|doosri|dusre)\b|दूसरा|दूसरी|दूसरे"),
-             (2, r"\b(third|3rd|teesra|teesri|tisra|tisri)\b|तीसरा|तीसरी|तीसरे"),
-             # "last" only with "one" / "wala" after it: "maybe last week" is not a pick
-             (-1, r"\blast (one|wala|wali|card|payment)\b|\b(aakhri|akhri|aakhiri)\b|आखिरी|आख़िरी"))
-
-
 # Topics that belong to a fraud follow-up ("will the money come back to my card?", "is there a charge for the new card?")
 _FRAUD_TOPICS = {"credit_card", "debit_card", "transactions", "charges"}
-_CARD_TOPICS = ("credit_card", "debit_card", "charges")
-_OFFERS = ("handoff", "lead", "ticket", "more", "agenda_next")  # offers a "please ..." with a new request doesn't accept
+_NEEDS_PLAIN_YES = ("handoff", "lead", "ticket", "more", "agenda_next")  # offers a "please ..." with a new request doesn't accept
 
 
 def _other_topic(raw: str) -> bool:
@@ -163,88 +92,45 @@ def _other_topic(raw: str) -> bool:
     return bool(topics_named(raw) - _FRAUD_TOPICS)
 
 
-def ordinal(raw: str, n: int) -> int | None:
-    """The position in a list of `n` items that "the second one" / "पहली वाली" / "the last one" names, or None."""
-    low = (raw or "").lower()
-    found = {i for i, pattern in _ORDINALS if re.search(pattern, low)}
-    if len(found) != 1:  # none, or "not the first, the second": left to the other readings
-        return None
-    i = found.pop()
-    return (i if i >= 0 else n + i) if -n <= i < n else None
-
-
-def _pick_candidate(raw: str, cands: list[Candidate]) -> Candidate | None:
-    """Which of the listed payments the caller means: "the second one", or the amount said. None if it can't tell."""
-    low = raw.lower()
-    if (i := ordinal(low, len(cands))) is not None:
-        return cands[i]
-    amounts = {float(n.replace(",", "")) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", low) if n.replace(",", "").replace(".", "").isdigit()}
-    hits = [c for c in cands if any(abs(c.amount - a) <= max(a * 0.02, 1) for a in amounts)]
-    return hits[0] if len(hits) == 1 else None
+def _option(args: dict) -> int | None:
+    """The number of the choice the model says the caller picked (0 = none of them)."""
+    n = args.get("option")
+    return n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else None
 
 
 class Journeys:
     def __init__(self, bank, auth, service_desk, handoffs, audit, settings):
         self.bank, self.auth, self.desk, self.handoffs, self.audit, self.s = bank, auth, service_desk, handoffs, audit, settings
 
-    # ───────── a reply the agent's model reads (ADR 0043) ─────────
-    # Code answers a reply it is certain of. Any other reply to a card question goes to the agent's one LLM call, which
-    # only says what the caller meant (`@reply`). Nothing here changes a card: a "yes" from the model is asked again,
-    # a choice leads to the confirmation question, and the change itself still needs `consents_to` in `resolve`.
+    # ───────── a reply the agent's model reads (ADR 0043, 0044) ─────────
+    # Code answers a reply it is certain of (open_questions.certain). Any other reply goes to the agent's one LLM call,
+    # which only says what the caller meant (`@reply`). It can accept an offer that changes nothing on an account (a
+    # transfer, a complaint, a callback). It can't change a card: that "yes" is asked again, a choice leads to the
+    # confirmation question, and the change itself still needs `consents_to` in `resolve`.
 
-    def clear_answer(self, session_id: str, p: dict, raw: str) -> bool:
-        """True when code can be certain what this reply to a card question means, so no LLM call is needed."""
-        kind, n = p.get("kind"), len(raw.split())
-        if not raw.strip() or plain_no(raw):
-            return True
-        if kind == "action" and consents_to(raw, p["plan"]):
-            return True
-        if n > 6 or read_reply(raw) in ("no", "question") or declines(raw) or new_request(raw, keep=_CARD_TOPICS):
-            return False
-        if kind == "action":
-            return p["plan"]["action"] in ("temp_block", "block") and bool(block_preference(raw))
-        if kind == "block_type":
-            return bool(_PERMANENT.search(raw)) != bool(_TEMPORARY.search(raw))
-        if kind == "action_target":
-            return bool(re.search(r"(?<!\d)\d{4}(?!\d)", raw) or card_kind(raw)
-                        or ordinal(raw, len(p.get("cards") or [])) is not None
-                        or named_card(raw, self.auth.verified_customer(session_id)))
-        return False
-
-    def open_question(self, p: dict, customer: Customer | None) -> str:
-        """The open card question as the model reads it: what was asked and the choices, never a card's digits."""
-        kind = p.get("kind")
-        if kind == "action":
-            plan = p["plan"]
-            what = {"temp_block": "temporarily block", "block": "permanently block", "unblock": "unblock"}.get(
-                plan["action"], "change the settings of")
-            return f"shall I {what} your {_card_name(plan['kind'], plan.get('variant', ''))}?"
-        if kind == "block_type":
-            return "should I block the card temporarily or permanently?"
-        names = {(k, c.last4): _card_name(k, getattr(c, "variant", "") or "") for k, c in (card_actions._cards(customer) if customer else [])}
-        listed = "; ".join(f"option {i}: {names.get((c['card'], c['last4']), c['card'] + ' card')}"
-                           for i, c in enumerate(p.get("cards") or [], 1))
-        doing = {"block": "block", "unblock": "unblock"}.get((p.get("req") or {}).get("type"), "change")
-        return f"which card should I {doing}? {listed}"
-
-    def as_read(self, session_id: str, p: dict, how: str, args: dict, lang: str) -> Step:
-        """What code does with the model's reading of a reply: how = no | choose | yes | unfinished. It never executes."""
+    def as_read(self, session_id: str, p: dict, how: str, args: dict, lang: str, channel: str = "call") -> Step:
+        """What code does with the model's reading of a reply: how = no | choose | yes | unfinished."""
         p = {**p, "at": datetime.now().astimezone().isoformat()}
+        kind = p["kind"]
         if how == "unfinished":
             return Step([j("go_on", lang)], "clarify", pending=p)
         if how == "no":
             return self.declined(p, lang)
         customer = self.auth.verified_customer(session_id)
-        if customer is None:  # verification expired while waiting
+        if kind in OFFERS:
+            if how == "yes":
+                return self.accept(session_id, customer, p, lang, channel)
+        elif customer is None:  # verification expired while waiting
             return Step([j("cancelled", lang)], "cancelled", data={"reason": "verification expired"})
-        if how == "choose" and (req := self._chosen(p, args)):
+        elif how == "choose" and kind == "fraud_pick":
+            if step := self._payment_chosen(session_id, customer, p, args, lang):
+                return step
+        elif how == "choose" and (req := self._chosen(p, args)):
             return self.action(session_id, customer, req, lang, then=p.get("then") or None)
-        if p.get("asked_again"):  # asked twice and still not clear: a person, and the card stays as it is
-            plan = p.get("plan") or p.get("req") or {}
-            credit = "credit" in (plan.get("kind"), plan.get("card"))
-            return self.offer_transfer("credit_cards" if credit else "debit_cards", lang, "the caller's answer to a card question was not clear")
-        question = j("block_type_again", lang) if p["kind"] == "block_type" else f"{j('to_be_sure', lang)} {p['question']}"
-        return Step([question], "confirm" if p["kind"] == "action" else "clarify", pending={**p, "asked_again": True})
+        if p.get("asked_again"):  # asked twice and still not clear: a person, and nothing is changed
+            return self.offer_transfer(open_questions.team(p), lang, "the caller's answer to a question was not clear")
+        question = j("block_type_again", lang) if kind == "block_type" else f"{j('to_be_sure', lang)} {p['question']}"
+        return Step([question], "confirm" if kind == "action" or kind in OFFERS else "clarify", pending={**p, "asked_again": True})
 
     @staticmethod
     def _chosen(p: dict, args: dict) -> dict | None:
@@ -255,8 +141,8 @@ class Journeys:
         if plan and plan["action"] == "controls":
             return None  # another setting is a new request, not a choice
         new, cards = dict(old), p.get("cards") or []
-        n = args.get("option")
-        if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= len(cards):
+        n = _option(args)
+        if n and n <= len(cards):
             new |= {"card": cards[n - 1]["card"], "card_last4": cards[n - 1]["last4"]}
         elif args.get("card") in ("credit", "debit") and args["card"] != old.get("card"):
             new |= {"card": args["card"], "card_last4": ""}
@@ -264,10 +150,45 @@ class Journeys:
             new["block"] = args["block"]
         return new if new != old else None
 
+    def _payment_chosen(self, session_id: str, customer: Customer, p: dict, args: dict, lang: str) -> Step | None:
+        """Which payment they don't recognise: one of those read out, none of them, or another one they described."""
+        cands = [Candidate(**c) for c in p["cands"]]
+        n = _option(args)
+        if n == 0:
+            if p.get("asked_more"):
+                return self.offer_transfer("fraud", lang, "an unrecognised payment we could not find")
+            return Step([j("fraud_pick_more", lang)], "clarify",
+                        pending={**p, "asked_more": True, "question": j("fraud_pick_more", lang)})
+        if n and n <= len(cands):
+            return self._fraud_one(session_id, customer, cands[n - 1], p["req"], lang)
+        who, amount = str(args.get("who") or "").strip().lower(), args.get("amount")
+        amount = float(amount) if isinstance(amount, (int, float)) and not isinstance(amount, bool) else 0.0
+        if not (who or amount):
+            return None
+        hits = [c for c in cands if (not who or who in c.who.lower()) and (not amount or abs(c.amount - amount) <= max(amount * 0.02, 1))]
+        if len(hits) == 1:
+            return self._fraud_one(session_id, customer, hits[0], p["req"], lang)
+        return self.fraud(session_id, customer, {**p["req"], "opened": True}, PersonalQuery(topic="transactions", amount=amount, keyword=who), lang)
+
     def declined(self, p: dict, lang: str) -> Step:
         """The caller said no. After a lost card the risk is said once: it can still be used until it is blocked."""
-        lost = bool((p.get("then") or {}).get("lost"))
-        return Step([j("cancelled_lost" if lost else "cancelled", lang)], "cancelled", data={"declined": p["kind"]})
+        return Step([j("cancelled_lost" if open_questions.lost_card(p) else "cancelled", lang)], "cancelled", data={"declined": p["kind"]})
+
+    def accept(self, session_id: str, customer: Customer | None, p: dict, lang: str, channel: str) -> Step:
+        """The caller took up an offer: a complaint or request, the fraud team, a colleague, a callback."""
+        kind = p["kind"]
+        if kind == "ticket":
+            return self._raise(session_id, customer, p, lang)
+        if kind == "fraud_followup":
+            ticket = self._raise(session_id, customer, p, lang) if p.get("ticket") else None
+            step = self.start_handoff(session_id, customer, "fraud", p.get("reason", "suspected fraud"), lang, channel)
+            if ticket:
+                step.sentences = ticket.sentences[:1] + step.sentences
+                step.data["ticket"] = ticket.data.get("ticket")
+            return step
+        if kind == "handoff":
+            return self.start_handoff(session_id, customer, p["department"], p.get("reason", "caller asked"), lang, channel)
+        return self._lead(session_id, p, lang)
 
     # ───────── answers to a waiting question ─────────
 
@@ -275,7 +196,7 @@ class Journeys:
         """The caller's reply to a pending question. None = not an answer to it (carry on normally)."""
         reply = read_reply(raw)
         kind = p["kind"]
-        if reply == "yes" and kind in _OFFERS and new_request(raw, general=True):
+        if reply == "yes" and kind in _NEEDS_PLAIN_YES and new_request(raw, general=True):
             return None  # "Please block my debit card" is a new request, not a yes to "Shall I connect you?" (office A2, 22 Dec)
         if kind == "flow_ask":  # a question an authored journey asked (services/flows.py)
             return self.flow_reply(session_id, p, raw, lang, channel)
@@ -288,7 +209,7 @@ class Journeys:
                     return Step([text], "confirm", pending={**p, "plan": plan.to_dict(), "question": text,
                                                             "at": datetime.now().astimezone().isoformat()})
         if kind == "fraud_pick":  # the answer to "which one is it?": an ordinal or the amount, read in code
-            pick = _pick_candidate(raw, [Candidate(**c) for c in p["cands"]])
+            pick = pick_payment(raw, [Candidate(**c) for c in p["cands"]])
             customer = self.auth.verified_customer(session_id) if pick else None
             if pick and customer:
                 return self._fraud_one(session_id, customer, pick, p["req"], lang)
@@ -299,7 +220,7 @@ class Journeys:
                 return Step([j("fraud_pick_more", lang)], "clarify", pending={**p, "asked_more": True})
             return None
         if kind == "block_type":  # the answer to "temporarily, or permanently?", read in code
-            block = "permanent" if _PERMANENT.search(raw) else "temporary" if _TEMPORARY.search(raw) else ""
+            block = "permanent" if PERMANENT.search(raw) else "temporary" if TEMPORARY.search(raw) else ""
             digits = re.search(r"(?<!\d)(\d{4})(?!\d)", raw)
             card = card_kind(raw)
             req = p["req"] | ({"card_last4": digits.group(1)} if digits else {}) | ({"card": card} if card else {})
@@ -323,7 +244,7 @@ class Journeys:
             card = named[0] if named else card_kind(raw)
             if not digits and not named and len(raw.split()) >= _NEW_REQUEST_WORDS:
                 return None  # "...mujhe credit card pe loan chahiye": a new request; the question is dropped, it is understood
-            if (drops_it(raw) or plain_no(raw)) and not new_request(raw, keep=_CARD_TOPICS):  # "No", "No, leave it": dropped
+            if (drops_it(raw) or plain_no(raw)) and not new_request(raw, keep=CARD_TOPICS):  # "No", "No, leave it": dropped
                 return self.declined(p, lang)
             if is_goodbye(raw) and not digits and not named:  # "ok bye" is not a yes to "which card?"
                 return None
@@ -341,7 +262,7 @@ class Journeys:
             # done (conversation test C1, 22 Dec). Card words count here: "no, I just wanted the card charges" asks.
             if len(raw.split()) > 5 and new_request(raw, general=True):
                 return None
-            if kind == "action" and new_request(raw, keep=_CARD_TOPICS):  # "नहीं नहीं, मुझे loan चाहिए" (5 words)
+            if kind == "action" and new_request(raw, keep=CARD_TOPICS):  # "नहीं नहीं, मुझे loan चाहिए" (5 words)
                 return None
             return self.declined(p, lang)
         if reply == "question":
@@ -356,7 +277,7 @@ class Journeys:
             # A short question about something else ("What is my account balance?", "What's the FD rate?") is a new
             # request too, not a question about the offer (office A2, 21 Dec: the colleague offer was said again
             # instead of the balance). Card words and charges belong to a card confirmation ("will I get a new card?").
-            if new_request(raw, keep=_CARD_TOPICS if kind == "action" else (), general=True):
+            if new_request(raw, keep=CARD_TOPICS if kind == "action" else (), general=True):
                 return None
             if kind == "handoff":
                 dept = p["department"]
@@ -383,7 +304,7 @@ class Journeys:
                 dept = "credit_cards" if p["plan"].get("kind") == "credit" else "debit_cards"
                 return self.start_handoff(session_id, customer, dept, "asked for a person instead of confirming a card "
                                           "change (nothing was changed)", lang, channel)
-            if p.get("asked_again") or new_request(raw, keep=_CARD_TOPICS, general=True):
+            if p.get("asked_again") or new_request(raw, keep=CARD_TOPICS, general=True):
                 return None  # something else, or still not clear: understood as a normal turn
             return Step([p["question"]], "confirm", pending={**p, "asked_again": True,
                                                              "at": datetime.now().astimezone().isoformat()})
@@ -395,20 +316,7 @@ class Journeys:
                 return Step(done.sentences + then.sentences, then.outcome, route=then.route, data={**done.data, **then.data},
                             handoff=then.handoff)
             return done
-        if kind == "ticket":
-            return self._raise(session_id, customer, p, lang)
-        if kind == "fraud_followup":
-            ticket = self._raise(session_id, customer, p, lang) if p.get("ticket") else None
-            step = self.start_handoff(session_id, customer, "fraud", p.get("reason", "suspected fraud"), lang, channel)
-            if ticket:
-                step.sentences = ticket.sentences[:1] + step.sentences
-                step.data["ticket"] = ticket.data.get("ticket")
-            return step
-        if kind == "handoff":
-            return self.start_handoff(session_id, customer, p["department"], p.get("reason", "caller asked"), lang, channel)
-        if kind == "lead":
-            return self._lead(session_id, p, lang)
-        return None
+        return self.accept(session_id, customer, p, lang, channel) if kind in OFFERS else None
 
     # ───────── authored journeys (services/flows.py, ADR 0035) ─────────
 
@@ -816,18 +724,19 @@ class Journeys:
 
     # ───────── new customers ─────────
 
-    def lead_offer(self, lang: str, apply: bool = False) -> Step:
+    def lead_offer(self, lang: str, apply: bool = False, interest: str = "") -> Step:
         """A callback from the sales team: to open an account, or (apply=True) to apply for a card or a loan."""
-        return Step([j("lead_offer_apply" if apply else "lead_offer", lang)], "confirm", pending=pending("lead", lang))
+        return Step([j("lead_offer_apply" if apply else "lead_offer", lang)], "confirm", pending=pending("lead", lang, interest=interest))
 
     def _lead(self, session_id: str, p: dict, lang: str) -> Step:
         with self.audit.db.connection() as conn:
             row = conn.execute("SELECT caller_number, facts FROM sessions WHERE id = %s", (session_id,)).fetchone() or {}
         if not row.get("caller_number"):
             return Step([j("lead_no_number", lang)], "answered")
+        interest = p.get("interest") or (row.get("facts") or {}).get("product", "")
         ticket = self.desk.create_ticket(session_id=session_id, cif=None, kind="lead", category="lead", department="sales",
-                                         summary="New customer would like help opening an account",
-                                         detail={"interest": (row.get("facts") or {}).get("product", ""), "consent": "callback"},
+                                         summary=f"Caller would like a call about: {interest or 'opening an account'}",
+                                         detail={"interest": interest, "consent": "callback"},
                                          tat_days=1)
         self.audit.event(session_id, "ticket", id=ticket["id"], kind="lead", department="sales")
         return Step([j("lead_done", lang, date=day(ticket["due_by"], lang), ref=ticket["id"])], "ticket", data={"ticket": ticket})
