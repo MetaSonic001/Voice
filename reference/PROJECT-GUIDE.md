@@ -2592,6 +2592,7 @@ ADR 0006 (one call, departments as packages, the older engine removed), 0007 (re
 |---|---|---|
 | `agent/turn.py` | One turn, in any department | early passages, one streamed call, header → policy, capability, checks, memory, trace. It names no department |
 | `agent/protocol.py` | Read the model's header while it streams | `@dept`, `@lang`, `@do name {json}`, `@reply`, `@also`, `@covers`, then words |
+| `agent/limits.py` | A model that never stops cannot hold a caller | the time limit on one call, and the token estimate of a stopped reply |
 | `agent/policy.py` | Code decides, the model asks | `decide()`: answer / verify / run / refuse; `reroute()`: the fraud safety net and a capability's own redirect |
 | `agent/departments.py`, `agent/capabilities.py` | The two registries | `Department` (about, capabilities, team, `screen`), `Capability` (access, arguments, `run`, `redirect`, `intro`, `bank_down`) |
 | `agent/slots.py` | Bank figures never reach the model | `holdings()` builds slots and a value-free index; code fills the values in |

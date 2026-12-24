@@ -497,6 +497,8 @@ It is the only engine since 23 Dec 2026 (ADR 0006); the way to switch something 
 |---|---|---|
 | `AGENT_MODEL` | empty | the model for the agent's calls; empty = `ANSWER_MODEL` |
 | `AGENT_REASONING_EFFORT` | `low` | sent to models that take it (GPT-5.6 Luna) |
+| `AGENT_MAX_OUTPUT_TOKENS` | `1500` | the longest reply the model may write, thinking included (a normal one is 50-300). `0` = no limit |
+| `AGENT_LLM_MAX_S` | `15` | the longest one model call may take; after that, the whole sentences written so far are used. `0` = no limit |
 | `AGENT_SEARCH_WAIT_MS` | `350` | how long the turn waits for the early search before the call goes without passages (the model can then ask `kb_search`) |
 | `AGENT_CAPABILITY_TIMEOUT_S` | `4.0` | a capability (search, transactions) slower than this is said as "unavailable" |
 | `AGENT_DISABLED` | empty | comma list of capabilities (refused) or departments (their callers are offered a person) to switch off, e.g. `transactions` |

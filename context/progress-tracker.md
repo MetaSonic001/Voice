@@ -88,7 +88,27 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
 | First audio of the real answer (voice) | 3.6 s typical, 5.8 s slow | 12 Nov, the test LLM + Edge. Re-measure on Bedrock (`/bench`) |
 | Search on CPU | rerank 16 passages 13–37 s; one query embedding ~0.2 s | 20 Nov |
 
-## Latest change: 24 Dec (2), hidden names, ask-again and diagrams (`vaani` branch)
+## Latest change: 24 Dec (3), the slow demo call and runaway replies (`vaani` branch)
+
+- **Demo call 3fb137b3 was slow because the model wrote more, not because of Hindi.** First-word wait follows the tokens written, hidden
+  thinking included: median 0.70 s at 48 tokens (21 Dec), 1.36 s at 113 (24 Dec tests), 2.33 s at 207 (this call). An English turn
+  ("No no question.") also took 2.29 s: about 25 visible tokens, 178 billed. Bedrock was also somewhat slower that hour (not provable).
+- **Limits on one reply** (`agent/limits.py`, `protocol.MAX_LINES`): 1,500 tokens, 15 s, 12 header lines. D15 had written one line for 375 s.
+- **Fewer useless words:** the prompt asks for a header line only when it applies; `...` copied from the format is ignored; an "other
+  request" that comes from an earlier turn is not added again.
+- **Search:** "bataiye", "batao" and "बताइए" were read as a yes, so the early search was skipped and a second LLM call was needed.
+- **Verified callers:** the bank read (about 0.2 s) runs beside the PII check, not after it.
+- **Lost sentence** (`pipecat_agent/tts.py`): when Sarvam sends no audio for a sentence, it is said once more on a new connection.
+- **Wrong replies:** a card change before the code is asked as a card action (not `verify`); "home loan" after "which of yours?" means theirs;
+  the month behind a balance charge is told to the model; the Hinglish code sentence no longer says "use keypad".
+- **Tests:** a live turn over 10 s fails; the search test prints every question and says when the answer isn't in the knowledge base.
+- **Tried and taken out in review:** a check for "I'll connect you" by a list of phrases in three languages (hard-coded, would grow). The
+  prompt says it instead, and D10 fails if it is said.
+- **FD answers 7.25% and 8.10% in the tests are right** (website card of 16 Dec). They fail until the website is uploaded on `/kb`.
+- **Checked:** 963 offline tests pass (924 + 39 Pipecat). **Not measured:** speed and accuracy on Bedrock. The prompt changed, so the next
+  live run is paid. **Needs a brain restart.** Next: pending A13.
+
+## Earlier: 24 Dec (2), hidden names, ask-again and diagrams (`vaani` branch)
 
 - **Diagrams brought up to date** (01, 02, 06, 07, 08 in draw.io; 11, 12 and 17 in `diagrams.md`): the Vaani agent (one LLM call a turn),
   10 departments, reply checks, call records in S3, 26 tables and migrations 001-017. All eight pictures drawn and looked at.

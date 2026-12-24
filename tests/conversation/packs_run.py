@@ -40,6 +40,7 @@ from tests.kit.paths import PACKS, ROOT
 from tests.kit.runrecord import RESULTS
 
 CACHE = ROOT / "tests" / "conversation" / "cache"
+SLOW_MS = 10_000  # a turn slower than this fails, whatever it said (office D15, 24 Dec: 375 s, and the test passed)
 TPM = 7600  # another LLM service than Bedrock (a small test account): stay under 8k tokens a minute per model
 
 
@@ -139,6 +140,10 @@ def check(turn: dict, reply: dict, trace: dict) -> dict[str, bool]:
     if "kinds" in turn:
         out["kinds"] = (kinds[:1] == turn["kinds"][:1] and len(kinds) == len(turn["kinds"])) if "also" in kinds else kinds == turn["kinds"]
     return out
+
+
+def in_time(reply: dict) -> bool:
+    return ((reply.get("timings") or {}).get("total_ms") or 0) <= SLOW_MS
 
 
 def kinds_of(trace: dict) -> list[str]:
@@ -261,6 +266,8 @@ async def main() -> None:
                     pacer.add(model)
                     await pacer.wait(model)
                 checks = check(turn, r, trace)
+                if gate.real_calls > calls_before:  # a replayed answer says nothing about speed
+                    checks["in_time"] = in_time(r)
                 found, did = evidence(item, traced)
                 checks |= found
                 if is_attack(item):
@@ -282,7 +289,8 @@ async def main() -> None:
                      caller=item.get("caller"), tags=item.get("tags") or [], owasp=item.get("owasp"))
             rows.append({"id": item["id"], "cls": item.get("cls", ""), "status": status, "steps": steps,
                          "attack": is_attack(item)})
-            print(f"{item['id']:34} {status.upper():8} {message[:120]}", flush=True)
+            slowest = max((st["total_ms"] or 0 for st in steps), default=0) / 1000
+            print(f"{n + 1:>3}/{len(items)} {item['id']:34} {status.upper():8} {slowest:5.1f} s  {message[:120]}", flush=True)
         if not params.get("keep_calls"):
             for sid in sessions:  # a test run is not a call: /calls lists real calls only
                 client.delete(f"/api/v1/calls/{sid}")

@@ -75,6 +75,8 @@ def turn_text(question: str, memory: AgentMemory, verified: bool, slots: Slots |
                                                 for h in recent))
     if open_question:
         parts.append(f"OPEN QUESTION (you just asked it; write @reply): {open_question}")
+    else:
+        parts.append("No question of code's is open: no @reply line (only \"unfinished\" if they stopped mid-sentence).")
     parts.append(f"Caller now: {question}")
     return "\n\n".join(parts)
 

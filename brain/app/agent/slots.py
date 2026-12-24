@@ -74,6 +74,10 @@ _MONEY = ("balance", "available", "hold", "min_balance", "avg_balance", "amount"
           "emi", "sanctioned", "limit", "total_due", "minimum_due", "annual_fee", "last_payment", "bounce_charge")
 
 
+# The month matters: this month's balance may be fine and the charge still right (office D10, 24 Dec)
+_WHY_CHARGED = {"amb_shortfall": " (the average balance of the month BEFORE the charge date was below the minimum)"}
+
+
 def holdings(customer: Customer, today: date) -> Slots:
     """The verified caller's holdings: values for code, an index without values for the model."""
     s = Slots(values={"name": customer.name.split()[0] if customer.name else ""})
@@ -107,7 +111,8 @@ def holdings(customer: Customer, today: date) -> Slots:
             charged += 1
             s.values.update({f"chg.{charged}.amount": float(c.amount), f"chg.{charged}.date": c.date,
                              f"chg.{charged}.type": c.type})
-            s.index.append(f"chg.{charged}: charge on {k}, {c.type.replace('_', ' ')}, {'reversed' if c.reversed else 'not reversed'}")
+            s.index.append(f"chg.{charged}: charge on {k}, {c.type.replace('_', ' ')}{_WHY_CHARGED.get(c.type, '')}, "
+                           f"{'reversed' if c.reversed else 'not reversed'}")
     for i, f in enumerate(customer.fds, 1):
         k = f"fd.{i}"
         s.values.update({f"{k}.last4": f.last4, f"{k}.amount": float(f.principal), f"{k}.rate": f.rate,

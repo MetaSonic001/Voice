@@ -11,7 +11,7 @@ logs record the masked words, never these.
 import asyncio
 import re
 
-from app.services.confirm import read_reply
+from app.services.confirm import plain_no, read_reply
 
 MIN_WORDS = 3
 _DIGITS_ONLY = re.compile(r"^[\d\s]+$")
@@ -23,7 +23,9 @@ def worth_searching(text: str) -> bool:
     words = text.split()
     if len(words) < MIN_WORDS or _DIGITS_ONLY.match(text):
         return False
-    return read_reply(text) not in ("yes", "no")
+    # Only a reply with nothing else in it: "batao" and "बताइए" are also "tell me", so "home loan ke baare mein bataiye"
+    # was taken for a yes, never searched, and cost a second LLM call (call 3fb137b3, 3.5 s)
+    return not (read_reply(text, strict=True) == "yes" or plain_no(text))
 
 
 _OWN_DATA = re.compile(r"\b(my|mera|meri|mere|apna|apne)\b.{0,30}\b(balance|transactions?|statement|passbook|"

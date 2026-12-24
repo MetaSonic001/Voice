@@ -151,9 +151,8 @@ register(Capability(
 
 register(Capability(
     name="verify", access="public",
-    what="Start the security check (a code on the keypad) before any of the caller's own data or any change to "
-         "their cards. Use it when they ask about their own accounts, deposits, loans, cards or transactions, or ask "
-         "for a card change, and are not verified yet.",
+    what="Start the security check (a code on the keypad) when they ask about their own accounts, deposits, loans, "
+         "cards or transactions and are not verified yet. Not for an action: name the action itself, code runs the check.",
     args="{}", run=_verify_not_run))
 
 # Not in the capability list: the model is told of these only when a journey is live (services/runtime.for_prompt)

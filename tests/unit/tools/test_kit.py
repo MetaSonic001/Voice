@@ -145,3 +145,17 @@ def test_every_conversation_pack_can_be_chosen_and_loads():
     assert packs <= set(choices) and yaml.safe_load(suites)
     for name in packs:
         assert all(turn.get("say") and turn.get("outcome") for item in load_pack(name, []) for turn in item["turns"]), name
+
+
+def test_a_very_slow_reply_fails_its_test():
+    from tests.conversation.packs_run import SLOW_MS, in_time
+
+    assert in_time({"timings": {"total_ms": 2300}}) and in_time({})
+    assert not in_time({"timings": {"total_ms": SLOW_MS + 1}})
+
+
+def test_the_search_test_prints_a_line_a_person_can_read():
+    from tests.conversation.retrieval import line
+
+    assert line(3, 40, "en-fd-min", True, 1, 104.4, "") == "  3/40 en-fd-min                    PASSED  rank 1       104 ms"
+    assert "FAILED  not found" in line(4, 40, "x", False, None, 90, "not in the knowledge base: no document holds 8.10%")

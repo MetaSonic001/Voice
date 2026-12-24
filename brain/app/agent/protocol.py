@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 _LANGS = {"en", "hi", "hinglish"}
 REPLIES = ("yes", "no", "choose", "other", "unfinished")
 MAX_ALSO = 3
+MAX_LINES = 12  # every kind of header line once, and MAX_ALSO: more than this is a model repeating itself
 
 
 @dataclass
@@ -54,10 +55,12 @@ class OutputReader:
         self._buf = ""
         self._h = Header()  # filled line by line
         self.header: Header | None = None  # set once the header is complete
+        self.lines = 0
+        self.runaway = False  # past MAX_LINES: the header closed as it stood and the rest of the stream is not read
 
     def feed(self, delta: str) -> list[tuple[str, object]]:
         if self.header is not None:
-            return [("text", delta)] if delta else []
+            return [("text", delta)] if delta and not self.runaway else []
         self._buf += delta
         out: list[tuple[str, object]] = []
         while self.header is None:
@@ -68,6 +71,10 @@ class OutputReader:
                 return self._finish_header(stripped)
             if "\n" not in stripped:
                 return out  # a header line still arriving
+            if self.lines >= MAX_LINES:  # office D15, 24 Dec: the same @also line again and again, for 375 s
+                self.runaway = True
+                return self._finish_header("")
+            self.lines += 1
             line, rest = stripped.split("\n", 1)
             after = self._read_line(line.strip())
             self._buf = f"{after}\n{rest}" if after else rest

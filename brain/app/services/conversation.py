@@ -49,7 +49,7 @@ from app.services.store import TraceStore
 from app.services.turns import Reply, TurnEvent
 
 logger = logging.getLogger(__name__)
-PROMPT_VERSION = "2026-12-23.1"  # recorded on every turn; each turn also keeps its system message's fingerprint
+PROMPT_VERSION = "2026-12-24.1"  # recorded on every turn; each turn also keeps its system message's fingerprint
 
 TEMPLATES = Table("core")  # fixed sentences: brain/content/catalog.json, "core.*"
 AUTH_TEMPLATE = {"otp_sent": "otp_sent", "need_mobile": "need_mobile", "not_registered": "not_registered",
@@ -213,16 +213,19 @@ class Conversation:
             loaded = asyncio.to_thread(lambda: (
                 self.traces.history(session_id, self.s.history_turns), self.traces.pending(session_id),
                 self.states.load(session_id))) if session_id else _ready(([], None, state))
+            # The verified caller's details are read at the same time, not after. Never for "thanks" or "umm": nothing is
+            # read that the turn doesn't need. All three finish before anything is decided or changed.
+            caller = self.agent.read_caller(session_id) if not policy.answered_in_code(raw) else _ready(None)
             # The request that waited for the keypad code was masked when it was asked. Masking the masked words again turned
             # [NAME_1] into [ADDRESS_1] (office D6, 24 Dec).
             masked_before = str(timings.get("input", "")).startswith("after_verification")
             if self.masker and not masked_before:  # the PII model runs while the call's history loads, so it adds only what it takes beyond that
                 t = time.perf_counter()
-                question, (history, waiting, state) = await asyncio.gather(
-                    premasked or asyncio.to_thread(self.masker.mask, raw, timings.get("input") == "speech"), loaded)
+                question, (history, waiting, state), caller = await asyncio.gather(
+                    premasked or asyncio.to_thread(self.masker.mask, raw, timings.get("input") == "speech"), loaded, caller)
                 timings["pii_ms"] = _ms(t)
             else:
-                history, waiting, state = await loaded
+                (history, waiting, state), caller = await asyncio.gather(loaded, caller)
             if self.releases and session_id:
                 again = await asyncio.to_thread(self.releases.restore, session_id, state.release)
                 if again is not None:
@@ -301,7 +304,7 @@ class Conversation:
             else:
                 cut_off = await asyncio.to_thread(self._cut_off, session_id, question) if session_id else []
                 async for event in self._new_request(TurnInput(tid, session_id, raw if asked is question else asked, asked,
-                                                               history, state, timings, data, early, left, cut_off)):
+                                                               history, state, timings, data, early, left, cut_off, caller)):
                     if event.kind == "understood":
                         lang, intent = event.language, event.intent
                     if event.kind == "done":

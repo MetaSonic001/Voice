@@ -86,7 +86,9 @@ def sarvam_vad_tuning(s: Settings) -> dict:
 def make_tts(s: Settings, language: str = "hi"):
     from pipecat.services.sarvam.tts import SarvamTTSService
 
-    return SarvamTTSService(api_key=s.sarvam_api_key.get_secret_value(), sample_rate=s.audio_rate,
+    from pipecat_agent.tts import SteadySarvamTTS
+
+    return SteadySarvamTTS(api_key=s.sarvam_api_key.get_secret_value(), sample_rate=s.audio_rate,
                             settings=SarvamTTSService.Settings(model=s.sarvam_tts_model, voice=_speaker(s, language),
                                                                language=TTS_LANG.get(language, Language.EN_IN),
                                                                pace=s.sarvam_pace))

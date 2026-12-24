@@ -49,6 +49,10 @@ class Settings(BaseSettings):
     # How long the model thinks before it answers: none | low | medium | high (GPT-5.6 Luna on Bedrock also xhigh, max; its
     # own default is medium). "low" is what every eval so far ran with. "" = send nothing (the model's default).
     agent_reasoning_effort: str = "low"
+    # Limits on one agent call, so a model that never stops cannot hold a caller (office D15, 24 Dec: 375 s). A normal
+    # reply is 50-300 tokens, thinking included, in 1-7 s. At a limit, what was written so far is used. 0 = no limit
+    agent_max_output_tokens: int = 1500
+    agent_llm_max_s: float = 15.0
     # How long the call waits for the early search before it starts without passages (it can still ask for a search).
     agent_search_wait_ms: int = 350
     agent_capability_timeout_s: float = 4.0  # a capability slower than this: an honest "could not get that" (D12)

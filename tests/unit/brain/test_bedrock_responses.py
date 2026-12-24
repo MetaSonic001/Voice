@@ -64,9 +64,11 @@ def test_the_system_message_carries_the_cache_breakpoint_and_nothing_is_stored()
 
 
 def test_events_become_text_and_usage_with_the_cache_split_out():
-    events = list(responses_events(REPLY.decode().splitlines()))
+    accepted, *events = responses_events(REPLY.decode().splitlines())
+    assert "messageStart" in accepted  # Bedrock has the request: not a sign that the model is writing
     assert [e["contentBlockDelta"]["delta"]["text"] for e in events[:2]] == ["The rate ", "is 7.60%."]
-    assert events[2]["metadata"]["usage"] == {"inputTokens": 328, "outputTokens": 20, "cacheReadInputTokens": 3072,
+    assert events[2]["metadata"]["usage"] == {"inputTokens": 328, "outputTokens": 20, "reasoningTokens": None,
+                                              "cacheReadInputTokens": 3072,
                                               "cacheWriteInputTokens": 0}
 
 
@@ -152,3 +154,14 @@ def test_a_refused_summary_is_dropped_not_the_route():
     text, meta = asyncio.run(_read(model))
     assert text == "The rate is 7.60%." and meta["api"] == "responses" and model.stream_api == "responses"
     assert model.reasoning_summary == "" and len(bodies) == 2
+
+
+def test_a_reply_cut_at_the_length_limit_keeps_its_words_and_its_cost():
+    """`response.incomplete` was skipped, so a cut reply counted as free (office D15, 24 Dec)."""
+    cut = sse({"type": "response.created", "response": {}}, {"type": "response.output_text.delta", "delta": "Half"},
+              {"type": "response.incomplete", "response": {"usage": {
+                  "input_tokens": 3400, "output_tokens": 1500, "output_tokens_details": {"reasoning_tokens": 150}}}})
+    text, meta = asyncio.run(_read(llm(lambda r: httpx.Response(200, content=cut))))
+    assert text == "Half" and meta["stopped"] == "length"
+    assert (meta["completion_tokens"], meta["reasoning_tokens"], meta["prompt_tokens"]) == (1500, 150, 3400)
+    assert meta["accepted_ms"] <= meta["ttft_ms"]

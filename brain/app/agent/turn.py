@@ -33,6 +33,7 @@ from app.agent import departments, policy, prompt
 from app.agent.capabilities import REGISTRY, Capability, Context, Result
 from app.agent.checks import Checker, is_bridge
 from app.agent.hidden import HiddenWords
+from app.agent.limits import estimate_usage, within
 from app.agent.memory import AgentMemory, Task
 from app.agent.protocol import Header, OutputReader
 from app.agent.search import EarlySearch, about_own_data, worth_searching
@@ -84,6 +85,7 @@ class TurnInput:
     early: EarlySearch | None = None
     left: dict | None = None  # the open question these words reply to or leave, if any
     cut_off: list[str] = field(default_factory=list)  # masked questions the caller talked over before any answer
+    caller: tuple | None = None  # (verified customer or None, bank error or None), when it was read beside the PII check
 
     @property
     def after_code(self) -> bool:
@@ -128,8 +130,17 @@ class Agent:
         check on /journeys). One LLM call."""
         msgs = prompt.messages(question, AgentMemory(), False, None, [], [], policy.enabled(self.s))
         reader, meta = OutputReader(), {}
-        async for delta in self.llm.stream(self.model, msgs, meta, effort=self.s.agent_reasoning_effort or None):
-            reader.feed(delta)
+        stream = self.llm.stream(self.model, msgs, meta, max_tokens=self.s.agent_max_output_tokens or None,
+                                 effort=self.s.agent_reasoning_effort or None)
+        try:
+            async for delta in within(stream, self.s.agent_llm_max_s):
+                reader.feed(delta)
+                if reader.runaway:
+                    break
+        except TimeoutError as e:
+            raise LLMError("the model did not finish in time") from e
+        finally:
+            await stream.aclose()
         reader.flush()
         policy.reroute(reader.header, question, self.s)
         return reader.header
@@ -140,12 +151,8 @@ class Agent:
         self.hidden.add(t.session_id, t.raw, t.question)
         t.cut_off = list(dict.fromkeys([*mem.cut_off, *t.cut_off]))[-2:]
         before = mem.stack()
-        customer = bank_error = None
-        if self.auth and t.session_id:
-            try:
-                customer = await asyncio.to_thread(self.auth.verified_customer, t.session_id)
-            except BankError as e:  # a product question is still answered; what needs the bank says so (`_verify`)
-                bank_error = e
+        # a bank error: a product question is still answered; what needs the bank says so (`_verify`)
+        customer, bank_error = t.caller if t.caller is not None else await self.read_caller(t.session_id)
         verified = customer is not None
         slots = holdings(customer, self.s.demo_today) if verified else Slots()
         passages = await self._early_passages(t)
@@ -157,7 +164,7 @@ class Agent:
         run.listed = agenda.open_items(t.state)[:4]
         msgs = prompt.messages(t.question, mem, verified, slots if verified else None, passages, t.history,
                                policy.enabled(self.s), asked,
-                               [agenda.label(i, "en") for i in run.listed], t.cut_off)
+                               [i["label"] or i["quote"][:80] for i in run.listed], t.cut_off)
         msgs[-1]["content"] += prompt.language_line(clear_language(t.question, run.lang))
         run.tasks_before = before
         waited = mem.take_waiting() if verified else None
@@ -176,6 +183,16 @@ class Agent:
             run.data["refused_because"] = decision.reason
         async for event in run.finish():
             yield event
+
+    async def read_caller(self, session_id: str | None) -> tuple:
+        """(the verified caller or None, the bank's error or None). About 0.2 s of bank calls when verified, so
+        conversation.py runs it beside the PII check, not after it."""
+        if not (self.auth and session_id):
+            return None, None
+        try:
+            return await asyncio.to_thread(self.auth.verified_customer, session_id), None
+        except BankError as e:
+            return None, e
 
     @staticmethod
     def _park(t: TurnInput, mem: AgentMemory) -> None:
@@ -358,8 +375,8 @@ class _Run:
 
     def _broken_request(self) -> str:
         """What to tell the model about a request line code couldn't read, or "" when there is nothing to put right."""
-        if self.decision.action != "refuse" or self.spoken:
-            return ""
+        if self.decision.action != "refuse" or self.spoken or self.calls[-1]["usage"].get("stopped"):
+            return ""  # stopped at a limit: the caller has waited long enough, no second try
         if self.open is not None and self.header.reply == "no":
             return ""  # their "no" is already noted: it is not read a second time
         name = self.header.capability
@@ -438,17 +455,27 @@ class _Run:
 
     async def _stream(self, msgs, meta, first: bool, verified: bool) -> AsyncIterator[TurnEvent]:
         reader, splitter = OutputReader(), SentenceSplitter()
-        stream = self.agent.llm.stream(self.agent.model, msgs, meta, effort=self.s.agent_reasoning_effort or None)
+        stream = self.agent.llm.stream(self.agent.model, msgs, meta, max_tokens=self.s.agent_max_output_tokens or None,
+                                       effort=self.s.agent_reasoning_effort or None)
+        pieces = within(stream, self.s.agent_llm_max_s)
         speak = True
         raw: list[str] = []  # what the model wrote, header lines included, for the record
         try:
-            async for delta in stream:
-                raw.append(delta)
-                for kind, value in reader.feed(delta):
-                    for event in self._read(kind, value, first, verified, splitter):
-                        if event.kind == "understood":
-                            speak = self.decision.action in ("answer", "run")
-                        yield event
+            try:
+                async for delta in pieces:
+                    raw.append(delta)
+                    for kind, value in reader.feed(delta):
+                        for event in self._read(kind, value, first, verified, splitter):
+                            if event.kind == "understood":
+                                speak = self.decision.action in ("answer", "run")
+                            yield event
+                    if reader.runaway:
+                        meta["stopped"] = "repeating"
+                        break
+            except TimeoutError as e:
+                meta["stopped"] = "time"
+                if not raw:
+                    raise LLMError(f"the model wrote nothing in {self.s.agent_llm_max_s:g} s") from e
             for kind, value in reader.flush():
                 for event in self._read(kind, value, first, verified, splitter):
                     if event.kind == "understood":
@@ -456,13 +483,19 @@ class _Run:
                     yield event
             if speak and not self.mute:
                 for sentence in splitter.flush():
+                    if meta.get("stopped") and not sentence.rstrip().endswith((".", "?", "!", "।")):
+                        continue  # cut in the middle of a sentence: half a sentence is not said
                     event = self._say(sentence)
                     if event:
                         for before in self._say_refused():
                             yield before
                         yield event
         finally:
+            await pieces.aclose()
             await stream.aclose()
+            if meta.get("stopped"):
+                estimate_usage(meta, msgs, "".join(raw))  # a stopped reply never reports its tokens: they are billed
+                logger.warning("agent reply stopped at a limit", extra={"data": {"why": meta["stopped"], "written": len("".join(raw))}})
             self._record(msgs, "".join(raw), meta, first)
 
     def _record(self, msgs: list[dict], output: str, meta: dict, first: bool) -> None:
@@ -585,20 +618,28 @@ class _Run:
             if 1 <= n <= len(self.listed):
                 self.listed[n - 1]["status"] = "done"
         known = {_plain(i.get("quote") or "") for i in self.t.state.agenda} | {_plain(self.t.question)}
-        extra = []
+        now = " ".join([self.t.question, *self.t.cut_off])
+        earlier = [h.get("question") or "" for h in self.t.history]
+        earlier += [f"{i.get('label') or ''} {i.get('quote') or ''}" for i in self.t.state.agenda]
+        extra, ignored = [], []
         for a in self.header.also:
             if a["problem"] == "unrecognised_debit":
                 agenda.add(self.t.state, [], unrecognised_debit=True)
                 continue
-            if not a["ask"].strip() or _plain(a["ask"]) in known:
-                continue
+            if not _plain(a["ask"]) or _plain(a["ask"]) in known:
+                continue  # nothing in it ("...": the format line copied, call 3fb137b3), or known already
             if _same_request(a["ask"], self.t.question):
                 continue  # the question being answered now, said another way (office D4, 23 Dec)
+            if _from_earlier(a["ask"], now, earlier):
+                ignored.append(a["label"] or a["ask"][:60])  # not asked now: an earlier request the model listed again
+                continue
             known.add(_plain(a["ask"]))
-            label = a["label"] if "{" not in a["label"] and len(a["label"].split()) <= 8 else ""
+            label = a["label"] if _plain(a["label"]) and "{" not in a["label"] and len(a["label"].split()) <= 8 else ""
             extra.append({"label": (self._checker().sentence(label) or "").rstrip(".?।") if label else "", "quote": a["ask"]})
         if extra:
             agenda.add(self.t.state, extra)
+        if ignored:
+            self.data["also_ignored"] = ignored
         if self.header.also:
             self.data["also_asked"] = [a["label"] or a["problem"] for a in self.header.also]
 
@@ -690,6 +731,12 @@ class _Run:
             outcome, reason = ("confirm" if len(answered) > 1 else "refused"), self.decision.reason
         elif step is not None and answered:  # code's lines were said; the question they end with is pending
             outcome, reason = step.outcome, None
+        elif (not answered and self.header.reply in ("yes", "no", "choose") and self.open is None
+              and not (self.header.cannot or self.checker.dropped or self.data.get("refused_because"))):
+            # "No, no question." with nothing open: the model rightly had no words. Not a refusal
+            text = phrase("journey.go_on", self.lang)
+            yield TurnEvent("sentence", self.lang, intent, text, speech_text(text, self.lang))
+            answered, outcome, reason = [text], "clarify", None
         elif not answered or bridge_only or self.decision.action == "refuse":
             reason = (self.data.get("refused_because")
                       or (self.decision.reason if self.decision.action == "refuse" else "") or ("checks" if self.checker.dropped else "no_answer"))
@@ -805,9 +852,12 @@ class _Run:
             rows.append(("passages", "; ".join(f"[{i}] {h2.section_path[-50:]}" for i, h2 in enumerate(self.passages, 1))))
         for c in self.calls:
             u = c["usage"]
-            rows.append((f"llm {c['call']}", f"{u.get('api', '-')} . first token {u.get('ttft_ms')} ms . in "
+            thinking = f" (thinking {u['reasoning_tokens']})" if u.get("reasoning_tokens") is not None else ""
+            rows.append((f"llm {c['call']}", f"{u.get('api', '-')} . first token {u.get('ttft_ms')} ms"
+                         f"{' (accepted ' + str(u['accepted_ms']) + ' ms)' if u.get('accepted_ms') is not None else ''} . in "
                          f"{u.get('prompt_tokens')} (cached {u.get('cache_read_tokens', 0)}) . out "
-                         f"{u.get('completion_tokens')}{' . hedged' if u.get('hedged') else ''} . system {c['system_sha']}"))
+                         f"{u.get('completion_tokens')}{thinking}{' . hedged' if u.get('hedged') else ''}"
+                         f"{' . STOPPED: ' + u['stopped'] if u.get('stopped') else ''} . system {c['system_sha']}"))
             if c.get("reasoning"):
                 rows.append((f"reasoning {c['call']}", " ".join(c["reasoning"].split())[: 2000 if mode == "full" else 400]))
             if mode == "full":
@@ -818,6 +868,8 @@ class _Run:
             rows.append(("asked again", self.data["asked_again"]))
         if self.checker.dropped:  # sentences the caller never heard, and why (office D10, 23 Dec: the log couldn't say)
             rows.append(("held back", json.dumps(self.checker.dropped, ensure_ascii=False)[:400]))
+        if self.data.get("also_ignored"):
+            rows.append(("not asked now", "; ".join(self.data["also_ignored"])))
         if self.data.get("refused_because"):
             rows.append(("refused", self.data["refused_because"]))
         private = self.customer is not None or any(self.data.get(k) for k in ("contains_customer_data", "journey", "vaani_resumed"))
@@ -832,6 +884,18 @@ def _same_request(ask: str, question: str) -> bool:
     """The "other" request is the caller's whole question again: nearly every word of the question is in it."""
     asked, said = set(_plain(ask).split()), set(_plain(question).split())
     return len(said) >= 3 and len(said & asked) >= 0.8 * len(said)
+
+
+def _from_earlier(ask: str, now: str, earlier: list[str]) -> bool:
+    """The "other" request was not made in these words but in an earlier turn (call 3fb137b3: "FD rate" listed again on
+    four turns about loans and cards). Compared, not looked up: words the caller has never said at all (a translation)
+    are kept, and so is a request with half its words in this turn."""
+    words = set(_plain(ask).split())
+
+    def share(text: str) -> float:
+        return len(words & set(_plain(text).split())) / len(words)
+
+    return share(now) < 0.5 and max(map(share, earlier), default=0.0) > share(now)
 
 
 def _resume_line(task: Task, lang: str) -> str:
@@ -866,7 +930,8 @@ def _stack_line(stack: list[dict]) -> str:
 
 def _usage(meta: dict) -> dict:
     return {k: meta.get(k) for k in ("model", "api", "ttft_ms", "latency_ms", "prompt_tokens", "cache_read_tokens",
-                                      "cache_write_tokens", "completion_tokens", "hedged", "hedge_winner")
+                                      "cache_write_tokens", "completion_tokens", "reasoning_tokens", "accepted_ms", "hedged", "hedge_winner",
+                                      "stopped", "usage_estimated")
             if meta.get(k) is not None}
 
 

@@ -15,6 +15,9 @@ What is left, in three lists. Tick items here and log them in `progress-tracker.
 | A6 | Live voice checks: a pause mid-sentence, a stop word while the agent speaks, the opener | Fixed in code, not heard live |
 | A7 | Known bug: an English turn answered in Hinglish after a Hindi turn | Fixed in code 23 Nov (`reply_language`); confirm live |
 | A11 | On Bedrock: pack `departments` (cap 55), then `topics` (cap 40), `replies` (cap 45), `smoke` (cap 60); the free speed check; four live calls | The prompt, the knowledge base and the engine changed (ADR 0003, 0007); **not measured on the real model or live** |
+| A13 | Compare `AGENT_REASONING_EFFORT` `low` and `none` on the `departments` pack, live, once each | Most of the wait for the first word is the model thinking (call 3fb137b3). `none` is faster; whether it stays as accurate is **not measured** |
+| A14 | Decide on hedging (`LLM_HEDGE_AFTER_MS`) after A13 | In the demo call it sent a second copy on 7 of 8 turns and won once: cost, almost no gain |
+| A15 | Background speech taken as the caller while the agent is silent (-41 to -58 dBFS; the caller -20 to -30) | A loudness limit could also drop a quiet caller: needs real recordings first |
 | A12 | A new website crawl whenever AU changes rates: drop the ZIP or folder on `/kb` (changed pages become new versions) | Rates on the site changed on 16 Dec; ours are from the crawl of 23 Dec |
 | A8 | Open product questions | Tracker, "Open questions" |
 | A9 | Verify live hot reload in Docker when permitted | Linux production UI compilation and TypeScript now pass with the AU certificate. Isolated live-reload check was declined. |

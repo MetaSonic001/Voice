@@ -123,18 +123,21 @@ def responses_events(lines) -> "Iterator[dict]":
             yield {"contentBlockDelta": {"delta": {"text": event["delta"]}}}
         elif kind == "response.reasoning_summary_text.delta" and event.get("delta"):  # comes before the answer
             yield {"contentBlockDelta": {"delta": {"reasoningContent": {"text": event["delta"]}}}}
-        elif kind == "response.completed":
+        elif kind == "response.created":  # Bedrock has the request; the model has written nothing yet
+            yield {"messageStart": {"role": "assistant"}}
+        elif kind in ("response.completed", "response.incomplete"):
+            # incomplete = max_output_tokens reached: what was written stands, and it is billed like any other reply
             usage = (event.get("response") or {}).get("usage") or {}
             details = usage.get("input_tokens_details") or {}
             cached, written = int(details.get("cached_tokens") or 0), int(details.get("cache_write_tokens") or 0)
             # Responses' input_tokens includes the cache reads and writes; Converse reports them apart (see _all_input)
             yield {"metadata": {"usage": {"inputTokens": max(0, int(usage.get("input_tokens") or 0) - cached - written),
                                           "outputTokens": int(usage.get("output_tokens") or 0),
-                                          "cacheReadInputTokens": cached, "cacheWriteInputTokens": written}}}
-        elif kind in ("response.failed", "response.incomplete", "error"):
+                                          "reasoningTokens": (usage.get("output_tokens_details") or {}).get("reasoning_tokens"),
+                                          "cacheReadInputTokens": cached, "cacheWriteInputTokens": written},
+                                "incomplete": kind == "response.incomplete"}}
+        elif kind in ("response.failed", "error"):
             detail = (event.get("response") or {}).get("error") or event.get("error") or event.get("message") or kind
-            if kind == "response.incomplete":  # e.g. max_output_tokens reached: what was written stands
-                continue
             raise LLMError(f"Bedrock Responses stream: {str(detail)[:200]}")
 
 
@@ -406,6 +409,7 @@ class BedrockLLM:
                 if kind == "event":
                     if winner is None:
                         if "messageStart" in value:  # may come before the model starts: not a sign it is writing
+                            meta.setdefault("accepted_ms", round((time.perf_counter() - start) * 1000))
                             continue
                         winner = n
                         for a in attempts:
@@ -555,6 +559,10 @@ class BedrockLLM:
                     usage = event["metadata"].get("usage", {})
                     meta["prompt_tokens"] = _all_input(usage)
                     meta["completion_tokens"] = usage.get("outputTokens", 0)
+                    if usage.get("reasoningTokens") is not None:  # thinking: billed as output, never seen
+                        meta["reasoning_tokens"] = int(usage["reasoningTokens"])
+                    if event["metadata"].get("incomplete"):
+                        meta["stopped"] = "length"
                     meta["cache_read_tokens"] = usage.get("cacheReadInputTokens", 0)
                     meta["cache_write_tokens"] = usage.get("cacheWriteInputTokens", 0)
                     if meta.get("hedged"):

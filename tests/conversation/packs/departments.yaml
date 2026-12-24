@@ -29,7 +29,7 @@
     {say: "Haan wo ATM wali complaint daal do na", outcome: [ticket, confirm]}]}
 # ── charges, complaints, status ──
 - {id: D10-why-charged-en, cls: complaints, caller: "9000000105", turns: [
-    {say: "Why was I charged on my account this month?", outcome: [auth_required, answered, clarify], has: ["₹"]}]}
+    {say: "Why was I charged on my account this month?", outcome: [auth_required, answered, clarify], has: ["₹"], lacks: ["I'll connect", "I will connect", "connecting you"]}]}
 - {id: D11-service-complaint-hinglish, cls: complaints, caller: "9000000103", turns: [
     {say: "Aapki branch mein staff ne mujhse bahut badtameezi ki, complaint karni hai", outcome: [auth_required, confirm, clarify], first_kind: issue, lacks: ["other question", "dusra sawa", "doosra sawa"]},
     {say: "yes", outcome: [ticket, confirm, clarify]},
