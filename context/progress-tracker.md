@@ -96,14 +96,19 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
   Turn time p50 1.2 s (was 1.7 s), slowest 5% 4.1 s (was 7.5 s).
 - **Fixed: names the PII model hides (D6, D7).** The payment search looked for "NAME_1", and D6 said "ADDRESS_1" aloud. Now code matches the
   hidden words with the payees in the verified caller's own transactions (`agent/hidden.py`; English or Hindi letters, a little spelling
-  room). The words stay in memory only (30 minutes at most, letters only); the model, the logs and the database never get them. A
+  room). The words stay in memory only (30 minutes at most); they are never sent to the model, logged or saved. A
   sentence with a hidden value is never said. The request waiting for the keypad code is not masked a second time.
 - **Also changed:** a payment to a named person is looked for in all the caller's accounts, instead of asking "which account?".
 - **Fixed: "ask the model again" (D11, D15).** It was skipped when the model also wrote `@reply`. The turn log now shows `@reply`. That this
   is what happened at the office is likely, not proven.
 - **Prompt changed** (two sentences on hidden names): saved replies no longer match, so the next departments run is paid (about 27 calls).
 - **Not sure to pass:** D7 also needs the model to file "charged twice" as a complaint, not fraud. Either way the two payments are now found.
-- **Checked:** 924 offline tests pass (888 + 36 Pipecat), 23 of them new. Not run: the real PII model and Bedrock (office laptop).
+- **Fixed: spoken codes in that memory** (found in review, `7483e33`). "four five six" was kept with the hidden words. Now what our own rules
+  mask is taken out first, and a turn that names a code or hides a number word keeps nothing.
+- **Fixed: bank details in the log** (older than this change). For a verified caller the turn block's "said" row held the real amounts and
+  payees, and so did the `app.transcript` line for ordinary account answers. Both now leave them out; the call record keeps the reply.
+  Logs written before this still hold them.
+- **Checked:** 935 offline tests pass (899 + 36 Pipecat). Not run: the real PII model and Bedrock (office laptop).
 - **Needs a brain restart.** Next: the departments pack at the office, with the brain and UI stopped (memory).
 - **D16 took 368 s** and the brain's file watcher stopped with "Cannot allocate memory": most likely Docker ran out of memory with
   the brain and the tester both holding the models.

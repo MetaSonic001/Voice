@@ -45,7 +45,7 @@ What is left, in three lists. Tick items here and log them in `progress-tracker.
 | C8 | A GPU for the reranker (GPU node or `SEARCH_PROVIDER=http`), if UAT answers need it | `RERANK=auto` turns it on; no code change |
 | C9 | Red-team programme, WAF, VAPT, incident/continuity drills, AU's approved wording | Code card/KB stop switches added; no claim of independent security approval. Guardrails and security: red-team set, kill switches, WAF, VAPT, CERT-In runbook, AU's approved wording | PROJECT-GUIDE §26 |
 | C10 | Multi-AZ RDS, two nodes in two zones, private endpoints; load test; cost sheet for production volumes | AU's volumes first |
-| C11 | AU privacy and governance approval, then enforce approved retention/deletion across all stores/backups | Regex is not universal anonymisation; encrypted audio and linked audit remain personal data. FREE-AI mapping in `docs/security-uat-review-2026-11-25.md`. |
+| C11 | AU privacy and governance approval, then enforce approved retention/deletion across all stores/backups | Regex is not universal anonymisation; encrypted audio and linked audit remain personal data. FREE-AI mapping in `docs/rbi-compliance-check.md`. |
 | C12 | Real adapter durable idempotency/reconciliation, including crashes and interruption near writes | Consuming one confirmation prevents duplicate dispatch, but cannot atomically commit an external bank write with our database. |
 
 ## Not planned (on purpose)

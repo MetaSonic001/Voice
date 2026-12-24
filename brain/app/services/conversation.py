@@ -508,7 +508,9 @@ class Conversation:
         trace["data"].setdefault("phrases", tracked())
         digest = self.traces.save(trace)
         fields = (trace["data"].get("personal") or {}).get("fields") if trace["outcome"] == "answered" else None
-        if fields is None and trace["intent"] in ("action", "issue", "fraud", "confirmation") and trace["outcome"] != "refused":
+        data = trace["data"]
+        if fields is None and (data.get("contains_customer_data") or data.get("journey") or data.get("vaani_resumed") or (
+                trace["intent"] in ("personal", "action", "issue", "fraud", "confirmation") and trace["outcome"] != "refused")):
             fields = [trace["outcome"]]  # account activity: the log says what happened, never the amounts or names
         log_turn(trace["session_id"], trace["id"], trace["question"], trace["answer"], trace["intent"],
                  trace["outcome"], fields, digest)

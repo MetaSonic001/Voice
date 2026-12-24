@@ -779,7 +779,8 @@ class _Run:
 
     def log_turn(self, outcome: str, said: list[str]) -> None:
         """One readable block per turn on the console (AGENT_LOG_TURNS: off | summary | full). Masked like every
-        log line; the system message only by its fingerprint (its text: /calls or GET /v1/agent/system-prompt)."""
+        log line; the system message only by its fingerprint (its text: /calls or GET /v1/agent/system-prompt).
+        With a verified caller, or a bank question, "said" is what the model may read of the reply: no amounts, no names."""
         mode = str(getattr(self.s, "agent_log_turns", "summary") or "off").lower()
         if mode == "off":
             return
@@ -819,7 +820,8 @@ class _Run:
             rows.append(("held back", json.dumps(self.checker.dropped, ensure_ascii=False)[:400]))
         if self.data.get("refused_because"):
             rows.append(("refused", self.data["refused_because"]))
-        rows.append(("said", " ".join(said)))
+        private = self.customer is not None or any(self.data.get(k) for k in ("contains_customer_data", "journey", "vaani_resumed"))
+        rows.append(("said", self.data.get("said_masked", "") if private else " ".join(said)))
         rows.append(("outcome", outcome))
         width = max(len(k) for k, _ in rows)
         body = "\n".join(f"  {k:<{width}} | " + str(v).replace("\n", "\n  " + " " * width + " | ") for k, v in rows)

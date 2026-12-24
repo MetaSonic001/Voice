@@ -17,6 +17,21 @@ def test_only_the_words_that_were_hidden_are_kept_and_never_a_number():
     assert hidden_words("What is the FD rate?", "What is the FD rate?") == []
 
 
+@pytest.mark.parametrize("raw,masked", [
+    ("my code is four five six seven eight nine", "my code is [number]"),  # our own rules masked it
+    ("my otp is four five six", "my [secret]"),
+    ("मेरा पिन चार पांच छह सात है", "मेरा [secret] है"),
+    ("it is four five six seven", "it is [ACCOUNT_1]"),  # too short for our rules: only the PII model saw it
+    ("it is forty five sixty", "it is [ACCOUNT_1]"),
+    ("चार पांच छह सात", "[ACCOUNT_1]"),
+    ("double four for Suresh", "[ACCOUNT_1] for [NAME_1]"),
+    ("my pin, Suresh knows it", "my pin, [NAME_1] knows it")])
+def test_a_spoken_code_is_never_kept_in_memory(raw, masked):
+    h = HiddenWords()
+    h.add("s1", raw, masked)
+    assert hidden_words(raw, masked) == [] and h._calls == {}
+
+
 @pytest.mark.parametrize("words,meant", [
     (["suresh"], "suresh patel"), (["myntra"], "myntra"),
     (["सुरेश"], "suresh patel"), (["मिंत्रा"], "myntra"), (["अपोलो"], "apollo pharmacy"),

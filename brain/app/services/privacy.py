@@ -110,6 +110,22 @@ def redact(text: str) -> str:
     return "".join(parts)
 
 
+_CODE_WORD = re.compile(r"\b(?:otp|o\.t\.p|m?pin|tpin|cvv|password|passcode)\b|ओटीपी|पिन|सीवीवी|पासवर्ड|पासकोड", re.I)
+_NUMBER_WORD = re.compile(
+    rf"(?<![\wऀ-ॿ])(?:{_DIGIT_WORDS}|ten|eleven|twelve|\w+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand"
+    r"|double|triple|das|sau|hazaa?r|chh?ah?|दस|सौ|हज़ार|हजार|डबल|ट्रिपल|ज़ीरो|जीरो|वन|टू|थ्री|फोर|फाइव|सिक्स|सेवन|एट|नाइन)(?![\wऀ-ॿ])", re.I)
+
+
+def names_a_code(text: str) -> bool:
+    """The caller mentions an OTP, PIN, CVV or password, with or without its value."""
+    return bool(_CODE_WORD.search(text))
+
+
+def has_number_word(text: str) -> bool:
+    """A number said in words, however short: "four", "forty", "double", "चार"."""
+    return bool(_NUMBER_WORD.search(text))
+
+
 _CODE = re.compile(r"\s*(\d[\s-]?){6}\s*")
 
 

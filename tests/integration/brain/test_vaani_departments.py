@@ -304,3 +304,34 @@ def test_a_broken_request_beside_an_open_question_is_asked_again_and_the_questio
     reply = _ask(client, sid, "By the way how do I apply for a home loan")
     assert "apply online" in reply["answer"] and reply["answer"].endswith("Is it one of these?"), reply
     assert _pending(container, sid)["kind"] == "fraud_pick"
+
+
+# ── bank details stay out of the log: the call record has them ──
+
+@pytest.fixture
+def lines(caplog):
+    """Every log line of the brain, as written to the console and the file."""
+    import json
+    import logging
+
+    caplog.set_level(logging.INFO)
+    return lambda: "\n".join(r.getMessage() + " " + json.dumps(getattr(r, "data", None) or {}, ensure_ascii=False, default=str)
+                             for r in caplog.records if r.name.startswith("app."))
+
+
+@pytest.mark.parametrize("ask,do,values", [
+    ("Did my payment to Suresh go through today?", '@do transactions {"payee": "Suresh", "when": "today"}', ("10,000", "Patel")),
+    ("There is a payment to Myntra I did not make", '@do report_fraud {"what": "unrecognised_debit", "payee": "Myntra"}', ("7,800",))])
+def test_what_the_bank_records_say_is_never_in_the_log(client, llm, lines, ask, do, values):
+    llm.replies[ask] = f"@dept payments\n@lang en\n{do}\n"
+    _, reply = _verified(client, RAVI, ask)
+    assert all(v in reply["answer"] for v in values), reply  # the caller hears it
+    text = lines()
+    assert "Vaani turn" in text and "said" in text and "account details given" in text
+    assert not [v for v in values if v in text], text
+
+
+def test_a_public_answer_is_still_in_the_log(client, llm, lines):
+    llm.replies["home loan"] = "@dept loans\n@lang en\nYou can apply online or at a branch."
+    _ask(client, _session(client, ARJUN), "How do I apply for a home loan")
+    assert lines().count("You can apply online or at a branch.") == 2  # the turn block and the transcript line

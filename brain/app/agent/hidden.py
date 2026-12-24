@@ -4,8 +4,10 @@
 "NAME_1". The model never needs the name; code does. Here code matches the words that were hidden with the payees in the
 verified caller's own transactions, and searches with the name as the bank's records spell it.
 
-- The hidden words stay in this process, letters only (never a number), for `KEEP_S` at most. They are never saved,
-  logged or sent to the LLM. After a restart, or on another copy of the brain, the name is simply not known.
+- The hidden words stay in this process, for `KEEP_S` at most. They are never saved, logged or sent to the LLM.
+- Never a code or a number, also not one said in words ("four five six"): what our own rules mask (services/privacy.py)
+  is taken out first, and a turn that names a code or hides a number word keeps nothing at all.
+- After a restart, or on another copy of the brain, the name is simply not known.
 - Only a payee the caller already has can be found this way. Nothing is guessed: two different ones = not known.
 """
 
@@ -15,6 +17,7 @@ import unicodedata
 from difflib import SequenceMatcher
 
 from app.domain import Customer
+from app.services.privacy import has_number_word, names_a_code, redact
 
 # What a hidden value looks like: the PII model's [NAME_1] or NAME_1, and our own rules' [name] (services/privacy.py)
 TOKEN = re.compile(r"\[?\b[A-Z]{2,}(?:_[A-Z]+)*_\d+\b(?:[^\]\[]{0,20}\])?|\[[a-z][a-z ]{1,14}\]", re.I)
@@ -23,9 +26,12 @@ KEEP_S, KEEP_CALLS, KEEP_TURNS = 1800, 200, 5
 
 
 def hidden_words(raw: str, masked: str) -> list[str]:
-    """The words of `raw` that masking took out."""
+    """The words only the PII model took out of `raw`. Nothing from a turn that may hold a spoken code."""
+    if names_a_code(raw):
+        return []
     shown = {w.lower() for w in _WORD.findall(TOKEN.sub(" ", masked))}
-    return [w for w in (x.lower() for x in _WORD.findall(raw)) if w not in shown]
+    words = [w for w in (x.lower() for x in _WORD.findall(TOKEN.sub(" ", redact(raw)))) if w not in shown]
+    return [] if has_number_word(" ".join(words)) else words
 
 
 def _sound(word: str) -> str:

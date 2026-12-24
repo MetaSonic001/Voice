@@ -502,7 +502,7 @@ It is the only engine since 23 Dec 2026 (ADR 0006); the way to switch something 
 | `AGENT_DISABLED` | empty | comma list of capabilities (refused) or departments (their callers are offered a person) to switch off, e.g. `transactions` |
 | `AGENT_TOOLS` | `on` | `off` = answers from the knowledge base only: no bank data, keypad check, card action, ticket or journey (a transfer to a person still works). Such a request hears "I can't do that for you on this call" and is offered a colleague of the right team (fraud: the fraud team) |
 | `AGENT_TRACE_PROMPTS` | `true` | each answer's record keeps the messages sent to the model and what it wrote (the system message by its fingerprint after the call's first turn; `GET /api/v1/agent/system-prompt` serves it) |
-| `AGENT_LOG_TURNS` | `summary` | the brain's console: one block per Vaani turn (header, decision, task stack, LLM calls, reasoning, what was said); `full` adds the messages sent; `off` |
+| `AGENT_LOG_TURNS` | `summary` | the brain's console: one block per Vaani turn (header, decision, task stack, LLM calls, reasoning, what was said: for a verified caller without amounts or names); `full` adds the messages sent; `off` |
 | `LLM_REASONING_SUMMARY` | empty | `auto` / `concise` / `detailed`: the model's short account of its reasoning, on the record and in the log. OpenAI models never return their raw reasoning. Costs output tokens and may slow the first word: test runs only |
 
 Where to see a turn: the console's answer details and `/calls` (a turn's **Evidence and timings**) show "How the agent
