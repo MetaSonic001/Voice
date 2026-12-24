@@ -32,6 +32,7 @@ from app.adapters.llm import LLMError
 from app.agent import departments, policy, prompt
 from app.agent.capabilities import REGISTRY, Capability, Context, Result
 from app.agent.checks import Checker, is_bridge
+from app.agent.hidden import HiddenWords
 from app.agent.memory import AgentMemory, Task
 from app.agent.protocol import Header, OutputReader
 from app.agent.search import EarlySearch, about_own_data, worth_searching
@@ -106,6 +107,7 @@ class Agent:
         # The keypad step and the bookkeeping of a bank step (services/conversation.py)
         self.auth_step, self.settle_step = auth_step, settle_step
         self.model = settings.agent_model or settings.answer_model
+        self.hidden = HiddenWords()  # names the PII check hid, for code's own search of the caller's payees
 
     def early_search(self, raw: str, timings: dict) -> EarlySearch | None:
         """Started before the PII check, so both run at once."""
@@ -135,6 +137,7 @@ class Agent:
     async def turn(self, t: TurnInput) -> AsyncIterator[TurnEvent]:
         mem = AgentMemory.from_dict(t.state.agent)
         mem.turn += 1
+        self.hidden.add(t.session_id, t.raw, t.question)
         t.cut_off = list(dict.fromkeys([*mem.cut_off, *t.cut_off]))[-2:]
         before = mem.stack()
         customer = bank_error = None
@@ -355,8 +358,10 @@ class _Run:
 
     def _broken_request(self) -> str:
         """What to tell the model about a request line code couldn't read, or "" when there is nothing to put right."""
-        if self.decision.action != "refuse" or self.spoken or self.header.reply:
+        if self.decision.action != "refuse" or self.spoken:
             return ""
+        if self.open is not None and self.header.reply == "no":
+            return ""  # their "no" is already noted: it is not read a second time
         name = self.header.capability
         if name and name not in REGISTRY:
             problem = f'"@do {name}" is not one of the CAPABILITIES.'
@@ -366,6 +371,9 @@ class _Run:
             return ""
         return (f"(from code, not the caller) {problem} Nothing was done or said. Write the whole reply to the caller's last "
                 "words again. Use @do only with the exact name of a capability; if none fits, leave @do out.")
+
+    def _run_with(self, args: dict) -> dict:
+        return self.agent.hidden.with_payee(self.t.session_id, args, self.customer)
 
     async def capability(self, msgs: list[dict], customer) -> AsyncIterator[TurnEvent]:
         cap = REGISTRY[self.header.capability]
@@ -380,7 +388,7 @@ class _Run:
                       lang=self.lang, journeys=self.agent.journeys, state=self.t.state, channel=self.t.channel)
         t0 = time.perf_counter()
         try:
-            result = await asyncio.wait_for(cap.run(ctx, self.header.args), self.s.agent_capability_timeout_s)
+            result = await asyncio.wait_for(cap.run(ctx, self._run_with(self.header.args)), self.s.agent_capability_timeout_s)
         except TimeoutError:
             result = Result(status="unavailable", note={"why": "timeout"})
         except Exception as e:  # noqa: BLE001 - a failed source is said plainly (D12), never as "nothing found"
@@ -617,7 +625,7 @@ class _Run:
             step = Step([phrase("journey.go_on", self.lang)], "clarify")
         else:
             step = await asyncio.to_thread(self.agent.journeys.as_read, self.t.session_id, left, how,
-                                           self.header.reply_args, self.lang, self.t.channel)
+                                           self._run_with(self.header.reply_args), self.lang, self.t.channel)
             await self.agent.settle_step(self.t.session_id, step, "confirmation", self.data, None)
             self.data["journey"] = _journey(step)
             if step.outcome not in ("confirm", "clarify"):
@@ -779,7 +787,7 @@ class _Run:
         do = f"@do {h.capability} {json.dumps(h.args, ensure_ascii=False)}" if h.capability else "(no @do)"
         rows = [("caller", self.t.question),
                 ("header", f"@dept {h.department or '-'} . @lang {h.language or '-'}"
-                           f" . {do}{' . @cannot' if h.cannot else ''}"
+                           f"{' . @reply ' + h.reply if h.reply else ''} . {do}{' . @cannot' if h.cannot else ''}"
                            + "".join(f" . @also {json.dumps(a, ensure_ascii=False)}" for a in h.also)),
                 ("decision", f"{self.decision.action}{' (' + self.decision.reason + ')' if self.decision.reason else ''}"
                              f" -> department {self.dept}"),

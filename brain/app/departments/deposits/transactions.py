@@ -22,6 +22,8 @@ async def transactions(ctx: Context, args: dict) -> Result:
     if customer is None or not customer.accounts:
         return Result(status="not_found", note={"why": "no_account"})
     ref = str(args.get("account") or "").lower()
+    if not ref and args.get("payee"):  # a payment to someone is looked for in every account, not asked "which account?"
+        ref = "all"
     if ref == "all":  # "in both accounts": every account's rows, newest first, each naming its account (office B2, 22 Dec)
         pairs = [(a, t) for a in customer.accounts for t in a.transactions]
     elif not ref and len(customer.accounts) > 1:

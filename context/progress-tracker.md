@@ -88,7 +88,27 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
 | First audio of the real answer (voice) | 3.6 s typical, 5.8 s slow | 12 Nov, the test LLM + Edge. Re-measure on Bedrock (`/bench`) |
 | Search on CPU | rerank 16 passages 13–37 s; one query embedding ~0.2 s | 20 Nov |
 
-## Latest change: 24 Dec, Bedrock and Sarvam are the defaults (`vaani` branch)
+## Latest change: 24 Dec (2), hidden names, ask-again and diagrams (`vaani` branch)
+
+- **Diagrams brought up to date** (01, 02, 06, 07, 08 in draw.io; 11, 12 and 17 in `diagrams.md`): the Vaani agent (one LLM call a turn),
+  10 departments, reply checks, call records in S3, 26 tables and migrations 001-017. All eight pictures drawn and looked at.
+- **Departments pack (Bedrock): 12 of 16** (13 of 16 on `0007822`). D9 and D10 now pass; D7, D11, D15 now fail; D6 fails on both.
+  Turn time p50 1.2 s (was 1.7 s), slowest 5% 4.1 s (was 7.5 s).
+- **Fixed: names the PII model hides (D6, D7).** The payment search looked for "NAME_1", and D6 said "ADDRESS_1" aloud. Now code matches the
+  hidden words with the payees in the verified caller's own transactions (`agent/hidden.py`; English or Hindi letters, a little spelling
+  room). The words stay in memory only (30 minutes at most, letters only); the model, the logs and the database never get them. A
+  sentence with a hidden value is never said. The request waiting for the keypad code is not masked a second time.
+- **Also changed:** a payment to a named person is looked for in all the caller's accounts, instead of asking "which account?".
+- **Fixed: "ask the model again" (D11, D15).** It was skipped when the model also wrote `@reply`. The turn log now shows `@reply`. That this
+  is what happened at the office is likely, not proven.
+- **Prompt changed** (two sentences on hidden names): saved replies no longer match, so the next departments run is paid (about 27 calls).
+- **Not sure to pass:** D7 also needs the model to file "charged twice" as a complaint, not fraud. Either way the two payments are now found.
+- **Checked:** 924 offline tests pass (888 + 36 Pipecat), 23 of them new. Not run: the real PII model and Bedrock (office laptop).
+- **Needs a brain restart.** Next: the departments pack at the office, with the brain and UI stopped (memory).
+- **D16 took 368 s** and the brain's file watcher stopped with "Cannot allocate memory": most likely Docker ran out of memory with
+  the brain and the tester both holding the models.
+
+## Earlier: 24 Dec, Bedrock and Sarvam are the defaults (`vaani` branch)
 
 - **LLM and speech defaults:** `LLM_PROVIDER=bedrock` with GPT-5.6 Luna, `STT_PROVIDER=sarvam_realtime`. No other service is named or built in.
   A developer's own machine can use another OpenAI-compatible service with `LLM_PROVIDER=openai`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_EXTRA_BODY`

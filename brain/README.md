@@ -359,7 +359,7 @@ POST /api/v1/ask ──▶ Conversation (channel-agnostic core)
                   3 policy       code: verified? allowed? an explicit yes? then the capability runs
                                  kb_search: dense (bge-m3 → pgvector) ║ keyword (Postgres FTS) → RRF → rerank with a GPU
                                  bank data: read by code, put into the words by code (slots)
-                  4 check        every sentence: figures in the passages? unsafe output? unknown slot? else not said
+                  4 check        every sentence: figures in the passages? unsafe output? unknown slot? a hidden name? else not said
                   5 trace        everything stored in Postgres; metrics + JSON log
 ```
 

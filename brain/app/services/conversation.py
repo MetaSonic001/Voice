@@ -213,7 +213,10 @@ class Conversation:
             loaded = asyncio.to_thread(lambda: (
                 self.traces.history(session_id, self.s.history_turns), self.traces.pending(session_id),
                 self.states.load(session_id))) if session_id else _ready(([], None, state))
-            if self.masker:  # the PII model runs while the call's history loads, so it adds only what it takes beyond that
+            # The request that waited for the keypad code was masked when it was asked. Masking the masked words again turned
+            # [NAME_1] into [ADDRESS_1] (office D6, 24 Dec).
+            masked_before = str(timings.get("input", "")).startswith("after_verification")
+            if self.masker and not masked_before:  # the PII model runs while the call's history loads, so it adds only what it takes beyond that
                 t = time.perf_counter()
                 question, (history, waiting, state) = await asyncio.gather(
                     premasked or asyncio.to_thread(self.masker.mask, raw, timings.get("input") == "speech"), loaded)

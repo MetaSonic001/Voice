@@ -8,9 +8,10 @@ Hindi number words, which pii_guard does not yet).
 How it is used here, and why:
 - One pii_guard session per turn. Its vault (token -> real value) is wiped when the turn's masking is done, so real
   values are never kept in memory beyond that moment.
-- Nothing is restored. In this agent the LLM never needs the real values back: bank data is said through fixed
+- Nothing is restored from the vault. In this agent the LLM never needs the real values back: bank data is said through fixed
   templates filled in code, and knowledge answers come from the documents. Restoring would put personal data back into
-  model output and from there into traces.
+  model output and from there into traces. A payee the caller named is the one thing code itself needs: agent/hidden.py
+  matches it with their own transactions, in memory, and the model still never sees it.
 - The package is used as delivered (not copied, not edited: its README asks that rules, model and threshold change
   only through its owner). It is put on the import path from PII_GUARD_DIR.
 - The tokens' HMAC key only makes one value map to the same token inside a session. Sessions last one turn here and

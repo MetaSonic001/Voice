@@ -3,6 +3,8 @@
 > **23 Dec 2026: the older engine ("v1") has been removed (ADR 0006).** Where this document describes v1, two engines or
 > `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
 
+> **24 Dec 2026:** diagrams 11, 12 and 17 and the draw.io files 01, 02, 06, 07 and 08 match the code of today.
+
 > **14 Dec 2026:** diagrams 4 and 11–16 are updated to what runs now: UAT on AWS EKS (one CPU node, ADR 0013), the Pipecat voice engine inside the brain (ADR 0009) and the media gateway for phone calls (LiveKit SIP + LiveKit server + Redis, ADR 0010). New: 17 (the phone path, every part) and 18 (a phone call set up, answered and ended). Diagram 5 is the earlier production proposal (ECS), kept for its sizing; 6–10 are research and sizing from November, kept as they were.
 
 All project diagrams in one place, in Mermaid. They render on GitHub, in VS Code (with a Mermaid extension) and at mermaid.live.
@@ -1209,14 +1211,14 @@ pie
 
 ## 11. Solution architecture: the parts of the agent
 
-**What it is:** the agent's building blocks in one picture. New 18 Nov 2026, **updated 14 Dec 2026** for the Pipecat engine, the media gateway and UAT on EKS. It shows the parts, not the servers; diagram 12 shows where they run, diagram 17 the phone path in detail.
+**What it is:** the agent's building blocks in one picture. New 18 Nov 2026, **updated 24 Dec 2026** for the Vaani agent (ADR 0006), the Pipecat engine, the media gateway and UAT on EKS. It shows the parts, not the servers; diagram 12 shows where they run, diagram 17 the phone path in detail.
 
 **How to explain it:**
 - **Two ways in.** A phone call comes from AU's Cisco (CVP IVR → CUBE) as SIP with G.711 audio at 8 kHz; the **media gateway** (LiveKit SIP + LiveKit server + Redis, on its own server) turns it into a room. A browser call (the test console) goes straight to the voice engine over WebRTC.
 - **The voice engine decides when** (Pipecat, inside the brain process): the transports hand it 16 kHz audio either way; it decides when the caller has finished (Silero + Smart Turn v3 + the brain's "finished?" check), handles barge-in (duck, then echo / "haan" / real), the keypad, silence and hold music, and paces the reply. At most 9 calls per brain.
 - **Speech in and out only sense and produce:** Silero runs in our app; speech-to-text and text-to-speech are Sarvam's sockets.
 - **The brain link** (a loopback WebSocket) is the only door between the voice engine and the bot: turns go in, checked sentences come out.
-- **Bot application:** guardrails mask personal data; the LLM only turns words into a short JSON; **code decides** routing, keypad verification, permissions and which bank call or journey runs; the knowledge base answers product questions (bge-m3 on the CPU + full-text, RRF); the bank systems answer personal ones; a figure check blocks any number not in the source.
+- **Bot application:** guardrails mask personal data; the **Vaani agent** understands the caller and writes the reply in one LLM call per turn (a second only to explain a search or bank result), with one playbook for each of the 10 departments; **code decides** keypad verification, permissions and which bank call or journey runs; the knowledge base answers product questions (bge-m3 on the CPU + full-text, RRF); the bank systems answer personal ones; code checks each sentence before it is spoken, fills in bank figures itself and blocks any number not in the source.
 - **Network boundaries:** the app, the staff screens and the database sit in private subnets. Bedrock, S3, CloudWatch, Secrets Manager and ECR are AWS services reached with the brain's IAM role (private endpoints in production). **Sarvam is outside AWS**, reached over HTTPS through the NAT gateway. The gateway accepts SIP only from CUBE's addresses.
 
 **Not used, on purpose:** no microservices and no Redis for the app. Redis exists only inside the gateway, for LiveKit's own call state.
@@ -1251,15 +1253,16 @@ flowchart LR
             link["Brain link<br/>loopback WebSocket"]
             subgraph bot["Bot application (the brain)"]
                 guard["Guardrails<br/>PII masking · scope"]
-                und["Understanding<br/>words → JSON"]
-                dec["Decision code<br/>routing · verification<br/>permissions · journeys"]
+                agent["Vaani agent · 10 departments<br/>one LLM call a turn:<br/>understands + writes the reply"]
+                dec["Decision code<br/>verification · permissions<br/>bank calls · journeys"]
                 kb["Knowledge base<br/>bge-m3 (CPU) + full-text · RRF"]
                 bank["Bank integration<br/>mock bank → AU APIs"]
-                resp["Response generator<br/>templates · phrasing<br/>figure check"]
+                resp["Reply checks<br/>each sentence before it is spoken<br/>no invented numbers"]
                 hand["Hand-over<br/>tickets · desk"]
-                guard --> und --> dec
-                dec --> kb --> resp
-                dec --> bank --> resp
+                guard --> agent --> dec
+                agent --> resp
+                dec --> kb -- "passages" --> agent
+                dec --> bank -- "result" --> agent
                 dec --> hand
             end
             subgraph tts["Speech out · produces"]
@@ -1268,13 +1271,13 @@ flowchart LR
                 spoken --> synth
             end
         end
-        ui["Staff screens · au-ui pod<br/>console · KB · calls · desk · fixes · journeys"]
+        ui["Staff screens · au-ui pod<br/>console · KB · calls · desk · fixes · journeys · testing"]
         db[("Database<br/>RDS PostgreSQL + pgvector")]
       end
 
       subgraph aws["AWS services · the brain's IAM role"]
         llm["LLM<br/>Bedrock GPT-5.6 Luna"]
-        store[("Recordings + KB files<br/>S3, encrypted")]
+        store[("Recordings · KB files<br/>call records · S3")]
         logs["Logs · alerts<br/>CloudWatch"]
         reg["Images<br/>ECR"]
         sec["Secrets<br/>Secrets Manager"]
@@ -1300,8 +1303,7 @@ flowchart LR
     stt <--> nat
     synth <--> nat
     nat <-->|"HTTPS + API key<br/>the only call that leaves AWS"| sarvam
-    und <--> llm
-    resp <--> llm
+    agent <-->|"masked text"| llm
     ui -- "/api/v1" --> app
     app --> db
     app --> store
@@ -1312,7 +1314,7 @@ flowchart LR
 
 ## 12. AWS deployment (UAT on EKS)
 
-**What it is:** where each part runs for UAT in AWS Mumbai. **Rewritten 14 Dec 2026** for EKS (ADR 0013, `deploy/README.md`) and the media gateway (ADR 0010). The earlier EC2 + SageMaker pilot is gone: one CPU node, no GPU, no SageMaker.
+**What it is:** where each part runs for UAT in AWS Mumbai. **Rewritten 14 Dec 2026, checked 24 Dec 2026**, for EKS (ADR 0013, `deploy/README.md`) and the media gateway (ADR 0010). The earlier EC2 + SageMaker pilot is gone: one CPU node, no GPU, no SageMaker.
 
 **How to explain it:**
 - **Staff and testers** reach one **internal ALB** from AU's approved network: `/api/*` goes to the brain pod, everything else to the UI pod.
@@ -1564,7 +1566,7 @@ sequenceDiagram
 
 ## 17. A phone call: every part, from Cisco to the brain
 
-**What it is:** the whole phone path with every server, port and audio format. New 14 Dec 2026. The step-by-step text is `reference/PROJECT-GUIDE.md` §26.3.1; the Cisco facts and open questions are `gateway/CISCO.md`. draw.io: `08-phone-call-parts.drawio`.
+**What it is:** the whole phone path with every server, port and audio format. New 14 Dec 2026, updated 24 Dec 2026. The step-by-step text is `reference/PROJECT-GUIDE.md` §26.3.1; the Cisco facts and open questions are `gateway/CISCO.md`. draw.io: `08-phone-call-parts.drawio`.
 
 **How to explain it:**
 - **AU's side:** the caller reaches AU's Cisco. When the caller picks the bot, CVP sends a SIP REFER and **CUBE** sends our gateway a SIP INVITE. Audio is **G.711 (PCMU or PCMA), 8 kHz**, 20 ms packets; no transcoding on Cisco's side. Keypad digits travel as RFC 4733 events. Trust is by IP address (UDP 5060), no SIP password.
@@ -1598,7 +1600,7 @@ flowchart LR
         pipe["Pipecat voice engine<br/>LiveKitTransport · 16 kHz PCM16<br/>Silero · Smart Turn v3 · TurnTaker · mixer"]
         offer["/api/v1/pipecat/offer<br/>SmallWebRTC (browser)"]
         link["Brain link<br/>WS /api/v1/voice/link · loopback"]
-        conv["Conversation<br/>understand · decide · RAG · bank<br/>figure check · audit · recording"]
+        conv["Conversation<br/>Vaani agent · code decides · RAG · bank<br/>figure check · audit · recording"]
         hook --> pipe
         offer --> pipe
         pipe <--> link <--> conv
@@ -1726,8 +1728,8 @@ The presentation versions, in the style of a vendor solution slide (coloured box
 | `03-dfd-level-0.drawio` | Data flow diagram, context, with AU's Cisco | §13 |
 | `04-dfd-level-1.drawio` | Data flow diagram: the gateway and 9 processes, 6 data stores, trust boundaries | §14 |
 | `05-cicd-pipeline.drawio` | Test → build → ECR → `kubectl set image` → health check / rollback; the gateway's updates; database changes | §15 |
-| `06-logging-monitoring-audit.drawio` | Every log source and where it is stored (CloudWatch Logs, RDS audit tables, S3 recordings), the gateway's logs, alarms to SNS, who reads what | — |
-| `07-database-layout.drawio` | RDS → database `au_voice` → schemas `public` (22 tables, migrations 001–016) and `corebank` with their table groups, the logins, the link to S3 | — |
+| `06-logging-monitoring-audit.drawio` | Every log source and where it is stored (CloudWatch Logs, RDS audit tables, S3 recordings and call records), the gateway's logs, alarms to SNS, who reads what | — |
+| `07-database-layout.drawio` | RDS → database `au_voice` → schemas `public` (26 tables, migrations 001–017) and `corebank` with their table groups, the logins, the link to S3 | — |
 | `08-phone-call-parts.drawio` | The phone path: AU's Cisco (CVP, CUBE) → media gateway (LiveKit SIP, LiveKit server, Redis) → the brain's Pipecat engine → Sarvam, Bedrock, data; ports and audio formats | §17 |
 | `09-phone-call-setup.drawio` | The phone call set-up, answer, turns, keypad and hang-up, in order | §18 |
 | Sequence (above, §16) | A verified card block | §16 |

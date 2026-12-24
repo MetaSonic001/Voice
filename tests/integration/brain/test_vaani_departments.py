@@ -233,3 +233,74 @@ def test_going_back_to_a_complaint_has_the_outcome_it_had_when_first_asked(clien
     _ask(client, sid, "And how do I open an account")
     back = _ask(client, sid, "Go back to the ATM complaint now")
     assert back["outcome"] == "confirm" and _pending(container, sid)["kind"] == "ticket", back
+
+
+# ── a name the PII check hides (office D6 and D7, 24 Dec) ──
+
+class _Masker:
+    """Like the bank's PII model at the office: it hides names, and hides its own token again, as an address."""
+
+    def mask(self, text, voice=False):
+        text = text.replace("[NAME_1]", "[ADDRESS_1]")
+        return re.sub("Suresh|Vikram|Myntra|मिंत्रा", "[NAME_1]", text)
+
+
+@pytest.fixture
+def masker(container):
+    container.conversation.masker = _Masker()
+    yield
+    container.conversation.masker = None
+
+
+@pytest.mark.parametrize("asks_code_first", ['@do transactions {"payee": "NAME_1", "when": "today"}', "@do verify {}"])
+def test_a_payment_to_a_hidden_name_is_found_and_the_model_and_the_record_never_see_the_name(
+        client, container, llm, masker, asks_code_first):
+    ask = f"@dept payments\n@lang en\n{asks_code_first}\n"
+    find = '@dept payments\n@lang en\n@do transactions {"payee": "NAME_1", "when": "today"}\nLet me check the payment to NAME_1.'
+    replies = iter([ask, find])
+
+    class Next(dict):
+        def items(self):
+            return [("go through today", next(replies))]
+    llm.replies = Next()
+    sid, reply = _verified(client, RAVI, "Did my payment to Suresh go through today?")
+    assert "Suresh Patel" in reply["answer"] and "10,000" in reply["answer"], reply
+    assert "NAME_1" not in reply["answer"] and "ADDRESS" not in reply["answer"], reply
+    assert all("Suresh" not in seen and "ADDRESS_1" not in seen for seen in llm.seen)
+    data = _data(client, reply)
+    assert "uresh" not in str(data["vaani"]["header"]) + str(data["vaani"]["capability"]) + str(data["vaani"]["calls"])
+    assert "uresh" not in str(container.conversation.states.load(sid))
+
+
+@pytest.mark.parametrize("said", ["Myntra ने मुझसे दो बार पैसे ले लिए", "मिंत्रा ने मुझसे दो बार पैसे ले लिए"])
+def test_a_hidden_shop_is_found_in_either_script(client, llm, masker, said):
+    llm.replies["दो बार"] = '@dept fraud\n@lang hi\n@do report_fraud {"what": "unrecognised_debit", "payee": "NAME_1"}\n'
+    _, reply = _verified(client, IMRAN, said)
+    assert "Myntra" in reply["answer"] and "1,499" in reply["answer"], reply
+
+
+def test_a_hidden_name_the_records_do_not_show_is_not_guessed(client, llm, masker):
+    llm.replies["to [name_1]"] = '@dept fraud\n@lang en\n@do report_fraud {"what": "unrecognised_debit", "payee": "NAME_1"}\n'
+    _, reply = _verified(client, RAVI, "I never sent that money to Vikram")
+    assert reply["outcome"] == "clarify" and "₹" not in reply["answer"] and "NAME" not in reply["answer"], reply
+
+
+# ── a broken request line with a @reply beside it (office D11 and D15, 24 Dec) ──
+
+def test_a_broken_request_line_is_asked_again_when_the_model_also_wrote_reply(client, llm):
+    llm.replies["is not one of the capabilities"] = '@dept general\n@lang hi\n@do connect_person {"team": "general", "asked": true}\n'
+    llm.replies["इंसान"] = '@dept general\n@lang hi\n@reply other\n@do _person {"team": "general", "asked": true}\nजी।'
+    n = len(llm.seen)
+    reply = _ask(client, _session(client, ARJUN), "मुझे किसी इंसान से बात करनी है")
+    assert reply["outcome"] == "handoff" and len(llm.seen) == n + 2, reply
+    assert _data(client, reply)["asked_again"] == "unknown capability _person"
+
+
+def test_a_broken_request_beside_an_open_question_is_asked_again_and_the_question_is_kept(client, container, llm):
+    llm.replies["is not one of the capabilities"] = "@dept loans\n@lang en\n@reply other\nYou can apply online or at a branch."
+    llm.replies["did not make"] = UNKNOWN % ""
+    llm.replies["home loan"] = "@dept loans\n@lang en\n@reply other\n@do ke {}\n"
+    sid, _ = _verified(client, IMRAN, "There is a payment I did not make")
+    reply = _ask(client, sid, "By the way how do I apply for a home loan")
+    assert "apply online" in reply["answer"] and reply["answer"].endswith("Is it one of these?"), reply
+    assert _pending(container, sid)["kind"] == "fraud_pick"

@@ -4,7 +4,8 @@
 2. Figures: a number the model wrote itself (outside a slot) must appear in what it was given: the caller's words,
    the passages, the holdings index or a capability's facts (services/numbers, one figure check for every reply).
    A rate or amount written in words can't be checked, so it fails too.
-3. Slots: every slot must exist in the table; code fills it with the trusted value.
+3. Hidden values: "NAME_1" is what the PII check left in place of a name. It is never said (office D6, 24 Dec).
+4. Slots: every slot must exist in the table; code fills it with the trusted value.
 
 A sentence that fails is dropped and recorded; it is never repaired by guessing.
 """
@@ -12,6 +13,7 @@ A sentence that fails is dropped and recorded; it is never repaired by guessing.
 import re
 from dataclasses import dataclass, field
 
+from app.agent.hidden import TOKEN
 from app.agent.slots import SLOT, Slots
 from app.services.guard import unsafe_output
 from app.services.numbers import allowed_numbers, clean_markup, spelled_figures, unsupported_numbers
@@ -45,6 +47,8 @@ class Checker:
         written = SLOT.sub(" ", text)
         if unsafe_output(written, self.sources):
             return self._drop(text, "unsafe")
+        if TOKEN.search(written):
+            return self._drop(text, "hidden value")
         bad = unsupported_numbers(written, self.allowed) or self._in_words(written)
         if bad:
             return self._drop(text, "figure", figures=bad)

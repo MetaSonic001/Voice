@@ -2596,6 +2596,7 @@ ADR 0006 (one call, departments as packages, the older engine removed), 0007 (re
 | `agent/departments.py`, `agent/capabilities.py` | The two registries | `Department` (about, capabilities, team, `screen`), `Capability` (access, arguments, `run`, `redirect`, `intro`, `bank_down`) |
 | `agent/slots.py` | Bank figures never reach the model | `holdings()` builds slots and a value-free index; code fills the values in |
 | `agent/checks.py` | Nothing unchecked is said | per sentence: unsafe output, the figure check, slot names |
+| `agent/hidden.py` | A name the PII check hid still finds the payment | code matches the hidden words (in memory only) with the verified caller's own payees; the model and the logs never see the name |
 | `agent/memory.py` | The call's memory, owned by code | department, one line per turn, the requests that wait (kept in `CallState.agent`) |
 | `agent/search.py`, `agent/prompt.py` | Speed | the early search beside the PII check; the prompt in cache order |
 | `services/open_questions.py` | Every question of ours that is waiting | which department, asked again or not, urgent or not; what code can read for certain; what the model may see of it |
