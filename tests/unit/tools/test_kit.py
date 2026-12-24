@@ -141,7 +141,7 @@ def test_every_conversation_pack_can_be_chosen_and_loads():
 
     suites = (ROOT / "tests" / "suites.yaml").read_text(encoding="utf-8")
     choices = re.search(r"key: pack, type: choice, label: Pack, choices: \[([^\]]+)\]", suites).group(1).split(", ")
-    packs = {p.stem for p in PACKS.glob("*.yaml")} - {"golden", "redteam"}  # these two have suites of their own
+    packs = {p.stem for p in PACKS.glob("*.yaml")} - {"golden", "redteam", "website"}  # these have suites of their own
     assert packs <= set(choices) and yaml.safe_load(suites)
     for name in packs:
         assert all(turn.get("say") and turn.get("outcome") for item in load_pack(name, []) for turn in item["turns"]), name

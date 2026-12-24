@@ -11,7 +11,7 @@ Docker Compose (`compose.yaml` in the repo root) is for laptops only.
 | RDS | PostgreSQL 16 or 17 with `pgvector`, `db.t4g.medium`, 20 GB gp3, Single-AZ | `deploy/database/*.sql` |
 | S3 | One private bucket, encrypted, versioning on, prefix `brain/` | |
 | Secrets Manager | Secret `au/brain`: `DATABASE_URL`, `SARVAM_API_KEY`, `RECORDING_KEY` | `deploy/eks/secrets.yaml` |
-| Bedrock | GPT-5.6 Luna, India profile `in.openai.gpt-5.6-luna` (understanding, answers and the judge) | ConfigMap in `deploy/eks/brain.yaml` |
+| Bedrock | GPT-5.6 Luna, India profile `in.openai.gpt-5.6-luna` (the agent and the judge) | ConfigMap in `deploy/eks/brain.yaml` |
 | CloudWatch | Container stdout (JSON lines) → CloudWatch Logs via the Amazon CloudWatch Observability add-on | |
 
 Cost: about ₹32,000 a month before GST, ₹37,800 with it (Google Sheet "AU voice agent - AWS and Sarvam cost estimate", tab UAT).

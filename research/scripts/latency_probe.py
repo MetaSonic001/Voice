@@ -147,7 +147,7 @@ async def fixed() -> None:
     from app.config import Settings
     from app.container import build
 
-    s = Settings(judge_mode="off", record_calls=False, export_calls=False, agent_engine="vaani")
+    s = Settings(judge_mode="off", record_calls=False, export_calls=False)
     c = build(s, start_worker=False, overrides={"llm": FixedLLM()})
     report(await measure(c))
 

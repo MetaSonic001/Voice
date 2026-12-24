@@ -1,5 +1,8 @@
 # Evaluation report: AU Small Finance Bank voice agent
 
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
+
 **As of 18 Nov 2026.** One place for every measured number, with its date and what it covers. Nothing here was re-run for
 this report: every figure comes from a saved run (the eval database, `brain/evals/reports/`, the call reviews) or from
 the tracker. Where a number is old or the code has changed since, it says so. How to refresh each part is at the end.

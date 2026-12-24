@@ -51,12 +51,3 @@ def test_figures_in_words_fail_the_check():
     for ok in ("Senior citizens get 7.60 percent [1]", "You need Rs 1 lakh AMB [1]", "Up to 1 Crore 1 thousand [2]",
                "One of our cards has lounge access [1]", "Rate 7.60 प्रतिशत है [1]"):
         assert spelled_figures(ok) == [], ok
-
-
-def test_call_facts_persist_until_changed():
-    from app.services.conversation import merge_facts
-
-    facts = merge_facts({}, {"senior_citizen": "yes", "product": "fixed deposit", "tenure": "", "amount": "", "account": ""})
-    facts = merge_facts(facts, {"senior_citizen": "unknown", "product": "", "tenure": "2 years", "amount": "", "account": ""})
-    assert facts == {"senior_citizen": "yes", "product": "fixed deposit", "tenure": "2 years"}  # turn 1 not forgotten
-    assert merge_facts(facts, {"senior_citizen": "no"})["senior_citizen"] == "no"  # a correction replaces it

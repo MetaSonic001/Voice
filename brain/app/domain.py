@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import date as date_type
 from typing import Literal
 
-BlockKind = Literal["heading", "para", "list", "table"]
+BlockKind = Literal["heading", "para", "list", "table", "passage"]
 
 
 @dataclass
@@ -71,93 +71,6 @@ class Hit:
             "rerank_score": None if self.rerank_score is None else round(self.rerank_score, 4),
             "snippet": self.text[:160],
         }
-
-
-# What one request can be. "fraud" is never chosen by the LLM: code turns a request into a fraud request when a risk
-# flag is present (the LLM's `risk` list or the code screens in services/guard.py).
-REQUEST_KINDS = ("general", "personal", "action", "issue", "human", "new_customer", "smalltalk", "out_of_scope")
-RISKS = ("unrecognised_debit", "lost_card", "otp_shared", "fraud_other")
-PENDING_REPLIES = ("none", "accept", "decline", "question", "answer")
-PRODUCTS = ("", "savings_account", "current_account", "fd", "rd", "credit_card", "debit_card", "loan", "other")
-SCOPES = ("specific", "overview", "full", "compare", "choose")  # how much the caller wants (the router's view)
-LANGUAGES = ("en", "hi", "hinglish", "other")
-
-
-@dataclass
-class Request:
-    """One thing the caller asked for. A sentence can hold up to three; each is tracked on its own."""
-
-    kind: str
-    question: str  # self-contained, in the caller's language (redacted)
-    personal: dict = field(default_factory=dict)  # topic + filters, for the caller's own products
-    action: dict = field(default_factory=dict)  # block / unblock / controls / other, which card
-    issue: str = "none"
-    status: str = "open"  # open | done | declined | pending | failed
-    goal: str = "info"  # info (wants a fact or a rule) | choose (wants help picking a product)
-    product: str = ""  # the product type it is about (PRODUCTS)
-    own_check: bool = False  # a general answer that could differ for the caller's own product: offer to check theirs
-    scope: str = ""  # specific | overview | full | compare | choose ("" = not given: code patterns decide)
-    named: list = field(default_factory=list)  # product names the caller said ("Zenith+", "Altura")
-    label: str = ""  # a short spoken name for it ("your balance in both accounts"), for "Shall I go on to ...?"
-    ref: int = 0  # the call agenda item this request belongs to (services/agenda.py); 0 = none
-    risk: list = field(default_factory=list)  # a risk that belongs to this request alone (an agenda follow-up)
-
-    def to_dict(self) -> dict:
-        return {"kind": self.kind, "question": self.question, "personal": self.personal, "action": self.action,
-                "issue": self.issue, "status": self.status, "goal": self.goal, "product": self.product,
-                "own_check": self.own_check, "scope": self.scope, "named": self.named, "label": self.label,
-                "ref": self.ref, "risk": self.risk}
-
-    @classmethod
-    def from_dict(cls, d: dict) -> "Request":
-        return cls(d["kind"], d["question"], d.get("personal") or {}, d.get("action") or {}, d.get("issue") or "none",
-                   d.get("status") or "open", d.get("goal") or "info", d.get("product") or "", bool(d.get("own_check")),
-                   d.get("scope") or "", list(d.get("named") or []), d.get("label") or "", int(d.get("ref") or 0),
-                   list(d.get("risk") or []))
-
-
-@dataclass
-class Understanding:
-    """What the understanding step made of a turn. The flat fields (intent, personal, ...) describe the primary
-    request, so code that handles one request at a time reads them as before; `for_request` re-targets them."""
-
-    language: str
-    intent: str
-    standalone_question: str
-    search_query_en: str
-    personal: dict = field(default_factory=dict)  # topic + filters, for questions about the caller's own products
-    facts: dict = field(default_factory=dict)  # caller facts for the whole call (senior citizen, product, tenure...)
-    action: dict = field(default_factory=dict)  # a requested change: block / unblock / controls / other, which card
-    issue: str = "none"  # the kind of problem reported (intent "issue")
-    department: str = "general"  # the team that would handle this if a person were needed
-    requests: list[Request] = field(default_factory=list)  # 1..3, in the caller's order
-    risk: list[str] = field(default_factory=list)  # unrecognised_debit | lost_card | otp_shared | fraud_other
-    reply_to_pending: str = "none"  # accept | decline | question | none: how the turn answers the question we asked
-    clarify: str = ""  # a question to ask back when something needed is missing
-    resume_text: str = ""  # what to re-ask after verification: this request and the ones still waiting behind it
-    recent: str = ""  # the last exchange of the call, for the answer step (follow-ups such as "and the fees?")
-    goal: str = "info"  # of the primary request
-    product: str = ""
-    own_check: bool = False
-    scope: str = ""
-    named: list = field(default_factory=list)
-    # Several questions in one turn (services/agenda.py). `asks` lists every separate thing the caller said, as their own
-    # words ("quote"), "question" or "statement", with a short spoken "label"; requests beyond the three that were fully
-    # understood stay in `extra_asks` and are understood when their turn comes.
-    asks: list = field(default_factory=list)
-    extra_asks: list = field(default_factory=list)
-    agenda_reply: str = "none"  # the reply to "Shall I go on to ...?": none | continue | stop | skip | choose
-    agenda_pick: int = 0  # with "choose": which of the listed questions (1-based)
-    followup: str = ""  # a question code adds after the answers ("unrecognised_debit": "money got deducted" + a balance)
-    opener: str = ""  # the LLM's short "let me check" line; said only when code allows it (conversation.opener_for)
-
-    def for_request(self, r: Request) -> "Understanding":
-        # The English search keywords were written for the first general request only; others search on their own question.
-        first_general = next((x for x in self.requests if x.kind in ("general", "new_customer")), None)
-        search = self.search_query_en if r is first_general else ""
-        return Understanding(self.language, r.kind, r.question, search, r.personal, self.facts, r.action,
-                             r.issue, self.department, [r], r.risk or self.risk, self.reply_to_pending, self.clarify,
-                             self.resume_text, self.recent, r.goal, r.product, r.own_check, r.scope, r.named)
 
 
 @dataclass

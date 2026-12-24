@@ -73,7 +73,7 @@ _DROP_IT = re.compile(
     r"^\W*((no|nope|nah|nahi|nahin|नहीं|नही)\W+)+(thanks|thank you|leave (it|that|the card)|forget (it|that|about it)|"
     r"cancel (it|that)|don'?t (do|block|unblock) (it|that)|not now|rehne do|rehne dijiye|chhodo|chodo|mat karo|"
     r"रहने दो|रहने दीजिए|छोड़ो|छोड़ दो|मत करो)(?![\w\u0900-\u0963\u0966-\u097f])|"
-    r"^\W*(leave it|forget it|cancel it|don'?t (do|block|unblock) (it|that)|mat karo|rehne do|rehne dijiye|chhodo|रहने दो|रहने दीजिए|छोड़ो)(?![\w\u0900-\u0963\u0966-\u097f])", re.I)
+    r"^\W*((actually|ok|okay|no|oh|achha|accha|arre|chalo|chaliye|अच्छा|अरे|चलो|चलिए)\W+)*(leave (it|that)|forget (it|that|about it|about that)|cancel (it|that)|don'?t (do|block|unblock) (it|that)|mat karo|rehne do|rehne dijiye|chhodo|chhod do|रहने दो|रहने दीजिए|छोड़ो|छोड़ दो)(?![\w\u0900-\u0963\u0966-\u097f])", re.I)
 _PLAIN_NO = re.compile(r"^\W*((ji|जी)\W+)?((no|nope|nah|nahi|nahin|नहीं|नही)(\W+(ji|जी))?[,\s]*)+[.!।]", re.I)
 
 

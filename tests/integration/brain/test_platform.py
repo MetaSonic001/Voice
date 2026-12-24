@@ -1,24 +1,17 @@
-"""The journey platform (ADR 0035): capabilities, the flow engine and its checks, the code-vs-flow comparison, shadow and
-live modes, custom intents, saved tests and the editor's endpoints.
-
-The comparison test is the migration proof for "Balance and money on hold": on every demo caller, request variant and
-language, the authored flow says exactly what the code says, with the same outcome and the same disclosures.
-"""
+"""The journey platform (ADR 0035): capabilities, the flow engine and its checks, the bank's own journeys in a live call,
+saved tests and the editor's endpoints."""
 
 import copy
 from dataclasses import replace
 
 import pytest
 
-from app.domain import Request, Understanding
 from app.services import content, flowtests, runtime
 from app.services.capabilities import RunContext
 from app.services.content import SEED, build, read_seed
 from app.services.flows import Engine, FlowError, validate
 from app.services.personal import PersonalQuery
-from app.services.registry import task_for
 from app.services.releases import ReleaseError, apply_changes, platform_problems
-from app.services.understanding import UNDERSTAND_SCHEMA, UNDERSTAND_SCHEMA_LENIENT, UNDERSTAND_SYSTEM
 
 
 @pytest.fixture
@@ -35,21 +28,10 @@ def clean_catalogue():
     content._previews.clear()
 
 
-def _with_flow(**changes):
-    """The seed with the balance flow changed (mode, etc.)."""
-    flow = copy.deepcopy(SEED.flows["balance"]) | changes
-    return build(read_seed(), {"flows": {"balance": flow}})
-
-
 def test_seed_journeys_are_valid():
     for jid, flow in SEED.flows.items():
         assert not [p for p in validate(flow, SEED) if p["level"] == "error"], jid
     assert platform_problems(SEED) == []
-
-
-def test_balance_flow_says_exactly_what_the_code_says(container):
-    report = flowtests.parity(SEED, container.bank, container.settings.demo_today, "balance")
-    assert report["checked"] > 100 and report["differences"] == [], report["differences"][:3]
 
 
 def test_saved_tests_pass_with_coverage(container):
@@ -86,28 +68,6 @@ def test_checker_finds_broken_flows():
         assert wanted in texts, wanted
 
 
-def test_shadow_mode_answers_with_the_code_and_records_the_comparison(ravi, container):
-    content.use(_with_flow(mode="shadow"))
-    ans, info = runtime.personal_answer(ravi, PersonalQuery(topic="balance"), "en", container.settings.demo_today)
-    assert info["engine"] == "code" and info["shadow"]["same"] is True and "4521" in " ".join(ans.sentences)
-
-
-def test_live_mode_answers_from_the_flow(ravi, container):
-    today = container.settings.demo_today
-    content.use(_with_flow(mode="live"))
-    q = PersonalQuery(topic="balance", detail="available_only")
-    ans, info = runtime.personal_answer(ravi, q, "hi", today)
-    content.use(None)
-    code, _ = runtime.personal_answer(ravi, q, "hi", today)
-    assert info["engine"] == "flow" and ans.sentences == code.sentences and sorted(ans.fields) == sorted(code.fields)
-    assert info["trace"][0]["capability"] == "account_balances"
-
-
-def test_no_custom_intent_leaves_understanding_unchanged():
-    system, schema, lenient = runtime.understanding_setup(SEED, UNDERSTAND_SYSTEM, UNDERSTAND_SCHEMA, UNDERSTAND_SCHEMA_LENIENT)
-    assert system is UNDERSTAND_SYSTEM and schema is UNDERSTAND_SCHEMA and lenient is UNDERSTAND_SCHEMA_LENIENT
-
-
 def _custom(mode: str):
     flow = {"id": "branch_hours", "name": "Branch hours", "status": "enabled", "mode": mode, "hook": "custom", "entry": [],
             "start": "say", "steps": {"say": {"id": "say", "type": "say", "label": "Hours", "response": "pm.hours",
@@ -118,22 +78,6 @@ def _custom(mode: str):
     return build(read_seed(), {"responses": {"pm.hours": {"name": "Branch hours"}},
                                "messages": {"pm.hours": {"en": "Most branches open on weekdays and alternate Saturdays."}},
                                "flows": {"branch_hours": flow}, "intents": {"branch_hours": intent | {"recognition": "custom"}}})
-
-
-def test_custom_intents_reach_the_model_and_route_only_when_live():
-    live = _custom("live")
-    system, schema, lenient = runtime.understanding_setup(live, UNDERSTAND_SYSTEM, UNDERSTAND_SCHEMA, UNDERSTAND_SCHEMA_LENIENT)
-    assert "branch_hours" in system and schema["properties"]["custom_intent"]["enum"] == ["branch_hours", "none"]
-    assert "custom_intent" not in UNDERSTAND_SCHEMA["properties"]  # the shared schema is never changed in place
-    u = Understanding("en", "general", "When does my branch open?", "", requests=[Request("general", "When does my branch open?")])
-    info = runtime.apply_custom_intent(u, {"custom_intent": "branch_hours"}, live)
-    assert info["routed"] and u.intent == "custom" and u.requests[0].personal["journey"] == "branch_hours"
-    content.use(live)
-    task = task_for(u.requests[0])
-    assert task.handler == "flow" and task.access == "open"  # no bank data: no verification needed
-    u2 = Understanding("en", "general", "x", "", requests=[Request("general", "x")])
-    info = runtime.apply_custom_intent(u2, {"custom_intent": "branch_hours"}, _custom("shadow"))
-    assert info["routed"] is False and u2.intent == "general"  # shadow: recognised and recorded, not routed
 
 
 def test_created_responses_need_translations_and_cant_be_removed_while_used():
@@ -169,8 +113,6 @@ def test_editor_endpoints(client, container):
     assert sim["outcome"] == "confirm" and "can't be undone" in " ".join(sim["said"])
     ran = client.post("/api/v1/content/tests/run", json={}).json()
     assert ran["failed"] == 0 and client.get("/api/v1/content").json()["draft"]["evidence"]["passed"] == ran["passed"]
-    parity = client.post("/api/v1/content/parity", json={"journey": "balance"}).json()
-    assert parity["differences"] == []
     req = client.post("/api/v1/content/requests", json={"journey": "balance", "need": "Callers ask when a hold will clear.",
                                                         "missing": "Expected clearing date of a hold"}).json()
     assert client.patch(f"/api/v1/content/requests/{req['id']}", json={"status": "reviewing"}).json()["status"] == "reviewing"
@@ -185,7 +127,20 @@ def test_a_draft_test_call_runs_the_draft_and_records_why(client, container):
     assert "smalltalk.thanks" in trace["data"]["phrases"]  # "why did Vaani say this?"
 
 
-def test_preview_catalogue_runs_hooked_flows_and_simulates_actions(container):
-    draft = replace(_with_flow(mode="legacy"), preview=True)
-    assert runtime.entry_flow(draft, "personal", {"topic": "balance"})["id"] == "balance"
-    assert runtime.entry_flow(_with_flow(mode="legacy"), "personal", {"topic": "balance"}) is None
+def test_the_banks_own_journeys_reach_the_model_only_when_live():
+    assert runtime.for_prompt(SEED) == ""  # none published: the agent's instructions are unchanged
+    live = _custom("live")
+    assert "- branch_hours: Branch hours" in runtime.for_prompt(live) and "Branch timings" in runtime.for_prompt(live)
+    assert runtime.journey_of(live, "branch_hours") == ("branch_hours", False)  # no bank data: no verification needed
+    assert runtime.for_prompt(_custom("legacy")) == "" and runtime.journey_of(_custom("legacy"), "branch_hours") is None
+    assert runtime.journey_of(replace(_custom("legacy"), preview=True), "branch_hours")  # a test call on the draft
+
+
+def test_a_live_journey_answers_in_a_call(client, container, monkeypatch):
+    llm = container.conversation.agent.llm
+    monkeypatch.setattr(llm, "reply", lambda messages: '@dept general\n@lang en\n@do journey {"intent": "branch_hours"}\nSure.')
+    live = _custom("live")
+    content.set_live(live)
+    sid = client.post("/api/v1/sessions", json={}).json()["id"]
+    reply = client.post("/api/v1/ask", json={"question": "When does my branch open?", "session_id": sid}).json()
+    assert reply["outcome"] == "answered" and "alternate Saturdays" in reply["answer"], reply

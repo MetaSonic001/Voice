@@ -1,0 +1,17 @@
+{
+  "about": "Kinds of document in the knowledge base. A file's kind comes from its own 'Type:' line, else from words in its address, folder or title; a person can change it on /kb. weight: how strongly its passages compete in search (1 = fully). Nothing is left out because of its kind. order: which are embedded first.",
+  "kinds": [
+    {"id": "rate_card", "name": "Rates", "weight": 1.0, "order": 1, "declared": ["rates", "rate"], "words": "interest[- ]rates?|rate[- ]card|rates?[- ]at[- ]a|\\bmclr\\b"},
+    {"id": "schedule_of_charges", "name": "Fees and charges", "weight": 1.0, "order": 1, "declared": ["charges", "fees"], "words": "schedule[- ]of[- ](charges|fees)|service[- ]fees?|charges|tariff|\\bsoc\\b|\\bmitc\\b"},
+    {"id": "article", "name": "Articles and news", "weight": 0.5, "order": 9, "declared": ["blog", "article", "news"], "words": "\\b(blogs?|articles?|news|press[- ]releases?|insights|magazine)\\b"},
+    {"id": "offer", "name": "Offers and campaigns", "weight": 0.6, "order": 7, "declared": ["offer", "campaign", "promotion"], "words": "\\b(offers?|campaigns?|cashback|promo(tion)?s?|contest)\\b"},
+    {"id": "corporate", "name": "About the company", "weight": 0.5, "order": 8, "declared": ["corporate", "investor", "career"], "words": "\\b(investors?|annual[- ]reports?|careers?|sustainability|shareholders?|board[- ]of[- ]directors|general[- ]meeting|csr|analyst[- ]reports?|scrutini[sz]er\\S*|about[- ]us)\\b"},
+    {"id": "form", "name": "Forms and agreements", "weight": 0.5, "order": 8, "declared": ["form"], "words": "\\b(application|request|registration|opening|modification)[- ]forms?\\b|\\bforms?\\b|\\b(loan|facility)[- ]agreements?\\b"},
+    {"id": "faq", "name": "Questions and answers", "weight": 1.0, "order": 2, "declared": ["faq", "support", "help"], "words": "\\bfaqs?\\b|frequently asked"},
+    {"id": "terms", "name": "Terms and conditions", "weight": 0.9, "order": 4, "declared": ["terms"], "words": "terms|conditions|\\bt(n|&)?c\\b"},
+    {"id": "policy", "name": "Policies", "weight": 0.9, "order": 4, "declared": ["policy"], "words": "polic(y|ies)|charter|notice"},
+    {"id": "brochure", "name": "Brochures", "weight": 0.9, "order": 5, "declared": ["brochure"], "words": "brochure|leaflet"},
+    {"id": "product_guide", "name": "Products and services", "weight": 1.0, "order": 3, "declared": ["product", "service"], "words": ""}
+  ],
+  "ended_offer_weight": 0.4
+}

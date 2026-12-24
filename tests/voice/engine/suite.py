@@ -63,7 +63,7 @@ def main() -> None:
     run.progress(done=0, total=_total(params.get("calls") or "", params.get("variants") or "", int(params.get("repeat") or 1)),
                  current="preparing the clips and connecting")
     cmd = [sys.executable, str(HERE / "run.py"), "--tag", tag, "--repeat", str(int(params.get("repeat") or 1)),
-           "--variants", params.get("variants") or "builtin,pipecat_smart_ai"]
+           "--variants", params.get("variants") or "builtin,pipecat_smart"]
     if params.get("calls"):
         cmd += ["--calls", params["calls"]]
     if params.get("note"):

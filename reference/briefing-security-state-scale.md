@@ -1,5 +1,8 @@
 # Briefing: security, authentication, guardrails, evaluations, state, scale and cost
 
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
+
 Prepared 9 Nov 2026 for review meetings. It answers ten questions about this platform:
 
 1. Row-level security

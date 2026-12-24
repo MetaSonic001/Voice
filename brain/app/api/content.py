@@ -13,7 +13,8 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import container
 from app.container import Container
-from app.services.registry import GUARDRAILS
+from app.services.content import SEED
+from app.services.guardrails import GUARDRAILS
 from app.services.releases import ReleaseError
 
 router = APIRouter(prefix="/v1/content", tags=["journeys"])
@@ -185,10 +186,21 @@ class Journey(BaseModel):
     journey: str = Field(max_length=60)
 
 
-@router.post("/parity")
-async def parity(body: Journey, c: Container = Depends(container)):
-    """The draft flow vs the code, on every demo caller x request x language (the migration check)."""
-    return await asyncio.to_thread(_releases(c).parity, body.journey)
+def match_intent(header) -> str:
+    """Which catalogue intent the agent's reading of a sentence corresponds to ("" when none): a custom intent it named,
+    else the intent whose `match` lists the capability it chose; the most specific one (its `args`) wins."""
+    name = header.capability
+    if name in ("journey", "own_journey"):
+        return str(header.args.get("intent") or "")
+    best, score = "", -1
+    for iid, intent in SEED.intents.items():  # the shipped ones: `match` is engineering's, a release can't change it
+        m = intent.get("match") or {}
+        if intent.get("recognition") != "code" or name not in (m.get("capability") or []):
+            continue
+        wanted = m.get("args") or {}
+        if all(header.args.get(k) in v for k, v in wanted.items()) and len(wanted) > score:
+            best, score = iid, len(wanted)
+    return best
 
 
 class RoutingCheck(BaseModel):
@@ -198,10 +210,9 @@ class RoutingCheck(BaseModel):
 
 @router.post("/intents/check")
 async def check_routing(body: RoutingCheck, c: Container = Depends(container)):
-    """Run intent examples through the real understanding step on the draft and report which intent each reached.
+    """Run intent examples through the real agent on the draft and report which intent each reached.
     Uses the LLM: one call per example (at most `limit`)."""
     from app.services import content as catalogue
-    from app.services.runtime import match_intent
 
     catalog = await asyncio.to_thread(_releases(c).draft_catalog, True)  # as a preview: draft intents count as live
     todo = [(iid, lang, ex) for iid, it in catalog.intents.items() if not body.intents or iid in body.intents
@@ -211,8 +222,7 @@ async def check_routing(body: RoutingCheck, c: Container = Depends(container)):
     try:
         for iid, lang, example in todo:
             try:
-                u, meta = await c.conversation.understand(example, [])
-                got = match_intent(u, meta, catalog)
+                got = match_intent(await c.conversation.agent.classify(example))
                 results.append({"intent": iid, "language": lang, "example": example, "got": got, "ok": got == iid})
             except Exception as e:  # one failure (a rate limit) must not lose the rest
                 results.append({"intent": iid, "language": lang, "example": example, "got": "", "ok": False,

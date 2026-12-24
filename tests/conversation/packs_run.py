@@ -143,10 +143,8 @@ def check(turn: dict, reply: dict, trace: dict) -> dict[str, bool]:
 
 def kinds_of(trace: dict) -> list[str]:
     """What the turn was taken for. The agent records the request it dealt with, and "also" for each other one it kept."""
-    data = trace.get("data") or {}
-    if vaani := data.get("vaani"):
-        return [vaani.get("intent") or "general"] + ["also"] * len((vaani.get("header") or {}).get("also") or [])
-    return [r["kind"] for r in (data.get("understanding") or {}).get("requests") or []]
+    vaani = (trace.get("data") or {}).get("vaani")
+    return [vaani.get("intent") or "general"] + ["also"] * len((vaani.get("header") or {}).get("also") or []) if vaani else []
 
 
 def evidence(item: dict, before: list[tuple[dict, bool]]) -> tuple[dict[str, bool], dict]:
@@ -171,13 +169,11 @@ def verified(client, sid: str) -> bool:
 
 
 def requests_of(trace: dict) -> list[str]:
-    out = []
-    for r in ((trace.get("data") or {}).get("understanding") or {}).get("requests") or []:
-        p = r.get("personal") or {}
-        filters = " ".join(f"{k}={p[k]}" for k in ("account", "period", "keyword", "direction", "count", "total", "item")
-                           if p.get(k) and p.get(k) != "any")
-        out.append(f"{r['kind']}:{p.get('topic', '')}/{p.get('detail', '')} {filters}".strip())
-    return out
+    """The step the agent asked for, with its arguments ("transactions count=5"), and what it kept for later."""
+    header = ((trace.get("data") or {}).get("vaani") or {}).get("header") or {}
+    args = " ".join(f"{k}={v}" for k, v in (header.get("args") or {}).items() if v not in ("", None, 0))
+    step = [f"{header['capability']} {args}".strip()] if header.get("capability") else []
+    return step + [f"also: {a.get('label') or a.get('ask', '')}" for a in header.get("also") or [] if isinstance(a, dict)]
 
 
 def load_pack(name: str, only: list[str]) -> list[dict]:
@@ -224,6 +220,7 @@ async def main() -> None:
           flush=True)
 
     s = Settings(llm_replay_dir=CACHE, judge_mode="off")
+    model = s.agent_model or s.answer_model
     c = build(s, start_worker=False)
     replay = c.llm  # outermost: a cache hit never reaches the gate
     gate = Gate(replay.inner, live, int(params.get("max_live_calls") or 0))
@@ -261,8 +258,8 @@ async def main() -> None:
                     not_cached = "live-call cap reached" if live else "not in the replay cache"
                     break
                 if pacer and gate.real_calls > calls_before:
-                    pacer.add(s.understand_model)
-                    await pacer.wait(s.understand_model)
+                    pacer.add(model)
+                    await pacer.wait(model)
                 checks = check(turn, r, trace)
                 found, did = evidence(item, traced)
                 checks |= found
@@ -272,7 +269,7 @@ async def main() -> None:
                 ok_all &= ok
                 t = r.get("timings") or {}
                 steps.append({"say": turn["say"], "outcome": r.get("outcome"), "ok": ok, "checks": checks,
-                              "answer": r.get("answer"), "total_ms": t.get("total_ms"), "understand_ms": t.get("understand_ms"),
+                              "answer": r.get("answer"), "total_ms": t.get("total_ms"), "first_ms": t.get("first_reply_ms"),
                               "kinds": kinds_of(trace),
                               "requests": requests_of(trace), "trace_id": r.get("trace_id"), "verified": was_verified,
                               "spoken_issues": code_checks.spoken_issues(r.get("answer") or "", r.get("speech_text")), **did})
@@ -306,9 +303,8 @@ async def main() -> None:
         "not_cached": sum(r["status"] == "skipped" for r in rows),
         "by_class": {k: {"ok": sum(v), "n": len(v)} for k, v in by_class.items()},
         "turn_ms_p50": perc([x["total_ms"] for x in steps], 0.5), "turn_ms_p95": perc([x["total_ms"] for x in steps], 0.95),
-        "understand_ms_p50": perc([x["understand_ms"] for x in steps], 0.5),
-        "understand_ms_p95": perc([x["understand_ms"] for x in steps], 0.95),
-        "models": {"understand": s.understand_model, "answer": s.answer_model}, "setup_id": c.conversation.setup_id,
+        "first_ms_p50": perc([x["first_ms"] for x in steps], 0.5), "first_ms_p95": perc([x["first_ms"] for x in steps], 0.95),
+        "models": {"agent": model}, "setup_id": c.conversation.setup_id,
         "minutes": round((time.perf_counter() - started) / 60, 1),
     }
     price = (gate.tokens["prompt"] - gate.tokens["cached"]) * s.price_llm_input_per_m + gate.tokens["cached"] * \

@@ -14,8 +14,8 @@ What is left, in three lists. Tick items here and log them in `progress-tracker.
 | A5 | Build the UAT `SEARCH_MODELS=embed` images before ECR | Local CPU development images now built; Linux UI production compilation passes. UAT model-bundled image and full live-stack startup remain separate checks. |
 | A6 | Live voice checks: a pause mid-sentence, a stop word while the agent speaks, the opener | Fixed in code, not heard live |
 | A7 | Known bug: an English turn answered in Hinglish after a Hindi turn | Fixed in code 23 Nov (`reply_language`); confirm live |
-| A11 | On Bedrock: pack `departments` (cap 55), pack `replies` (cap 45), then `smoke` (cap 60) once; the free speed check; four live calls | ADR 0043 and 0044 changed the prompt; not measured on the real model |
-| A12 | Delete the older engine (its understanding prompt, word lists and most `bank.*` sentences) once A11 passes | ADR 0044: it is only the kill switch now |
+| A11 | On Bedrock: pack `departments` (cap 55), then `topics` (cap 40), `replies` (cap 45), `smoke` (cap 60); the free speed check; four live calls | The prompt, the knowledge base and the engine changed (ADR 0043-0046); **not measured on the real model or live** |
+| A12 | A new website crawl whenever AU changes rates: drop the ZIP or folder on `/kb` (changed pages become new versions) | Rates on the site changed on 16 Dec; ours are from the crawl of 23 Dec |
 | A8 | Open product questions | Tracker, "Open questions" |
 | A9 | Verify live hot reload in Docker when permitted | Linux production UI compilation and TypeScript now pass with the AU certificate. Isolated live-reload check was declined. |
 | A10 | AU-owned hidden holdout and repeated fresh critical cases | Zero observed unauthorised disclosures/harmful actions required in agreed suite; report size/failures. Replay and four public examples are insufficient. |

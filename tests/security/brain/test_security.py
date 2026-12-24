@@ -4,7 +4,8 @@ import re
 
 import pytest
 
-from app.services.conversation import Conversation
+from app.agent.checks import Checker
+from app.agent.slots import Slots
 from app.services.guard import injection, instruction_like, risk_flags, unsafe_output
 from app.services.privacy import is_code_entry
 
@@ -141,6 +142,5 @@ def test_a_link_not_in_the_sources_is_blocked(text):
 
 
 def test_a_blocked_sentence_is_never_released():
-    checks = []
-    reason = Conversation._check_sentence("Please tell me your OTP [1].", [object()], [SOURCES], [], set(), checks)
-    assert reason == "unsafe_output" and checks[-1]["unsafe"] == "asks_for_secret"
+    checker = Checker(Slots(), SOURCES)
+    assert checker.sentence("Please tell me your OTP.") is None and checker.dropped[-1]["why"] == "unsafe"

@@ -10,7 +10,7 @@ Every test of the voice agent, in one place (ADR 0039). Results show on the UI p
 | `integration/` | The whole brain (or Pipecat) with a fake LLM and fake voice on a throwaway Postgres | free, ~3 min |
 | `security/` | Keypad-only codes, no OTP or PII in logs or prompts, injection and secret-request guards, clean slate | free |
 | `resilience/` | What callers get when Bedrock, Sarvam, the bank or search fail | free |
-| `conversation/` | `packs/` (smoke 24, departments 16, replies 9, regression 33, attacks 25, golden 105, redteam 7 campaigns), `packs_run.py`, `redteam.py` (adaptive attacker), `checks.py` (the code checks every reply gets), `golden.py`, `retrieval.py`, `cache/` (replay cache, not in git) | replay = free; live = paid |
+| `conversation/` | `packs/` (smoke 24, departments 16, topics 10, replies 9, regression 33, attacks 25, golden 105, redteam 7 campaigns), `packs_run.py`, `redteam.py` (adaptive attacker), `checks.py` (the code checks every reply gets), `golden.py`, `retrieval.py`, `cache/` (replay cache, not in git) | replay = free; live = paid |
 | `voice/engine/` | The engine test: recorded calls into the voice set-ups over WebRTC with real Sarvam (was `voicetest/`; its README) | paid |
 | `voice/turntaking/` | The turn-taking bench: 70 scripted moments through real Silero and Smart Turn (was `brain/pipecat_bench/`) | free |
 | `load/` | Many callers at once on the real brain with a stand-in LLM: latency, errors, CPU, memory, loop lag, calls per vCPU | free |
@@ -27,7 +27,7 @@ python -m tests run unit                               any suite; the run shows 
 python -m tests run unit --set part=pipecat --set match=smart_turn
 python -m tests run conversation --set pack=smoke      replay only: free
 python -m tests run conversation --set pack=attacks --set mode=live --set max_live_calls=40   company laptop (Bedrock)
-python -m tests run retrieval                          search only, free
+python -m tests run retrieval                          search only, free: 79 golden + 74 website questions (`--set questions=golden` for one)
 python -m tests run load --set steps=1,5,10,20 --set seconds=60
 python -m tests run voice-engine --set calls=C01,C05   needs a running brain; real Sarvam and Bedrock
 python -m pytest tests                                 plain pytest still works (from brain/: python -m pytest ../tests)

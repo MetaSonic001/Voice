@@ -24,6 +24,8 @@ from app.services.callrecords import CallRecords
 from app.services.conversation import Conversation
 from app.services.desk import HandoffService, LocalServiceDesk
 from app.services.documents import DocumentService
+from app.services.kbupload import KbUploads
+from app.services.kbview import KbView
 from app.services.evals import EvalRunner
 from app.services.journeys import Journeys
 from app.services.recordings import RecordingStore
@@ -82,6 +84,8 @@ class Container:
     # The LLM for work no caller waits on (call judge, hand-over summary, copilot, translations): never hedged.
     # The same object as `llm` when hedging is off or the LLM was given (tests).
     background_llm: LLM | None = None
+    uploads: KbUploads | None = None
+    kb: KbView | None = None
 
     async def close(self) -> None:
         self.worker.stop()
@@ -122,7 +126,7 @@ def _build_provider(s: Settings, hedge: bool = True) -> LLM:
     if s.llm_provider == "bedrock":
         from app.adapters.bedrock import BedrockLLM
 
-        # "low" for the calls that pass no effort (hand-over summary, judge); understanding and answers pass their own
+        # "low" for the calls that pass no effort (hand-over summary, judge); the agent passes its own
         return BedrockLLM(s.aws_region, s.llm_timeout_s, api_key=s.aws_bearer_token_bedrock.get_secret_value(),
                           idle_reset_s=s.llm_idle_reset_s, hedge_after_s=s.llm_hedge_after_ms / 1000 if hedge else 0.0,
                           stream_api=s.bedrock_stream_api, cache_mode=s.bedrock_cache_mode,
@@ -357,9 +361,11 @@ def build(settings: Settings, *, start_worker: bool = True, overrides: dict | No
     else:
         db.ensure_vector_index(embedder.name, embedder.dim)
     documents = DocumentService(db, store, ParserRouter(), embedder, settings, vectors)
-    worker = IngestWorker(db, documents, settings.worker_poll_s)
     traces = TraceStore(db)
     retriever = Retriever(db, embedder, reranker, settings, vectors)
+    uploads = KbUploads(db, store, documents, settings)
+    worker = IngestWorker(db, documents, settings.worker_poll_s, uploads, lambda: retriever.last_question)
+    kb = KbView(db, documents, worker, uploads, settings)
     auth = AuthService(db, bank, settings) if bank else None
     audit = AuditStore(db)
     call_records = CallRecords(db, audit, o.get("call_record_files") or build_call_record_files(settings), settings)
@@ -378,13 +384,8 @@ def build(settings: Settings, *, start_worker: bool = True, overrides: dict | No
     journeys = Journeys(bank, auth, ticket_desk, handoffs, audit, settings) if auth else None
     conversation = Conversation(llm, retriever, traces, settings, auth, audit, journeys)
     reviews = ReviewService(db, audit, background_llm, settings)
-    summariser = Summariser(background_llm, settings.understand_model, audit, handoffs)
+    summariser = Summariser(background_llm, settings.answer_model, audit, handoffs)
     conversation.summariser = summariser
-    if settings.agent_engine == "vaani":  # the one-call agent (agent/turn.py, ADR 0040); v1 keeps everything else
-        from app.agent.turn import Agent
-
-        conversation.agent = Agent(llm, retriever, settings, auth, journeys, traces, auth_step=conversation._auth_step,
-                                   settle_step=conversation._settle_step)
     if settings.pii_guard:  # loads the model once (seconds) and warms it up; a missing model stops the start
         from app.adapters.pii_model import PIIModelMasker
 
@@ -403,8 +404,8 @@ def build(settings: Settings, *, start_worker: bool = True, overrides: dict | No
         worker.start()
         call_records.start()
         releases.start()
-    log(logger, "container ready", llm=settings.llm_provider, engine=settings.agent_engine, voice=bool(voice), device=getattr(embedder, "device", "-"),
+    log(logger, "container ready", llm=settings.llm_provider, voice=bool(voice), device=getattr(embedder, "device", "-"),
         startup_ms=round((time.perf_counter() - t) * 1000))
     return Container(settings, db, embedder, reranker, llm, documents, worker, traces, retriever, conversation, evals, voice,
                      bank, auth, audit, recordings, service_desk, handoffs, bank_server, reviews, summariser, call_records,
-                     releases, background_llm)
+                     releases, background_llm, uploads, kb)

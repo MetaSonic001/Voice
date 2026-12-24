@@ -51,7 +51,7 @@ async def main() -> None:
                  duration_ms=(time.perf_counter() - state["t"]) * 1000, message=why, outcome=row["outcome"],
                  expect=row["expect"], answer=row["answer"], facts_ok=row["facts_ok"], rank=row["rank"],
                  fused_rank=row["fused_rank"], trace_id=row["trace_id"],
-                 stages={k: t.get(k) for k in ("understand_ms", "embed_ms", "dense_ms", "keyword_ms", "rerank_ms",
+                 stages={k: t.get(k) for k in ("embed_ms", "dense_ms", "keyword_ms", "rerank_ms",
                                                "llm_ttft_ms", "llm_ms", "total_ms")})
         run.progress(done=state["n"], current=item["id"])
         state["t"] = time.perf_counter()

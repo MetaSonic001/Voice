@@ -21,8 +21,7 @@ def setup_of(settings, prompt_version: str) -> tuple[str, dict]:
 
     setup = {
         "llm_provider": settings.llm_provider,
-        "understand_model": settings.understand_model, "understand_effort": effort(settings.understand_reasoning_effort),
-        "answer_model": settings.answer_model, "answer_effort": effort(settings.answer_reasoning_effort),
+        "agent_model": settings.agent_model or settings.answer_model, "agent_effort": effort(settings.agent_reasoning_effort),
         "stt": settings.stt_provider + (f" {settings.sarvam_stt_model}" if settings.stt_provider.startswith("sarvam") else ""),
         "tts": settings.tts_provider + (f" {settings.sarvam_tts_model}" if settings.tts_provider.startswith("sarvam") else ""),
         "search": f"{settings.search_provider} {settings.search_runtime} {settings.device}",

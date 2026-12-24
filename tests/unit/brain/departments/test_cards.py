@@ -1,5 +1,5 @@
-"""Cards department (app/departments/cards): the model's arguments become v1's card request; the action runs only
-through v1's card journey (confirmation line, pending "yes"), never by itself."""
+"""Cards department (app/departments/cards): the model's arguments become a card request; the action runs only
+through the card journey (confirmation line, pending "yes"), never by itself."""
 
 import asyncio
 from types import SimpleNamespace

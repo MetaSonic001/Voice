@@ -1,4 +1,4 @@
-"""Which search passages are good enough to answer from: one rule for both conversation engines (v1 and Vaani).
+"""Which search passages are good enough to answer from: one rule for every search.
 
 With the reranker (GPU): its score decides. Without it (CPU): the closest passage by meaning (embedding similarity)
 decides. When the search vector came too late (SEARCH_TIMEOUT_S), there is no similarity score: the keyword hits are

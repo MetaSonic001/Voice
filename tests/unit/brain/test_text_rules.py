@@ -110,34 +110,6 @@ def test_reply_language_follows_the_callers_words_not_one_misheard_filler():
     assert reply_language("हिंदी में बात कीजिए", "hi", "en") == "hi"
 
 
-# ───────── the opener (22 Nov 2026: replaces the timed filler) ─────────
-
-def _u(opener, kind="general", lang="en", **kw):
-    from app.domain import Request, Understanding
-
-    req = Request(kind, "What is the FD rate?", scope=kw.pop("scope", ""), goal=kw.pop("goal", "info"))
-    return Understanding(lang, kind, "What is the FD rate?", "", requests=[req], opener=opener, **kw)
-
-
-def test_opener_is_said_only_for_a_checked_kb_question():
-    from app.services.conversation import opener_for
-
-    assert opener_for(_u("Sure, let me check the FD rates for you"), "en", guided=False) == \
-        "Sure, let me check the FD rates for you."
-    assert opener_for(_u("जी, मैं FD की जानकारी देखती हूँ।", lang="hi"), "hi", guided=False).endswith("।")
-    for u, why in [(_u("Let me check that.", kind="personal"), "bank data is a template, ready at once"),
-                   (_u("Let me check that.", risk=["lost_card"]), "fraud has its own approved opening"),
-                   (_u("Let me check that.", scope="choose"), "a guided flow asks its own question"),
-                   (_u("The rate is 7.75%, let me check."), "never a figure"),
-                   (_u("Which tenure do you want?"), "never a question"),
-                   (_u("I've blocked it for you."), "never an outcome"),
-                   (_u("Okay"), "too short"),
-                   (_u(""), "nothing written")]:
-        assert opener_for(u, "en", guided=False) == "", why
-    assert opener_for(_u("Let me check that."), "en", guided=True) == ""  # a guided flow is waiting
-    assert opener_for(_u("Let me check that."), "hi", guided=False) == ""  # reply language changed by code
-
-
 @pytest.mark.parametrize("heard,verdict", [
     ("debit card", "interrupt"), ("the debit card ending two two zero eight", "interrupt"), ("Zenith Plus", "interrupt"),
     ("which card would you like to block the credit card ending two two zero eight", "echo"),  # half the question back
@@ -150,19 +122,6 @@ def test_naming_an_offered_option_is_an_answer_not_echo(heard, verdict):
 
 def test_echo_of_a_short_sentence():
     assert classify_barge("ten thousand rupees", 0.0, "Ten thousand rupees.") == "echo"
-
-
-def test_a_clarify_question_drops_a_rate_range_built_from_rows():
-    from app.services.conversation import _no_built_range
-
-    # call 780c1892: the range was put together from a few rows (7.60% existed elsewhere)
-    rows = ["12 months: 7.25% | senior 7.75%", "5 years: 4.00% general", "2 years: 7.50% senior"]
-    built = "Senior citizen rates range from 4.00% to 7.50% depending on the tenure [1][2]. For how long would you like to keep it?"
-    assert _no_built_range(built, rows) == "For how long would you like to keep it?"
-    stated = ["Savings interest: 3.00% to 7.00% per annum depending on the balance slab."]
-    asked = "It is 3.00% to 7.00% depending on the balance [1]. What balance do you usually keep?"
-    assert _no_built_range(asked, stated) == asked  # one passage states that range itself
-    assert _no_built_range("It depends on the tenure [1]. How long?", rows) == "It depends on the tenure [1]. How long?"
 
 
 @pytest.mark.parametrize("text,lang,said", [

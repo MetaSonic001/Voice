@@ -87,8 +87,9 @@ def activate_version(doc_id: str, version_no: int, c: Container = Depends(contai
 
 
 @router.post("/documents/{doc_id}/reindex")
-def reindex_document(doc_id: str, c: Container = Depends(container)):
-    return c.documents.reindex(doc_id)
+def reindex_document(doc_id: str, as_is: bool | None = Query(None, description="true = without cleaning, false = with; default: as before"),
+                     c: Container = Depends(container)):
+    return c.documents.reindex(doc_id, as_is)
 
 
 @router.post("/reindex")

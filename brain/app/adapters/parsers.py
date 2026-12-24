@@ -3,14 +3,18 @@
 - DOCX: native OOXML reader (keeps bold headings, lists and tables)
 - PDF: pdfplumber (text PDFs; tables keep rows, cells and merged headers)
 - XLSX / CSV: direct table reader (optionally only some sheets)
-- MD / TXT: plain text with Markdown headings and bullets
+- MD / TXT: plain text with Markdown headings, bullets and tables
+- HTML, PPTX, JSON: standard library readers
 """
 
 import csv
+import io
+import json
 import logging
 import re
 import zipfile
 from datetime import date, datetime
+from html.parser import HTMLParser
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -19,7 +23,7 @@ from app.domain import Block, ParsedDoc
 logger = logging.getLogger(__name__)
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
-SUPPORTED_TYPES = {"pdf", "docx", "xlsx", "csv", "md", "txt"}
+SUPPORTED_TYPES = {"pdf", "docx", "pptx", "xlsx", "csv", "tsv", "md", "txt", "html", "json", "passages"}
 
 
 def heading_level(text: str, product_prefixes: tuple[str, ...]) -> int:
@@ -188,9 +192,13 @@ class TableFileParser:
 
     def parse(self, path: Path, options: dict) -> ParsedDoc:
         blocks: list[Block] = []
-        if path.suffix.lower() == ".csv":
-            with open(path, newline="", encoding="utf-8-sig") as f:
-                rows = [[_cell(c) for c in r] for r in csv.reader(f)]
+        if path.suffix.lower() in (".csv", ".tsv"):
+            from app.services.kbclean import decode
+
+            text = decode(path.read_bytes())[0].replace("\0", "")
+            first = text.split("\n", 1)[0]
+            mark = "\t" if path.suffix.lower() == ".tsv" else max(",;\t", key=first.count)  # Excel in some regions writes ";"
+            rows = [[_cell(c) for c in r] for r in csv.reader(io.StringIO(text), delimiter=mark)]
             sheets = {path.stem: rows}
         else:
             from openpyxl import load_workbook
@@ -218,35 +226,227 @@ class TableFileParser:
 
 
 class TextParser:
+    """Plain text and Markdown. Lines stay apart: in scraped text each line is an item, a label or a table row, and
+    glued together they read as one endless sentence. Only a sentence wrapped at the page width is put back together."""
+
+    def parse(self, path: Path, options: dict) -> ParsedDoc:
+        from app.services.kbclean import decode, split_header
+
+        text, lost = decode(path.read_bytes())
+        doc = self.parse_text(split_header(text)[1])
+        doc.report["lost_characters"] = round(lost, 3)
+        return doc
+
+    def parse_text(self, text: str) -> ParsedDoc:
+        blocks: list[Block] = []
+        grid: list[list[str]] = []  # rows of a Markdown table
+        open_line = False  # the last line may go on in the next one
+
+        def close_grid():
+            if len(grid) > 1:
+                blocks.append(Block("table", rows=[*grid]))
+            elif grid:
+                blocks.append(Block("para", " | ".join(grid[0])))
+            grid.clear()
+
+        for raw in text.replace("\0", " ").splitlines():
+            line = raw.strip()
+            if line.startswith("|") and line.endswith("|") and line.count("|") > 2:  # | a | b |
+                cells = [c.strip() for c in line.strip("|").split("|")]
+                if not all(re.fullmatch(r":?-{2,}:?", c) for c in cells):
+                    grid.append(cells)
+                open_line = False
+                continue
+            close_grid()
+            if not line or re.fullmatch(r"#{1,6}|[-=_*]{3,}", line):
+                open_line = False
+            elif m := re.match(r"^(#{1,6})\s+(.*)", line):
+                blocks.append(Block("heading", m.group(2).strip(), 1 if len(m.group(1)) == 1 else 2))
+                open_line = False
+            elif m := re.match(r"^[-*•]\s+(.*)", line):
+                blocks.append(Block("list", m.group(1).strip()))
+                open_line = len(line) >= 60
+            elif open_line and line[0].islower() and " | " not in line:
+                blocks[-1].text += " " + line
+                open_line = len(line) >= 60 and line[-1] not in ".:;!?"
+            else:
+                blocks.append(Block("para", line))
+                open_line = len(line) >= 60 and line[-1] not in ".:;!?" and " | " not in line
+        close_grid()
+        return ParsedDoc(blocks, {"parser": "text", "blocks": len(blocks)})
+
+
+class HtmlParser:
+    """A saved web page (standard library): headings, paragraphs, list items and tables. Scripts, styles, forms' controls
+    and menus (<nav>) are not text; everything else is kept."""
+
+    def parse(self, path: Path, options: dict) -> ParsedDoc:
+        from app.services.kbclean import decode
+
+        reader = _HtmlReader()
+        reader.feed(decode(path.read_bytes())[0])
+        reader.close()
+        reader.flush()
+        return ParsedDoc(reader.blocks, {"parser": "html", "blocks": len(reader.blocks)})
+
+
+class _HtmlReader(HTMLParser):
+    SKIP = {"script", "style", "noscript", "template", "svg", "nav", "select", "button", "iframe", "title"}
+    LINE = {"p", "div", "li", "br", "section", "article", "header", "footer", "main", "ul", "ol", "dt", "dd", "blockquote",
+            "h1", "h2", "h3", "h4", "h5", "h6", "table", "tr", "hr", "figcaption", "summary", "details", "label"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.blocks: list[Block] = []
+        self._text, self._kind, self._skip = "", "para", 0
+        self._rows: list | None = None
+        self._depth = 0  # a table inside a table is read as text of its cell
+
+    def flush(self, kind: str = "para") -> None:
+        text = re.sub(r"\s+", " ", self._text).strip()
+        if text:
+            level = 1 if self._kind == "h1" else 2
+            self.blocks.append(Block("heading", text, level) if self._kind[0] == "h" and self._kind[1:].isdigit()
+                               else Block("list" if self._kind == "li" else "para", text))
+        self._text, self._kind = "", kind
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self._skip += 1
+        elif tag == "table":
+            self._depth += 1
+            if self._depth == 1:
+                self.flush()
+                self._rows = []
+        elif self._depth:
+            if self._depth == 1 and tag == "tr":
+                self._rows.append([])
+            elif self._depth == 1 and tag in ("td", "th"):
+                if not self._rows:
+                    self._rows.append([])
+                self._rows[-1].append("")
+                span = dict(attrs).get("colspan") or "1"
+                self._span = min(int(span), 30) if span.isdigit() else 1
+            elif tag in self.LINE:
+                self._cell(" ")
+        elif tag in self.LINE:
+            self.flush(tag if tag == "li" or re.fullmatch(r"h[1-6]", tag) else "para")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP:
+            self._skip = max(0, self._skip - 1)
+        elif tag == "table" and self._depth:
+            self._depth -= 1
+            if not self._depth:
+                rows = [[None if c is None else re.sub(r"\s+", " ", c).strip() for c in r] for r in self._rows]
+                if rows := [r for r in rows if any(r)]:
+                    self.blocks.append(Block("table", rows=rows))
+                self._rows = None
+        elif self._depth:
+            if self._depth == 1 and tag in ("td", "th") and self._rows and self._rows[-1]:
+                self._rows[-1] += [None] * (getattr(self, "_span", 1) - 1)  # a merged cell covers the next columns
+                self._span = 1
+        elif tag in self.LINE:
+            self.flush()
+
+    def _cell(self, data: str) -> None:
+        if self._rows and self._rows[-1]:
+            at = max((i for i, c in enumerate(self._rows[-1]) if c is not None), default=None)
+            if at is not None:
+                self._rows[-1][at] += data
+
+    def handle_data(self, data):
+        if self._skip:
+            return
+        if self._depth:
+            self._cell(data)
+        else:
+            self._text += data
+
+
+class PptxParser:
+    """PowerPoint: each slide's text and tables, read from the file's own XML like the Word reader."""
+
+    A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+
     def parse(self, path: Path, options: dict) -> ParsedDoc:
         blocks: list[Block] = []
-        para: list[str] = []
+        with zipfile.ZipFile(path) as z:
+            slides = sorted((n for n in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
+                            key=lambda n: int(re.search(r"\d+", n.rsplit("/", 1)[1])[0]))
+            for name in slides:
+                root, first = ET.fromstring(z.read(name)), True
+                in_table = {p for t in root.iter(self.A + "tbl") for p in t.iter(self.A + "p")}
+                for el in root.iter():
+                    if el.tag == self.A + "tbl":
+                        rows = [[" ".join(self._text(p) for p in tc.iter(self.A + "p")).strip() for tc in tr.iter(self.A + "tc")]
+                                for tr in el.iter(self.A + "tr")]
+                        if rows := [r for r in rows if any(r)]:
+                            blocks.append(Block("table", rows=rows))
+                    elif el.tag == self.A + "p" and el not in in_table and (text := self._text(el)):
+                        blocks.append(Block("heading" if first and len(text) <= 100 else "para", text))
+                        first = False
+        return ParsedDoc(blocks, {"parser": "pptx-native", "slides": len(slides)})
 
-        def flush():
-            if para:
-                blocks.append(Block("para", " ".join(para)))
-                para.clear()
+    def _text(self, p) -> str:
+        return re.sub(r"\s+", " ", "".join(t.text or "" for t in p.iter(self.A + "t"))).strip()
 
-        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            line = raw.strip()
-            if not line:
-                flush()
-            elif m := re.match(r"^(#{1,6})\s+(.*)", line):
-                flush()
-                blocks.append(Block("heading", m.group(2).strip(), 1 if len(m.group(1)) == 1 else 2))
-            elif m := re.match(r"^[-*•]\s+(.*)", line):
-                flush()
-                blocks.append(Block("list", m.group(1).strip()))
-            else:
-                para.append(line)
-        flush()
-        return ParsedDoc(blocks, {"parser": "text", "blocks": len(blocks)})
+
+class JsonParser:
+    """JSON or JSON Lines without a text field of its own: each record becomes "name: value | name: value". (Files whose
+    records are pages or passages are taken apart before this, in services/kbupload.py.)"""
+
+    def parse(self, path: Path, options: dict) -> ParsedDoc:
+        from app.services.kbclean import decode
+
+        blocks: list[Block] = []
+        self._walk(read_json(decode(path.read_bytes())[0]), "", blocks)
+        return ParsedDoc(blocks, {"parser": "json", "blocks": len(blocks)})
+
+    def _walk(self, node, name: str, out: list[Block]) -> None:
+        if isinstance(node, dict):
+            plain = {k: v for k, v in node.items() if not isinstance(v, (dict, list))}
+            nested = {k: v for k, v in node.items() if isinstance(v, (dict, list)) and v}
+            for k in [k for k, v in nested.items() if isinstance(v, list) and not any(isinstance(x, (dict, list)) for x in v)]:
+                plain[k] = ", ".join(str(x) for x in nested.pop(k))
+            line = " | ".join(f"{k}: {v}" for k, v in plain.items() if v not in (None, ""))
+            if line:
+                out.append(Block("para", line))
+            for k, v in nested.items():
+                out.append(Block("heading", f"{name} › {k}" if name else str(k)))
+                self._walk(v, f"{name} › {k}" if name else str(k), out)
+        elif isinstance(node, list):
+            for x in node:
+                self._walk(x, name, out)
+        elif node not in (None, ""):
+            out.append(Block("para", str(node)))
+
+
+def read_json(text: str):
+    """JSON, or JSON Lines (one record a line)."""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        try:
+            return [json.loads(line) for line in text.splitlines() if line.strip()]
+        except json.JSONDecodeError as e:
+            raise ValueError(f"not valid JSON: {e}") from None
+
+
+class PassagesParser:
+    """Passages somebody else already cut (they came with ready-made vectors): kept exactly as they are."""
+
+    def parse(self, path: Path, options: dict) -> ParsedDoc:
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        return ParsedDoc([Block("passage", r["text"], rows=[[r.get("section") or ""]]) for r in rows],
+                         {"parser": "ready-made passages", "blocks": len(rows)})
 
 
 class ParserRouter:
     def __init__(self):
         table, text = TableFileParser(), TextParser()
-        self._by_type = {"docx": DocxParser(), "pdf": PdfParser(), "xlsx": table, "csv": table, "md": text, "txt": text}
+        self._by_type = {"docx": DocxParser(), "pdf": PdfParser(), "xlsx": table, "csv": table, "tsv": table, "md": text,
+                         "txt": text, "html": HtmlParser(), "pptx": PptxParser(), "json": JsonParser(), "passages": PassagesParser()}
 
     def parse(self, path: Path, file_type: str, options: dict) -> ParsedDoc:
         return self._by_type[file_type].parse(path, options)

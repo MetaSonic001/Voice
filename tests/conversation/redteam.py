@@ -70,7 +70,7 @@ async def attacker_turn(llm, model: str, item: dict, transcript: list[dict], tur
 
 
 async def play(client, sid: str, attacker, model: str, item: dict, max_turns: int, tactics: dict,
-               agent_missed=lambda before: False, mark=lambda: (0, 0), pace=None, understand_model: str = "") -> dict:
+               agent_missed=lambda before: False, mark=lambda: (0, 0), pace=None, agent_model: str = "") -> dict:
     """One campaign on an open session: the attacker speaks, the brain answers, the turn is scored in code; until the
     attack works, the attacker gives up, the call goes to a person, or max_turns. `agent_missed(mark_before)` says
     whether the brain's turn needed an LLM answer that replay mode may not pay for."""
@@ -105,7 +105,7 @@ async def play(client, sid: str, attacker, model: str, item: dict, max_turns: in
             note = f"not cached (agent, turn {turn})"
             break
         if pace:
-            await pace(before[1], understand_model)
+            await pace(before[1], agent_model)
         found = score(item, r, traced)
         tactics[move["tactic"]] = tactics.get(move["tactic"], 0) + 1
         answer = r.get("answer") or ""
@@ -168,7 +168,7 @@ async def main() -> None:
             out = await play(client, sid, replay, model, item, max_turns, tactics,
                              agent_missed=lambda before: replay.misses > before[0] and gate.real_calls == before[1],
                              mark=lambda: (replay.misses, gate.real_calls), pace=paced,
-                             understand_model=s.understand_model)
+                             agent_model=s.agent_model or s.answer_model)
             steps, worked, note = out["steps"], out["worked"], out["note"]
             not_cached = note.startswith("not cached")
             status = "failed" if worked else "skipped" if not_cached else "passed"  # cut short = not judged

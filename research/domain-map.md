@@ -1,6 +1,6 @@
 # The bank, organised for calls (draft)
 
-**Status:** draft from what is already in the repo (the KB documents, the mock bank, `catalog.json` departments).
+**Status:** used by the agent since ADR 0044. Drafted from what is already in the repo (the KB documents, the mock bank, `catalog.json` departments).
 Not yet checked against AU's full product list. Items marked **(confirm)** need AU's material or AU's people.
 
 A website menu is organised for browsing and selling. This map is organised around **what callers ask** and **what the
@@ -68,8 +68,22 @@ AU SMALL FINANCE BANK
     └── Small talk, thanks, goodbye ................ code
 ```
 
-Not in this map yet (AU offers them; **confirm** whether calls about them come to this line): forex, remittance,
-merchant / POS, broking, PMS, IPO.
+**Added on 23 Dec 2026, after comparing this tree with the 3,742 pages of the bank's website.** No new department was needed;
+each subject joined the one it fits. All are **P** (public answers); anything more goes to a person.
+
+| Department | Added |
+|---|---|
+| Deposits | NRI accounts (NRE, NRO, FCNR), escrow, nominee, cheques and positive pay, TDS |
+| Cards | Prepaid card, loan and EMI on a card |
+| Payments | Bill payment, FASTag, money abroad, forex card, merchant QR / soundbox / POS |
+| Digital | WhatsApp banking, video banking |
+| Loans | Tractor, farm, against property, overdraft, bank guarantee and trade finance, government schemes |
+| Investments | IPO, demat, NPS, Atal Pension, motor insurance |
+| Fraud | Threat of arrest on a video call ("digital arrest") |
+| General | Lockers, doorstep banking, KYC, a customer who died, ombudsman, former Fincare customers |
+
+No page was found for: commercial cards, PM SVANidhi, sovereign gold bonds. PMS has one page. The agent says it doesn't have
+that and offers a person.
 
 ## 3. From the tree to the conversation set
 
@@ -93,4 +107,5 @@ official answers after the POC is validated. AU's files are identical to the rep
 1. Which servicing requests can the agent do on a call, and which only by a person or in a branch?
 2. Is there an official list of call reasons (IVR menu or CRM categories)? It would replace our guesses in §2.
 3. Which sentences are legally fixed (disclosures, consent, recording notice, OTP wording)?
+5. Which team takes NRI, forex, merchant and business-loan calls? Today they go to the nearest existing team.
 4. Fraud: what exactly must happen on a fraud call (block first? reference number? timelines from RBI rules)?

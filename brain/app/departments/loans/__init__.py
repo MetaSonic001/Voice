@@ -8,7 +8,8 @@ from app.agent.departments import Department, register
 
 DEPARTMENT = register(Department(
     name="loans",
-    about="loan products (home, personal, gold, vehicle, business): rates, eligibility, documents, charges; and the "
+    about="loan products (home, personal, gold, vehicle, tractor, farm, business, against property, overdraft, bank "
+          "guarantee and trade finance, government schemes): rates, eligibility, documents, charges; and the "
           "caller's own loans, EMIs, dues and outstanding amounts (read only)",
     capabilities=("kb_search", "verify", "connect_person"),
     team="loans",

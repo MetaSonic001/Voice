@@ -61,11 +61,14 @@ ADRs 0002â€“0021 were **recorded on 6 Nov 2026 for decisions made earlier** (2â€
 | [0037](0037-media-gateway-livekit-sip-pipecat-phone-engine.md) | Phone calls from Cisco CUBE come in through a self-hosted LiveKit SIP media gateway (`gateway/`); Pipecat answers them | Proposed |
 | [0038](0038-pipecat-inside-the-brain-process.md) | The Pipecat engine runs inside the brain process (`brain/pipecat_agent/`), still joined by the brain link; supersedes 0034's separate process | Proposed |
 | [0039](0039-one-test-framework-and-testing-page.md) | Every test in one root `tests/` folder (by type, then part), one runner with run records and cost modes, and the Testing page (`/testing`) that replaces the Engine test page | Accepted |
-| [0040](0040-vaani-one-call-agent-for-products-and-accounts.md) | Vaani: one streamed LLM call per turn for products and accounts, with code-owned slots, policy, capabilities and call memory; other departments stay on v1 (`AGENT_ENGINE`) | Proposed |
-| [0041](0041-vaani-departments-as-packages.md) | Vaani departments as packages: a folder of code and a playbook each; policy, task stack and switches in code | Proposed |
+| [0040](0040-vaani-one-call-agent-for-products-and-accounts.md) | Vaani: one streamed LLM call per turn for products and accounts, with code-owned slots, policy, capabilities and call memory; other departments stayed on v1 until 0044 / 0045 | Accepted |
+| [0041](0041-vaani-departments-as-packages.md) | Vaani departments as packages: a folder of code and a playbook each; policy, task stack and switches in code | Accepted |
 | [0042](0042-session-ownership-exact-consent-model-data.md) | A token per call session; card changes only on a clear yes to exactly that change; customer data kept out of the model's history and the judge | Accepted |
 | [0043](0043-model-reads-replies-code-decides.md) | The model reads unclear replies; only code can change a card | Accepted |
 | [0044](0044-one-agent-for-every-department.md) | One agent for every department, and one way to handle any open question | Accepted |
+| [0045](0045-the-older-engine-is-removed.md) | The older engine (two LLM calls, word lists) is deleted; every call runs on the one agent | Accepted |
+| [0046](0046-website-knowledge-stay-on-pgvector.md) | 880 pages of the bank's website join the knowledge base; search stays on Postgres + pgvector (Qdrant, Pinecone and GraphRAG not needed) | Accepted; decision 1 superseded by 0047 |
+| [0047](0047-kb-page-takes-any-files.md) | `/kb` takes files, a folder or a ZIP: check, decide, start, review; cleaning only removes what stays elsewhere | Accepted |
 
 ## Sources on the format
 

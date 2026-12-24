@@ -88,7 +88,63 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
 | First audio of the real answer (voice) | 3.6 s typical, 5.8 s slow | 12 Nov, Groq + Edge. Re-measure on Bedrock (`/bench`) |
 | Search on CPU | rerank 16 passages 13–37 s; one query embedding ~0.2 s | 20 Nov |
 
-## Latest change: 23 Dec (2), one agent for every department (ADR 0044; `vaani` branch only, not committed)
+## Latest change: 23 Dec (4), `/kb` takes any files; fixes from the office run of `0007822` (ADR 0047; `vaani` branch)
+
+- **`/kb`:** files, a folder or a ZIP in four steps: check, decide, start, review. Questions come first; suggestions are never applied
+  by us; the work goes on after a restart and steps aside during calls on a CPU. `kb-website`, its page rules and `seed/website/` are gone.
+- **Cleaning** removes a line only if it stays somewhere else in the knowledge base or is unreadable. No line with a figure is removed.
+- **Weights, not refusals:** articles, forms and offers rank lower (`content/knowledge.json`). The newer of two dated rate cards for the
+  same deposit is used.
+- **Office-run fixes:** an unreadable request is asked again once; an "also" that repeats the caller's own question is dropped; no made-up
+  "other question" is offered; a charge is said with amount, date and reason in the caller's language.
+
+| Check (owner's laptop) | Result |
+|---|---|
+| Offline tests | **899 pass** (863 + 36 Pipecat), 0 fail; `bun run build` passes; `/kb` fits at 390, 768, 1024 and 1440 px |
+| All 3,742 website files as one ZIP, through the real steps | 3,724 added, 17 asked about and left out, **0 failed**. 31,319 passages. (2 pages with one line were refused as empty; fixed, now 3,726) |
+| Time for it | check 2.5 min; embedding 27 min on the GPU. CPU (PyTorch): 161 words/s on 8 threads = **8.6 h**, 87 on 4 = 15.8 h. ONNX not measured. With `brain/data/kb-vectors.npz` (60 MB, made on the GPU, not in git) beside the ZIP: only 1,984 passages left, nearly all in the 17 questioned files |
+
+| Right passage in the first 6 (first place) | Golden (79) | Website (74) |
+|---|---|---|
+| 880 picked pages, before | 93.7% (59.5%) | 93.2% (75.7%) |
+| All files, no cleaning, no weights | 83.5% (54.4%) | 82.4% (62.2%) |
+| **All files, cleaned and weighted (now)** | **96.2% (65.8%)** | **91.9% (68.9%)** |
+
+- The weights were chosen before measuring and checked on these questions; expect a little less on real calls. Tried and not built: a limit
+  per document (no gain). Keyword search takes 85 ms (was 28) with seven times the passages; it runs beside the embedding.
+- **Not measured:** Bedrock on these changes, live voice, embedding speed on the office laptop, scanned PDFs (no OCR: they are named, not read).
+- **Office steps:** (1) after robocopy delete `brain/app/services/{registry,understanding,dialogue}.py`,
+  `tests/integration/brain/test_early_understanding.py` and `brain/content/prompts/{understand,turn_completion,answer_rules}.md`;
+  (2) `docker compose up -d --no-build`, then `docker compose restart brain ui` (no new dependency; migration 017 runs by itself); (3) drop the ZIP or folder on `/kb`; (4) `pending-work.md` A11.
+
+## Earlier: 23 Dec (3), the older engine removed, the website in the knowledge base (ADR 0045, 0046; `vaani` branch)
+
+- **One engine.** v1 is deleted: 3 modules, 3 prompts, ~130 fixed sentences, shadow mode, the Pipecat "finished?" LLM check. About 6,000 lines out,
+  1,300 in. What only v1 did moved to the agent (ADR 0045 has the list).
+- **Website knowledge:** 880 pages, 4,440 passages from release `text-20261223-0912` (`python -m app.cli kb-website`). The April rate card is
+  switched off by it: FD rates changed on 16 Dec 2026. The site confirms our 1% early-closure rule.
+- **Search:** rare words weigh more, merge tuned, index recall 99.8%, second search with the model's own words, a narrower rate-card rule.
+- **Department subjects:** compared with the whole site; about 30 added to the ten departments (`research/domain-map.md`). No new department.
+- **Language:** the everyday-Hindi rule is back beside the caller's words; 17 bookish Hindi sentences reworded.
+- **Gaps found and fixed:** no audit event for bank figures filled in by code; figures written as words were not checked; a dropped bank
+  connection was not retried, and a right code was lost when the bank did not answer; the second search reused the wrong vector.
+- **`/kb`** has a name filter (886 documents, first 100 shown).
+
+| Check (owner's laptop) | Before (`0007822`) | Now |
+|---|---|---|
+| Offline tests | 962 pass, 1 skipped | **854 pass** (818 + 36 Pipecat), 0 fail. The difference is tests of deleted v1 code |
+| Golden questions, right passage in the first 6 (79) | 91.1% | **93.7%** (first place: 67.1% → 59.5%) |
+| Website questions, first 6 (74, written by us) | 37.8% | **93.2%** |
+| Our time to first words, stand-in LLM, p50 / slowest 5% (2 runs) | 112-122 / 223-346 ms | **112-116 / 118-119 ms** |
+| Turn-taking bench (70) | 63; end of turn p50 0.42 s | **63**, the same 7 misses; 0.40 s |
+
+- **Not measured:** the real model (Bedrock) on the new prompt, live voice, search speed on the office CPU.
+- **Known misses in the bench:** a long pause after "senior citizens..." or "aur..." becomes two turns; "stop" said alone is not heard as speech.
+- **Office steps:** (1) after robocopy, delete `brain/app/services/{registry,understanding,dialogue}.py`, `tests/integration/brain/test_early_understanding.py` and
+  `brain/content/prompts/{understand,turn_completion,answer_rules}.md` (robocopy does not delete); (2) `docker compose up -d` (new mount), then
+  `docker compose exec brain python -m app.cli kb-website`; (3) `pending-work.md` A11.
+
+## Earlier: 23 Dec (2), one agent for every department (ADR 0044; `vaani` branch only)
 
 - **Why:** the owner asked for one real agent across the whole domain map, not fixes for single cases.
 - **Departments:** fraud, payments, sales and priority are new; complaints, request status and "a person please" are in
@@ -517,7 +573,8 @@ clouatre-labs benchmark):
   - who issues bank API tokens;
   - the Cisco set-up: all questions in `gateway/CISCO.md` §5 (A1–A16 coming in, B1–B6 going back to CVP); blockers for the first test call: A14, A15, A10, A11, A12, A13;
   - approved fraud wording;
-  - FD early-closure rules (ours come from a synthetic policy document).
+  - which team takes NRI, forex, merchant and business-loan calls (today: the nearest existing team);
+  - may the public website be used as a knowledge source, and who tells us when a rate changes.
 - **Product:**
   - "I'm interested in credit cards": ask first what they want, or go straight to spending questions?
   - May the agent suggest an overdraft against an FD?

@@ -16,7 +16,8 @@ from dataclasses import asdict, dataclass, field
 from app.services.open_questions import subject, urgent
 
 MAX_LEDGER = 40  # about 15 tokens a line; older lines are dropped first
-STATUSES = ("open", "waiting_code", "parked", "done", "failed", "unknown")
+
+
 MAX_PARKED = 3  # deeper than this, the oldest parked request is dropped
 PARKED_TURNS = 4  # a parked request not taken up within this many turns is dropped (the caller has moved on)
 
@@ -95,9 +96,6 @@ class AgentMemory:
         about = subject(pending)
         self.tasks = [t for t in self.tasks if t.status != "parked"
                       or not (subject(t.pending) == about or (t.urgent and urgent(pending)))]
-
-    def drop_urgent(self) -> None:
-        self.tasks = [t for t in self.tasks if not t.urgent]
 
     def stack(self) -> list[dict]:
         """The task stack as the record and the log show it: each unfinished or parked request, what it waits for and

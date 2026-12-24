@@ -22,9 +22,9 @@ Two ways to run it:
 | **Manage documents** | Versions, replace (atomic swap), update details, disable/enable, soft delete, permanent purge, roll back, re-index. `purpose=data` files are stored but **never** searchable (e.g. customer data). |
 | **Structure-aware chunks** | Sections grouped per product. Table rows carry their column headers, including bank rate sheets with stacked or merged headers: each chunk starts with its context ("Term Deposits › Domestic › …"), then rows like "Tenure: 12 Months 1 Day to 15 Months \| Less than 3 Crore (Callable) / Senior citizen: 7.60%". Each chunk has a path "Document › Product › Section"; duplicates are dropped. Checked: every word of every KB file is indexed (only row numbers like "8." are dropped). |
 | **Hybrid retrieval** | Dense (bge-m3, multilingual, pgvector HNSW) + keyword (Postgres full-text), run in parallel → Reciprocal Rank Fusion → cross-encoder reranker (bge-reranker-v2-m3). |
-| **Understanding** | One fast strict-JSON call (Groq `gpt-oss-20b`): language (en/hi/hinglish), request type, follow-up resolution, English search keywords, the personal topic and filters, and **call facts**. |
-| **Conversation memory** | Every turn is stored (the full call record). The understanding step sees the last 6 turns, with long answers trimmed. **Call facts** last the whole call however long it runs: senior citizen yes/no, product, tenure, amount, chosen account. They're kept in the session row, updated by the same LLM call (no extra call), merged in code (a new value replaces the old, silence keeps it), and given to both the understanding and the answer step. So "I'm a senior citizen" in turn 1 still applies in turn 20. Account data is never put back into the LLM's history. |
-| **Routing** | General → knowledge answer. Personal → verify, then answer from bank data. Action (block, enable…) / issue (fraud, failed payment) / human → transfer offer. Small talk / out of scope / manipulation → fixed replies. |
+| **One call per turn** | One streamed LLM call (Bedrock GPT-5.6 Luna) picks the department, asks for a capability and writes the words. Code decides what is allowed, fills in the caller's figures and checks every sentence (ADR 0040-0045). |
+| **Conversation memory** | Every turn is stored (the full call record). The call sees the last turns, one line per earlier turn, and the requests still open. Code owns this memory; bank figures are never in it. |
+| **Routing** | Ten departments, one folder each (`app/departments/`). General: answered from the knowledge base. Own data: verify, then answer from bank data. Actions: verified and an explicit yes. The rest: a person of the right team. |
 | **Caller verification** | The caller's number is matched to the registered mobile number (RMN). If it doesn't match, the agent asks for the RMN. Then a 6-digit one-time code goes to the RMN: `secrets` module, stored only as an HMAC, 5-minute expiry, 3 tries then lock. The caller types the code on the keypad; it never passes through speech-to-text, the LLM, traces or logs. Verification lives server-side and ends after 10 minutes idle. Every step is recorded in `auth_events`. SMS delivery is simulated in development (shown in the test UI). |
 | **Personal answers** | Balance, transactions (last N, debit/credit, period, amount, "salary credited?", UPI spend totals), FD, loan/EMI, credit card, debit card controls, summary. **Fixed templates filled from bank data** (en/hi/hinglish), with no LLM writing the answer, so no invented figures. Only the last 4 digits of any account or card are spoken. Several accounts → "which one?" ("salary wala" works: the salary account is the one with salary credits). Data that isn't available → "I can see X, not Y" + transfer offer. Answers with account data are never sent back to the LLM in later turns. |
 | **Grounded answers** | Groq `gpt-oss-120b`, 1–3 spoken-style sentences in the caller's language, citation markers, or `CLARIFY` when a needed detail is missing. |
@@ -120,7 +120,9 @@ python -m brain chat            # interactive, with follow-up questions
 Each answer prints its outcome, citations, per-step timings and the trace URL.
 
 ### Knowledge base (UI)
-The UI's **Knowledge base** page (`/kb`) lists every ingested document. It shows each document's passages exactly as stored, version history and parser report. From there you can upload, replace, roll back, set the valid-from date, disable or delete documents, and preview which passages a question would use. On the chat page, a **Knowledge base · this call** box highlights which documents (and bank data) this call's answers used.
+The UI's **Knowledge base** page (`/kb`) takes files, a folder or a ZIP (ADR 0047). It checks them first and shows questions, suggestions, passages and a time estimate; you decide; then it cleans and embeds in the background and shows a review. On a CPU embedding steps aside while a call is going on. To use a GPU elsewhere: load the files there, **Export vectors**, then upload that `.npz` here together with the same files.
+
+The page lists every document. It shows each document's passages exactly as stored, version history and parser report. From there you can upload, replace, roll back, set the valid-from date, disable or delete documents, and preview which passages a question would use. On the chat page, a **Knowledge base · this call** box highlights which documents (and bank data) this call's answers used.
 
 ### 3. Personal questions (MVP 2)
 Easiest in the UI: pick **Calling from** (a test customer, an unregistered number, or withheld), ask "What is my balance?", copy the code from the simulated SMS panel into the keypad. The question that was waiting is then answered.
@@ -158,7 +160,7 @@ curl -X POST localhost:8000/api/v1/auth/verify -H "content-type: application/jso
   "speech_text": "The Zenith+ credit card has an annual fee of four thousand nine hundred ninety nine rupees plus taxes.",
   "route": null, "reason": null,
   "citations": [{"marker": 1, "document": "CC KB", "version": 1, "section": "CC KB › AU Zenith+ Credit Card › Fees & Eligibility; Joining / Annual Fee", "snippet": "…"}],
-  "timings": {"understand_ms": 310, "embed_ms": 60, "dense_ms": 6, "keyword_ms": 5, "rerank_ms": 240, "llm_ttft_ms": 280, "llm_ms": 420, "total_ms": 1050}
+  "timings": {""embed_ms": 60, "dense_ms": 6, "keyword_ms": 5, "rerank_ms": 240, "llm_ttft_ms": 280, "llm_ms": 420, "total_ms": 1050}
 }
 ```
 `outcome` is one of:
@@ -182,7 +184,7 @@ python -m tests run golden --set mode=live mine   # another set: evals/golden/mi
 - **Logs:** the console shows one readable line per event (`LOG_CONSOLE=json` for JSON on stdout in production). `logs/app.jsonl` has the same events as JSON lines (request, turn, ingestion, job, eval), with `request_id`/`trace_id`, rotated at 10 MB × 5. Long digit runs and API keys are masked.
 - **Postgres:** the private database stops when the API stops (Ctrl+C). After a crash or a killed terminal, the next start waits for Postgres's crash recovery automatically.
 - **Traces:** `GET /api/v1/traces/{id}` shows *why* an answer came out:
-  - the understanding result;
+  - the department, capability and policy decision;
   - the dense and keyword hits, merged ranks and rerank scores;
   - the chunks given to the model;
   - the raw model output, the check results, and timings.
@@ -250,18 +252,16 @@ The same AI agent handles every call; what changes is what it may do and who it 
   history, two credit cards, card controls) and 7 demo customers built around the sample questions (the test console
   shows each one's story). The agent reaches it only through the `Bank` port, so real bank APIs - one per department
   if needed - replace this adapter without touching anything else. `MOCK_BANK_FAIL=card_update` demos "system down".
-- **Routing**: the one understanding call also returns `action` (block / unblock / channel controls / other, which
-  card), `issue` (ATM cash, failed payment, double charge, charge review...), `department` and an exact `detail`
-  (minimum balance, auto-renew, foreclosure, lounge...). Code decides what follows; the LLM only classifies.
-- **Answer decisions**: answer; `CLARIFY:` with the range when the figure depends on something unsaid (account type,
-  card, tenure) - "from zero for Digital up to ₹1 lakh for Royale; which account do you have?"; `CONFLICT` when two
-  approved figures disagree for exactly the same thing (offer a specialist, never pick one); `NO_ANSWER`.
+- **Routing**: the agent asks for a capability (`card_action`, `report_problem`, `report_fraud`, `connect_person`...) with what the
+  caller said; `agent/policy.py` decides whether it may run (ADR 0044).
+- **Answer decisions**: answer; ask back when the figure depends on something unsaid (account type, card, tenure); say it
+  can't confirm when two approved figures disagree and no date settles it; `@cannot` when nothing answers (code offers a person).
 - **Card actions the agent may do itself** (verified caller, explicit yes, state read back, reference number): block
   temporarily or permanently, unblock a temporary block, switch debit-card channels (ATM / shops / online /
   tap-to-pay / international), credit card international on/off. **Routed to people instead**: closing an FD, paying
   bills, limits, replacement cards, changing mobile / address, fee reversals, refunds.
-- **Yes / no is read in code** (`services/confirm.py`, en / hi / Hinglish): "haan kar do" = yes, "mat karo" = no,
-  "wait, which card?" = a question (the agent explains and asks again). No LLM call for these turns.
+- **Yes / no is read in code** (`services/confirm.py`, en / hi / Hinglish): "haan kar do" = yes, "mat karo" = no. Anything less
+  clear is read by the model (`@reply`), but its "yes" can never change a card (ADR 0042, 0043).
 - **Fraud**: empathy, verify, block first (permanently for a stolen card or unrecognised spend, temporarily if the
   caller isn't sure), then offer a dispute ticket and the Fraud & Risk team (priority 1, 24x7).
 - **Complaints**: finds the transaction, says what the bank's record shows (e.g. "the ATM recorded the cash wasn't
@@ -279,15 +279,11 @@ The same AI agent handles every call; what changes is what it may do and who it 
   KB already has.
 - **Pronunciation** (`services/pronunciation.py`): spoken text only - "AU" as "A.U." (English, Hinglish) and "एयू"
   (Hindi), fixed in code (the owner's choice, 6 Nov 2026; no listening page), "Zenith+" as "Zenith Plus", "Mohd." as "Mohammad".
-- **Dialogue decisions** (`services/dialogue.py`, ADR 0024): the response strategy for each KB request (direct, product
-  overview, overview, full, compare, guided, recommend; the router's `scope` is used when code agrees with it), the "help me choose" flows (savings account, FD, credit card), the
-  "shall I check yours?" offer after a general answer, and caller facts with a scope (call or task).
+- **Any open question** (`services/open_questions.py`, ADR 0044): the caller may answer it, leave it for another subject and
+  come back. Their own request is asked again; an offer of ours is not.
 - **Passages sent to the answer model** (`kbmeta.trim_context`): relevance (20% of the best, floor 0.05), product identity,
   no duplicates (tuned on 6 Nov by replaying saved golden runs; that one-off tool was removed on 17 Nov). A passage about another product that only
   mentions the named one is labelled "[about X; use only what it says about Y]".
-- **Router output repair** (`understanding.repair`): when the provider rejects the router's JSON for a value outside a
-  list, code repairs the returned generation (no second call); the lenient retry is only for a cut-off generation.
-  `/api/v1/stats` counts both (`router_repaired_in_code`, `router_retried`).
 - **Post-call judge** (`services/review.py`): code checks on every call; a hard-rule failure makes the call critical
   whatever the judge's average. The judge (a different model) scores five dimensions as a phone call is heard, with
   verified quotes. `/api/v1/reviews/calibration` compares it with people's labels (exact, within one point, judge-minus-person,
@@ -323,11 +319,11 @@ schema, limits), so re-running an unchanged item makes no Groq request and a cha
 smoke set (`tests/conversation/packs/smoke.yaml`) and the regression pack (`tests/conversation/packs/regression.yaml`). T3 = the golden set. The post-call judge uses a different model (`JUDGE_MODEL`) so its
 quota is separate from the agent's.
 
-**Phase 4 behaviour covered by tests:** several requests in one sentence and a "no" that doesn't cancel the next request
-(`test_understanding`), the mock bank's auth, idempotency, faults and status mapping (`test_mockbank`), the unrecognised-debit
-and lost-card workflows (`test_workflows`), merged lists / status words / small talk / repeat (`test_responses`), variant,
-authority and expiry checks (`test_kbmeta`), the post-call review and handover summary (`test_review`), the OTP-in-chat and
-injection rules and the clean slate (`test_security`), the fallback model and replay cache (`test_resilience`).
+**Behaviour covered by tests:** the agent, its policy and departments (`tests/unit/brain/test_agent.py`, `departments/`,
+`test_vaani_agent`), the mock bank's auth, idempotency, faults and status mapping (`test_mockbank`), the unrecognised-debit
+and lost-card workflows (`test_workflows`), merged lists / status words / repeat (`test_responses`), variant, authority and
+expiry checks (`test_kbmeta`), uploads on `/kb` and cleaning (`test_kb_uploads`, `test_kbclean`), the post-call review and handover summary
+(`test_review`), the OTP-in-chat and injection rules (`test_security`), the fallback model and replay cache (`test_resilience`).
 The voice tests drive the real `VoiceSession` with synthetic audio (tones stand in for speech, with a scripted STT). They cover:
 - slow speakers with mid-sentence pauses;
 - fast speakers;
@@ -358,14 +354,13 @@ The MVP 2 tests cover:
 
 ```
 POST /api/v1/ask ──▶ Conversation (channel-agnostic core)
-                  1 understand   Groq gpt-oss-20b, strict JSON  ─ language, intent, standalone question, EN keywords
-                  2 route        general → 3 ; personal → verified? answer from bank data : send a code
-                                 action/issue/human → transfer offer
-                  3 retrieve     dense (bge-m3 → pgvector)  ║ keyword (Postgres FTS)   → RRF → rerank (bge-reranker-v2-m3)
-                                 top score too low → refuse (no LLM call)
-                  4 answer       Groq gpt-oss-120b, streamed, cited, caller's language, or CLARIFY / NO_ANSWER
-                  5 check        cites a source? every number present in the cited sources? else refuse
-                  6 trace        everything stored in Postgres; metrics + JSON log
+                  1 guard        code entry, PII masking, injection screen; the search starts beside them
+                  2 one call     Bedrock GPT-5.6 Luna, streamed: department, language, capability, words
+                  3 policy       code: verified? allowed? an explicit yes? then the capability runs
+                                 kb_search: dense (bge-m3 → pgvector) ║ keyword (Postgres FTS) → RRF → rerank with a GPU
+                                 bank data: read by code, put into the words by code (slots)
+                  4 check        every sentence: figures in the passages? unsafe output? unknown slot? else not said
+                  5 trace        everything stored in Postgres; metrics + JSON log
 ```
 
 ### Voice call pipeline (`app/voice/`)
@@ -378,7 +373,7 @@ caller PCM16 16 kHz, 20 ms frames ──▶ VoiceSession
   brain      Conversation.turn(): streams the answer sentence by sentence; each sentence is figure-checked
   TTS        sentence 1 is synthesized while sentence 2 is generated; Edge (dev) | Sarvam bulbul (prod)
   player     sends audio paced at real time, only 200 ms ahead, so a barge-in stops it within ~0.2 s
-  opener     product questions: the understanding call's short "let me check" line, said while the answer is found
+  bridge     when a capability must run, the call's own short line ("Let me check that") is said while it runs
 barge-in   while the agent talks, caller sound must score higher on the VAD (0.65 vs 0.5), must not be much quieter
            than the caller's own voice (< -12 dB = a person or TV in the background), and is ignored in the
            first 0.3 s of agent audio (echo). Then ≥350 ms of it → the agent's volume drops (no silent gap) → STT:
@@ -430,8 +425,9 @@ app/
   mockbank/        the bank's systems as a separate HTTP service: cif, cbs, payments, cards, cc, lms, deposits, crm
                    (core.py = tokens, idempotency, faults; systems.py = the routers; server.py = runs it on its own port)
   tokens.py        short-lived signed customer tokens for brain -> bank calls (stdlib hmac)
-  services/        understanding (one LLM call -> a list of requests + risk flags), registry (what each request needs:
-                   open / verified / confirm / people), state (per-call state), guard (injection + risk screens),
+  agent/           the one call: prompt, header reader, policy, slots, checks, memory, early search
+  departments/     one folder per department: what it is about, its capabilities; rules in content/departments/
+  services/        open_questions (any question of ours that waits), state (per-call state), guard (injection + risk screens),
                    kbmeta (variants, authority, expiry), workflows (find the transaction a caller means), smalltalk,
                    review (post-call checks + judge), summary (AI handover summary), maintenance (clean slate),
                    documents (lifecycle), worker (ingestion jobs), chunking, retrieval, conversation,
@@ -452,7 +448,7 @@ tests/             unit, API end-to-end, voice scenarios, live Groq checks (test
 
 | Piece | Local / dev | Production | Settings |
 |---|---|---|---|
-| LLM | Groq | AWS Bedrock | `LLM_PROVIDER=bedrock`, `AWS_REGION`, `UNDERSTAND_MODEL`, `ANSWER_MODEL` (AWS credentials from the IAM role; on a laptop, a Bedrock API key in `.env` as `AWS_BEARER_TOKEN_BEDROCK`) |
+| LLM | Groq | AWS Bedrock | `LLM_PROVIDER=bedrock`, `AWS_REGION`, `ANSWER_MODEL` (AWS credentials from the IAM role; on a laptop, a Bedrock API key in `.env` as `AWS_BEARER_TOKEN_BEDROCK`) |
 | STT | Groq Whisper | Sarvam saaras | `STT_PROVIDER=sarvam_realtime` (one realtime WebSocket per call, our VAD marks each utterance; the Docker Compose default, ADR 0036) or `sarvam` (one REST request per utterance), `SARVAM_API_KEY`, `SARVAM_STT_MODEL` (saaras:v4), `SARVAM_STT_MODE` (codemix), `SARVAM_STT_STREAM` (fast) |
 | TTS | Edge | Sarvam bulbul | `TTS_PROVIDER=sarvam_ws` (one WebSocket per call; the Docker Compose default) or `sarvam` (an HTTP stream per sentence), `SARVAM_API_KEY`, `SARVAM_TTS_MODEL` (bulbul:v4-flash), `SARVAM_V4_SPEAKERS` (or `SARVAM_SPEAKER` for v3), `SARVAM_PACE` |
 
@@ -493,19 +489,18 @@ Pronunciation of "AU" is fixed in `services/pronunciation.py` (`SPELLING`). The 
 
 ### Vaani: the one-call agent (ADR 0040, 0044; settings in `.env`)
 
-`AGENT_ENGINE=vaani` turns on the agent (`app/agent/`) for every department (`app/departments/`): deposits, cards, loans,
-payments, fraud, digital, investments, sales, priority, general. Code answers plain greetings, "thanks" and injection
-attempts itself. `v1` (the default) is the older engine and the kill switch; it needs a restart.
+The agent (`app/agent/`) answers for every department (`app/departments/`): deposits, cards, loans, payments, fraud,
+digital, investments, sales, priority, general. Code answers plain greetings, "thanks" and injection attempts itself.
+It is the only engine since 23 Dec 2026 (ADR 0045); the way to switch something off is `AGENT_DISABLED` or `AGENT_TOOLS`.
 
 | Setting | Default | What |
 |---|---|---|
-| `AGENT_ENGINE` | `v1` | `vaani` = the one-call agent; `v1` = the older engine only |
 | `AGENT_MODEL` | empty | the model for the agent's calls; empty = `ANSWER_MODEL` |
 | `AGENT_REASONING_EFFORT` | `low` | sent to models that take it (GPT-5.x, gpt-oss) |
 | `AGENT_SEARCH_WAIT_MS` | `350` | how long the turn waits for the early search before the call goes without passages (the model can then ask `kb_search`) |
 | `AGENT_CAPABILITY_TIMEOUT_S` | `4.0` | a capability (search, transactions) slower than this is said as "unavailable" |
-| `AGENT_DISABLED` | empty | comma list of capabilities (refused) or departments (sent to the older engine) to switch off, e.g. `transactions` |
-| `AGENT_TOOLS` | `on` | `off` = answers from the knowledge base only, in both engines: no bank data, keypad check, card action, ticket or journey (a transfer to a person still works). Such a request hears "I can't do that for you on this call" and is offered a colleague of the right team (fraud: the fraud team) |
+| `AGENT_DISABLED` | empty | comma list of capabilities (refused) or departments (their callers are offered a person) to switch off, e.g. `transactions` |
+| `AGENT_TOOLS` | `on` | `off` = answers from the knowledge base only: no bank data, keypad check, card action, ticket or journey (a transfer to a person still works). Such a request hears "I can't do that for you on this call" and is offered a colleague of the right team (fraud: the fraud team) |
 | `AGENT_TRACE_PROMPTS` | `true` | each answer's record keeps the messages sent to the model and what it wrote (the system message by its fingerprint after the call's first turn; `GET /api/v1/agent/system-prompt` serves it) |
 | `AGENT_LOG_TURNS` | `summary` | the brain's console: one block per Vaani turn (header, decision, task stack, LLM calls, reasoning, what was said); `full` adds the messages sent; `off` |
 | `LLM_REASONING_SUMMARY` | empty | `auto` / `concise` / `detailed`: the model's short account of its reasoning, on the record and in the log. OpenAI models never return their raw reasoning. Costs output tokens and may slow the first word: test runs only |

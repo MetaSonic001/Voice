@@ -14,14 +14,14 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from app.domain import Customer
-from app.services.personal import day, money
+from app.services.personal import CHARGE_NAMES, day, money
 
 SLOT = re.compile(r"\{(name|[a-z]+(?:\.[a-z0-9_]+)+)\}")
 
 # What each kind of holding offers, for the model's static instructions (agent/prompt.py).
 FIELDS = {
     "acct": "type, last4, balance, available, hold, hold_reason, status, min_balance, avg_balance",
-    "chg": "amount, date (a charge taken from an account)",
+    "chg": "amount, date, type (a charge taken from an account)",
     "dc": "variant, last4, status",
     "fd": "last4, amount, rate, tenure_months, maturity_date, maturity_amount, payout, status",
     "loan": "kind, last4, rate, rate_type, outstanding, emi, next_due, emis_left, emis_paid, sanctioned, status, old_rate, rate_changed_on, bounce_charge",
@@ -52,7 +52,8 @@ class Slots:
             used.append(key)
             return render(self.values[key], key, lang)
 
-        return SLOT.sub(one, sentence), used
+        # an amount is filled with its ₹: one the model also wrote in front of the slot is not said twice
+        return re.sub(r"(?:₹|\bRs\.?|\bINR)\s*(?=₹)", "", SLOT.sub(one, sentence)), used
 
 
 def render(value: object, key: str, lang: str) -> str:
@@ -64,6 +65,8 @@ def render(value: object, key: str, lang: str) -> str:
         return f"{value:g}%"
     if isinstance(value, float) or key.endswith(_MONEY):
         return f"₹{money(float(value))}"
+    if key.startswith("chg.") and value in CHARGE_NAMES:  # the bank's code for a charge, as a caller would say it
+        return CHARGE_NAMES[value][{"hi": 1, "hinglish": 2}.get(lang, 0)]
     return str(value).replace("_", " ")
 
 
@@ -102,7 +105,8 @@ def holdings(customer: Customer, today: date) -> Slots:
         s.index.append(line)
         for c in a.charges[:3]:
             charged += 1
-            s.values.update({f"chg.{charged}.amount": float(c.amount), f"chg.{charged}.date": c.date})
+            s.values.update({f"chg.{charged}.amount": float(c.amount), f"chg.{charged}.date": c.date,
+                             f"chg.{charged}.type": c.type})
             s.index.append(f"chg.{charged}: charge on {k}, {c.type.replace('_', ' ')}, {'reversed' if c.reversed else 'not reversed'}")
     for i, f in enumerate(customer.fds, 1):
         k = f"fd.{i}"

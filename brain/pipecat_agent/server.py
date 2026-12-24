@@ -53,8 +53,7 @@ _tasks: set[asyncio.Task] = set()
 router.include_router(phone.make_router(CALLS, _tasks, settings, lambda s: _modes(s)))
 
 CHOICES = {"turn_mode": ("smart_turn", "silence", "sarvam_vad"), "barge_in": ("classify", "pipecat"),
-           "noise_filter": ("none", "rnnoise", "hush", "krisp"), "stt_provider": ("sarvam", "sarvam_http", "groq"),
-           "turn_completion": ("off", "llm")}  # off: the voice test's "without the brain's check" comparison  # off: no "...and" wait of ours (the voice test's "pure Pipecat" variant)
+           "noise_filter": ("none", "rnnoise", "hush", "krisp"), "stt_provider": ("sarvam", "sarvam_http", "groq")}
 
 
 def _modes(s) -> dict:

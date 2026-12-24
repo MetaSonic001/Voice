@@ -1,7 +1,7 @@
 "use client";
 
 // Prompts tab: every instruction the AI models get, with what each does. Some can be edited (how answers sound, the
-// strategy lines, the judge, the handover note); the ones code depends on are shown but locked.
+// judge, the handover note); the ones code depends on are shown but locked.
 import { Lock, Save, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -14,8 +14,8 @@ import type { DraftChanges, Editor, Prompt } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const TITLES: Record<string, string> = {
-  answer_style: "Answer: style", strategy: "Answer: how much to say", answer_rules: "Answer: rules", language: "Languages",
-  understand: "Understanding each turn", judge: "Call review (judge)", summary: "Handover note", translate: "Translation",
+  answer_style: "Answer: style", agent: "How a call works", language: "Languages",
+  judge: "Call review (judge)", summary: "Handover note", translate: "Translation",
 };
 
 export function PromptsTab({ editor, onSave }: { editor: Editor; onSave: (c: DraftChanges, ok?: string) => Promise<boolean> }) {

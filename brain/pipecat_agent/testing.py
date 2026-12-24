@@ -150,9 +150,7 @@ class FakeLink:
         self.agent_bytes = 0
         self.closed = asyncio.Event()
         self.close_reason = ""
-        self.on_agent_joined = self.on_desk_audio = self.on_close = self.on_prepared = None
-        self.complete: set[str] = set()  # TURN_COMPLETION=llm: words the scripted brain calls a finished turn
-        self.incomplete: set[str] = set()  # ... and words it calls unfinished
+        self.on_agent_joined = self.on_desk_audio = self.on_close = None
         self.handoff_after: set[str] = set()
 
     async def start(self, **start) -> dict:
@@ -171,11 +169,8 @@ class FakeLink:
     def voice_timings(self, trace_id: str, timings: dict) -> None:
         self.timings.append(timings)
 
-    def prepare(self, text: str, judge: bool = False) -> None:
+    def prepare(self, text: str) -> None:
         self.prepared.append(text)
-        if text and self.on_prepared and text in self.complete:
-            asyncio.get_running_loop().call_later(self.think_s, self.on_prepared,
-                                                  {"type": "prepared", "text": text, "complete": True})
 
     def cancel(self, turn_id: str) -> None:
         self.cancelled.append(turn_id)
@@ -183,10 +178,6 @@ class FakeLink:
     async def turn(self, text: str, timings: dict | None = None, turn_id: str | None = None):
         self.questions.append(text)
         self.turn_timings.append(dict(timings or {}))
-        if text in self.incomplete and not (timings or {}).get("turn_final"):
-            await asyncio.sleep(self.think_s)
-            yield {"kind": "incomplete", "language": "en"}
-            return
         yield {"kind": "understood", "language": "en"}
         await asyncio.sleep(self.think_s)
         for sentence in self.answers.get(text, self.default):

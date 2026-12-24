@@ -1,6 +1,6 @@
 # ADR-0024: How the agent replies: dialogue decisions in code; bank-data replies stay templates
 
-- **Status:** Accepted
+- **Status:** Superseded by [0045](0045-the-older-engine-is-removed.md) (`dialogue.py` was deleted; the agent decides how to phrase, code still decides what is allowed)
 - **Date:** 2026-11-06
 - **Deciders:** project owner
 - **Merged on 14 Nov 2026:** this file now also holds the former ADR 0023 (bank-data replies stay templates, section 7 below). That number is not reused.

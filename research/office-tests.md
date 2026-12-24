@@ -1,7 +1,10 @@
 # Tests for the office laptop
 
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
+
 > 23 Dec: L1, S4, S5 and R1 are finished and their scripts were removed (git history has them). Still here: `agent_probe`,
-> `vaani_probe`, `conversation_probe`, `compare_probe`, `latency_probe`.
+> `vaani_probe`, `conversation_probe`, `latency_probe`.
 
 Cost words: **free** (no paid API), **small** (a handful of Bedrock / Sarvam calls), **medium** (tens of
 conversations, capped). Paste outputs back into the chat.

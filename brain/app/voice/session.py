@@ -21,8 +21,8 @@ Turn-taking rules
   words are appended to the previous question.
 - Silence after the agent finishes: re-prompt after `no_input_s`, then say goodbye and end the call. While a keypad
   code is awaited, the wait is `code_wait_s` and the reminder is about the code (finding an SMS takes time).
-- No timed filler: for a product question the brain's first sentence is a short opener written by the understanding
-  call ("Sure, let me check the FD rates."), said while the answer is looked up (services/conversation.opener_for).
+- No timed filler: when an answer needs a lookup, the agent's first sentence is its own short bridge line ("Sure, let
+  me check the FD rates."), said while code looks it up (agent/protocol.py).
 - Transfer to a person (after the caller said yes): the agent stops listening, hold music plays with a "thank
   you for waiting" every 30 s, and when someone accepts at the desk their audio is bridged to the caller (and
   recorded). Nobody within `handoff_wait_s` -> a callback is booked and the call ends politely.
@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 SPECULATIVE_MS = 300  # start transcribing after this much silence
 BARGE_DECIDE_SILENCE_MS = 300  # how long the caller pauses before we judge an interruption
 BARGE_DECIDE_MAX_MS = 1500  # or judge after this much speech
-CODE_PENDING = {"otp_sent", "invalid"}  # verification states in which the caller still has to type the code
+CODE_PENDING = {"otp_sent", "invalid", "unavailable"}  # verification states in which the caller still has to type the code
 PREROLL_MS = 300  # audio kept from before speech was confirmed, so first syllables aren't lost
 BARGE_VAD_START = 0.65  # while the agent talks, a frame must score this high to start a possible interruption (else 0.5)
 BARGE_QUIET_RATIO = 0.25  # ... and be at least this loud relative to the caller's own speech (-12 dB)

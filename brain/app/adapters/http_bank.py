@@ -84,6 +84,8 @@ class HttpBank:
                 last = e
                 continue
             except httpx.HTTPError as e:
+                if method == "GET" and attempt == 0 and retry:  # a dropped connection: a read is safe to ask again
+                    continue
                 log_call(method, path, "unreachable", started, attempt + 1)
                 cls = BankTimeout if method != "GET" else BankError
                 raise cls(f"bank system unreachable: {type(e).__name__}") from e

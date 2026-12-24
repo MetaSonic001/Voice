@@ -42,119 +42,91 @@ class FakeReranker:
 
 
 class FakeLLM:
-    """Understanding: keyword rules. Answer: first line of context source [1] that shares words with the question."""
+    """The agent's one call by keyword rules, in its output format (app/agent/protocol.py). A product question is
+    answered with the first passage line that shares two words with it. `json`: the background calls (summary, judge)."""
 
     async def json(self, model, system, user, schema, max_tokens=400, effort=None):
-        """Understanding v2 by keyword rules. " and then " (or "; ") splits a turn into separate requests."""
-        question = user.rsplit("Caller:", 1)[-1].strip()
-        pending = "The assistant just asked:" in user
-        parts = [p.strip() for p in re.split(r"\band then\b|;", question) if p.strip()] or [question]
-        found = re.search(r"^Already found: (.*)$", user, re.M)  # the agenda's second look: only what was not found
-        if found:
-            seen = found.group(1).lower()
-            parts = [p for p in parts if p.lower() not in seen] or ["thanks"]
-        else:  # a part with "FAKE_MISS" is missed by the first reading (tests the coverage check and the second look)
-            parts = [p for p in parts if "FAKE_MISS" not in p] or parts
-        requests = [self._request(p) for p in parts[:3]]
-        # every part is an ask in the caller's own words (labels left to code)
-        asks = [] if found and parts == ["thanks"] else [{"quote": p, "type": "question", "label": ""} for p in parts[:8]]
-        agenda_reply, agenda_pick = "none", 0
-        if "Still to answer:" in user:
-            low = question.lower()
-            pick = re.search(r"\b(first|second|third|fourth|1st|2nd|3rd|4th)\b", low)
-            if re.search(r"that'?s all|no more|leave (the rest|them)|stop", low):
-                agenda_reply = "stop"
-            elif re.search(r"\bskip\b", low):
-                agenda_reply = "skip"
-            elif pick:
-                agenda_reply = "choose"
-                agenda_pick = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4}[pick.group(1)]
-            elif re.search(r"\b(go on|continue|carry on)\b", low):
-                agenda_reply = "continue"
-        first = parts[0].lower()
-        risk = []
-        if re.search(r"don't recogni[sz]e|didn't make|did not make", first):
-            risk.append("unrecognised_debit")
-        if re.search(r"stolen|lost my card|card is lost", first):
-            risk.append("lost_card")
-        reply = "none"
-        if pending:
-            reply = "decline" if re.match(r"\s*(no|nahi)\b", first) else "accept" if re.match(r"\s*(yes|haan)\b", first) else "none"
-            if reply == "none" and requests[0]["kind"] == "general" and "?" not in question:
-                reply = "answer"  # a statement after our question answers it ("about 30,000, mostly shopping")
-        lang = "hi" if re.search(r"[ऀ-ॿ]", question) else "en"
-        data = {"language": lang, "asks": asks, "agenda_reply": agenda_reply, "agenda_pick": agenda_pick,
-                "requests": requests, "risk": risk, "reply_to_pending": reply,
-                "search_query_en": question, "facts": {"senior_citizen": "unknown", "product": "", "tenure": "", "amount": "",
-                                                       "account": ""},
-                "department": "credit_cards" if "credit" in first else "payments" if requests[0]["kind"] == "issue" else "general"}
-        if "turn_complete" in schema.get("properties", {}):  # TURN_COMPLETION=llm: unfinished = ends on a joining word
-            data["turn_complete"] = not re.search(r"\b(about|and|aur|but)\W*$", question.lower())
-        return data, {"model": model, "latency_ms": 1, "prompt_tokens": 0, "completion_tokens": 0, "retries": 0}
-
-    @staticmethod
-    def _request(question: str) -> dict:
-        q = question.lower()
-        kind = "general"
-        if re.search(r"connect me|fraud team", q) and not re.search(r"stolen|don't recognise", q):
-            kind = "human"
-        elif re.search(r"don't recognise|didn't make|did not make|stolen|fraud", q):
-            kind = "issue"
-        elif re.search(r"\b(unblock|block|enable|disable|switch on|switch off)\b", q):
-            kind = "action"
-        elif re.search(r"atm did not|charged twice|debited but|money got deducted", q):
-            kind = "issue"
-        elif re.search(r"\b(my|mera|meri|mere)\b", q) and re.search(r"balance|transaction|emi|outstanding|statement", q):
-            kind = "personal"
-        elif re.search(r"\b(human|executive|agent)\b|connect me|fraud team", q):
-            kind = "human"
-        elif q.strip(" !.?") in ("hi", "hello", "thanks", "thank you", "namaste"):
-            kind = "smalltalk"
-        topic = next((t for k, t in (("balance", "balance"), ("transaction", "transactions"), ("emi", "loan"),
-                                      ("outstanding", "credit_card")) if k in q), "other")
-        account = "all" if re.search(r"\b(both|all)\b", q) else (re.search(r"\b(\d{4})\b", q) or [None, ""])[1]
-        amount = next((float(x.replace(",", "")) for x in re.findall(r"\b\d[\d,]{2,}\b", q) if len(x.replace(",", "")) != 4
-                       or x.startswith(("8", "1"))), 0)
-        last4 = (re.search(r"\bending (\d{4})\b", q) or [None, ""])[1]
-        card = "credit" if "credit" in q else "debit" if "debit" in q else ""
-        count = int((re.search(r"\blast (\d{1,2})\b", q) or [None, 0])[1])
-        if count:
-            amount = 0
-        personal = {"topic": topic, "detail": "", "account": account, "item": "", "card": card, "direction": "any",
-                    "period": "", "count": count, "min_amount": 0, "amount": amount, "keyword": "", "total": False}
-        action = {"type": "unblock" if "unblock" in q else "block" if "block" in q else
-                  "controls" if re.search(r"enable|disable|switch", q) else "none",
-                  "card": card, "card_last4": last4,
-                  "block": "permanent" if "permanent" in q else "temporary" if "temporar" in q else "",
-                  "atm": "", "pos": "", "ecom": "on" if "enable online" in q else "off" if "disable online" in q else "",
-                  "contactless": "", "international": ""}
-        issue = "atm_cash_not_dispensed" if "atm" in q else "double_charge" if "twice" in q else             "payment_failed_debited" if re.search(r"debited but|money got deducted", q) else "none"
-        product = ("fd" if re.search(r"\bfd\b|fixed deposit", q) else "credit_card" if "credit card" in q
-                   else "savings_account" if "savings" in q else "")
-        goal = "choose" if re.search(r"interested in|which .* suits?|help me (choose|pick)", q) else "info"
-        own_check = product == "fd" and bool(re.search(r"before maturity|break", q))
-        return {"kind": kind, "question": question, "personal": personal if kind in ("personal", "action", "issue") else None,
-                "action": action if kind in ("action", "issue") else None, "issue": issue if kind == "issue" else "none",
-                "goal": goal, "product": product, "own_check": own_check}
+        kinds = {"string": "", "integer": 0, "number": 0, "boolean": False, "array": [], "object": {}}
+        out = {k: (p.get("enum") or [kinds.get(p.get("type"), "")])[0] for k, p in schema.get("properties", {}).items()}
+        return out, {"model": model, "latency_ms": 1, "prompt_tokens": 0, "completion_tokens": 0, "retries": 0}
 
     async def stream(self, model, messages, meta, max_tokens=400, effort=None):
-        user = messages[-1]["content"]
-        question = user.rsplit("Question:", 1)[-1].strip()
-        sources = re.findall(r"\[(\d+)\] .*?\n(.*?)(?=\n\[\d+\] |\n\n(?:Caller details|Last exchange|What to do|Question):)", user, re.S)
-        q = set(_tokens(question))
-        answer = "NO_ANSWER"
-        for n, body in sources:
-            for line in body.splitlines():
-                line = line.strip("-# ").strip()
-                if line and len(q & set(_tokens(line))) >= 2:
-                    answer = f"{line} [{n}]"
-                    break
-            if answer != "NO_ANSWER":
-                break
         meta.update(model=model, ttft_ms=1, latency_ms=1, prompt_tokens=0, completion_tokens=0, retries=0)
-        for part in re.split(r"(\s+)", answer):
+        for part in re.split(r"(\s+)", self.reply(messages)):
             yield part
 
+    def reply(self, messages: list[dict]) -> str:
+        user = next(m["content"] for m in messages if m["role"] == "user")
+        question = user.rsplit("Caller now:", 1)[-1].split("\n\nWrite your reply in", 1)[0].strip()
+        parts = [p.strip() for p in re.split(r"\band then\b|;", question) if p.strip()] or [question]
+        lang = "hi" if re.search(r"[ऀ-ॿ]", question) else "en"
+        last = messages[-1]["content"]
+        if "Result of " in last:
+            return self._after(last, user, parts[0], lang)
+        head = f"@lang {lang}\n" + "".join(f'@also {json.dumps({"label": p[:60], "ask": p}, ensure_ascii=False)}\n'
+                                           for p in parts[1:4])
+        if "OPEN QUESTION" in user and re.search(r"nahi.*\b(credit|debit) wala", parts[0].lower()):
+            return f"@dept cards\n{head}@reply choose " + json.dumps({"card": parts[0].lower().split()[-2]}) + "\n"
+        if "OPEN QUESTION" in user and (said := re.match(r"\s*(yes|no|haan|nahi)\b", parts[0].lower())):
+            reply = f"@reply {'yes' if said[1] in ('yes', 'haan') else 'no'}\n"
+            rest = re.split(r"[.?!]\s+", parts[0])[-1] if re.search(r"[.?!]\s+\w", parts[0]) else ""
+            return self._first(rest, user, head + reply) if rest else f"@dept general\n{head}{reply}"  # "No. What is ...?"
+        return self._first(parts[0], user, head)
+
+    def _first(self, question: str, user: str, head: str) -> str:
+        q = question.lower()
+        verified = "caller IS verified" in user
+        card = "credit" if "credit" in q else "debit" if "debit" in q else ""
+        last4 = (re.search(r"\bending (\d{4})\b", q) or ["", ""])[1]
+        amount = next((float(x.replace(",", "")) for x in re.findall(r"\b\d[\d,]{2,}\b", q) if x != last4), 0)
+
+        def do(dept: str, name: str, **args) -> str:
+            return f"@dept {dept}\n{head}@do {name} {json.dumps(args)}\nLet me check that."
+
+        if re.search(r"don't recogni[sz]e|didn't make|did not make", q):
+            return do("fraud", "report_fraud", what="unrecognised_debit", card=card, amount=amount)
+        if re.search(r"stolen|lost my card|card is lost", q):
+            return do("fraud", "report_fraud", what="lost_card", card=card, last4=last4)
+        if re.search(r"connect me|\b(human|executive|agent)\b|fraud team", q):
+            return do("general", "connect_person", team="fraud" if "fraud" in q else "general", asked=True)
+        if re.search(r"\b(unblock|block)\b", q):
+            return do("cards", "card_action", type="unblock" if "unblock" in q else "block", card=card, last4=last4,
+                      block="permanent" if "permanent" in q else "temporary" if "temporar" in q else "")
+        if re.search(r"\b(enable|disable|switch on|switch off)\b", q):
+            return do("cards", "card_action", type="controls", card=card, last4=last4,
+                      **{use: "off" if re.search(r"disable|switch off", q) else "on" for use, word in
+                         (("ecom", "online"), ("international", "international"), ("pos", "shop")) if word in q})
+        if re.search(r"atm did not|charged twice|debited but|money got deducted", q):
+            kind = "atm_cash_not_dispensed" if "atm" in q else "double_charge" if "twice" in q else "payment_failed_debited"
+            return do("general", "report_problem", type=kind, amount=amount)
+        if re.search(r"\b(my|mera|meri|mere)\b", q) and re.search(r"balance|transaction|emi|outstanding|statement", q):
+            if not verified:
+                return do("deposits", "verify")
+            if "transaction" in q:
+                return do("deposits", "transactions", count=int((re.search(r"\blast (\d{1,2})\b", q) or [0, 5])[1]),
+                          account="all" if "both" in q else "")
+            kind, field = ("loan", "next_emi") if "emi" in q else ("cc", "outstanding") if "outstanding" in q else ("acct", "balance")
+            ids = [n for n in ("1", "2") if f"{{{kind}.{n}." in user or f"{kind}.{n}" in user]
+            said = " ".join(f"The one ending {{{kind}.{n}.last4}}: {{{kind}.{n}.{field}}}." for n in ids)
+            return f"@dept deposits\n{head}{said}"
+        found = self._line(q, user)
+        return f"@dept deposits\n{head}{found}" if found else f"@dept general\n{head}@cannot\n"
+
+    def _after(self, last: str, user: str, question: str, lang: str) -> str:
+        head = f"@dept deposits\n@lang {lang}\n"
+        if "Result of transactions" in last:
+            return head + "Your latest one is a {txn.1.kind} of {txn.1.amount} on {txn.1.date}."
+        return head + (self._line(question.lower(), last) or self._line(question.lower(), user) or "@cannot\n")
+
+    @staticmethod
+    def _line(question: str, text: str) -> str:
+        shown = text.partition("Passages:\n")[2]
+        shown = re.split(r"\n\n(?:Last turns:|OPEN QUESTION|Caller now:|Now answer)", shown)[0]
+        q = set(_tokens(question))
+        for line in (ln.strip("-# ").strip() for ln in shown.splitlines() if not re.match(r"\[\d+\]", ln)):
+            if line and len(q & set(_tokens(line))) >= 2:
+                return line
+        return ""
 
 
 # ───────── voice fakes ─────────

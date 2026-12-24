@@ -13,7 +13,7 @@ from app.departments.cards import actions  # noqa: F401  (registers `card_action
 
 DEPARTMENT = register(Department(
     name="cards",
-    about="debit and credit cards: variants, fees, lounge access, rewards; the caller's own cards and credit card bills "
+    about="debit, credit and prepaid cards: variants, fees, lounge access, rewards, loan or EMI on a card; the caller's own cards and credit card bills "
           "(read only); blocking, unblocking and switching card channels on or off (with the caller's yes)",
     capabilities=("kb_search", "verify", "card_action", "connect_person"),
     team="debit_cards",

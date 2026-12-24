@@ -101,7 +101,7 @@ export type Trace = {
     models?: Record<string, string>;
     phrases?: string[]; // ids of the catalogue sentences used in this reply ("Why this was said")
     journey?: { journey?: string; engine?: string; mode?: string; reason?: string; waiting_for?: string; capabilities?: string[];
-      trace?: TraceStep[]; shadow?: { same: boolean; handed_back?: boolean; words?: boolean; outcome?: boolean; disclosed?: boolean } };
+      trace?: TraceStep[]; };
     vaani?: VaaniRecord; // how the Vaani agent made this turn (absent on v1 turns)
     vaani_to_v1?: string; // why Vaani handed this turn to v1
     tools_off?: string; // AGENT_TOOLS=off: the step v1 handed to a person instead
@@ -140,18 +140,51 @@ export type Doc = {
   file_type: string | null;
   filename: string | null;
   effective_from: string | null;
-  options: { sheets?: string[] } | null;
+  options: { sheets?: string[]; as_is?: boolean } | null;
+  source?: string | null;
+  tags?: { doc_type?: string; offer_until?: string } | null;
   chunks: number;
   latest_status: string; // queued | processing | indexed | failed | superseded
   updated_at: string;
 };
 export type DocVersion = {
   version_no: number; filename: string; file_type: string; size_bytes: number; status: string; error: string | null;
-  effective_from: string | null; options: { sheets?: string[] } | null; report: Record<string, unknown> | null; created_at: string; chunks: number;
+  effective_from: string | null; options: { sheets?: string[]; as_is?: boolean } | null; report: Record<string, unknown> | null; created_at: string; chunks: number;
 };
 export type DocDetail = Doc & { searchable: boolean; versions: DocVersion[] };
 export type Chunk = { id: string; ordinal: number; kind: string; section_path: string; text: string; word_count: number; active: boolean };
 export type SearchHit = { section: string; document: string; rerank_score: number | null; dense_rank: number | null; keyword_rank: number | null; text: string; chunk_id: string };
+
+export type KbKind = { id: string; name: string; weight: number };
+export type KbState = "live" | "pending" | "ready" | "failed" | "off" | "stored";
+export type KbRow = Doc & { state: KbState; kind: string; error: string | null };
+export type KbUploadState = "receiving" | "checking" | "decide" | "adding" | "started" | "failed";
+export type KbStatus = {
+  documents: Partial<Record<KbState, number>>;
+  passages: { live: number; waiting: number; ready_in_work: number };
+  words_waiting: number; words_per_s: number | null; seconds_left: number | null; now: string | null;
+  paused: boolean; waiting_for_call: boolean; trouble: string; step: string; on: "GPU" | "CPU";
+  uploads: { id: string; name: string; status: KbUploadState; error: string | null; review_first: boolean; created_at: string; total: number; finished: number }[];
+};
+export type KbDecision = "use" | "separate" | "leave";
+export type KbFile = {
+  id: string; path: string; size_bytes: number; status: string; reason: string | null; decision: KbDecision | null; as_is: boolean; document_id: string | null;
+  plan: { title?: string; kind?: string; passages?: number; to_embed?: number; question?: string; replaces?: { id: string; title: string };
+    suggestion?: { code: string; why: string }; valid_from?: string | null };
+};
+export type KbGroup = { kind: string; folder: string; files: number; left_out: number; passages: number; to_embed: number; words: number;
+  words_chosen: number; to_embed_chosen: number };
+export type KbUpload = {
+  id: string; name: string; status: KbUploadState; error: string | null; review_first: boolean; statuses: Record<string, number>; groups: KbGroup[];
+  questions: Pick<KbFile, "id" | "path" | "plan" | "decision">[]; new_versions: number; words_per_s: number;
+  suggestions: { code: string; files: number; example: string; left_out: number; words: number }[];
+};
+export type KbCleaning = { count: number; lines: { text: string; why: string }[] };
+export type KbPreview = { title: string; count: number; removed_count: number; passages: { section_path: string; text: string }[]; removed: { text: string; why: string }[] };
+export type KbReview = { findings: { code: string; why: string; total: number; documents: { id: string; title: string; error: string | null }[] }[]; versions: Record<string, number> };
+
+const query = (values: Record<string, string | number | undefined>) =>
+  new URLSearchParams(Object.entries(values).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString();
 
 const send = <T,>(method: string, path: string, body?: unknown) =>
   call<T>(path, { method, headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) });
@@ -171,11 +204,38 @@ export const kb = {
     form.append("file", file);
     return call<unknown>(`/v1/documents/${id}/versions`, { method: "POST", headers: headers(false), body: form });
   },
-  update: (id: string, patch: Partial<Pick<Doc, "title" | "category" | "enabled" | "effective_from">>) => send<Doc>("PATCH", `/v1/documents/${id}`, patch),
+  update: (id: string, patch: Partial<Pick<Doc, "title" | "category" | "enabled" | "effective_from">> & { tags?: Record<string, string> }) => send<Doc>("PATCH", `/v1/documents/${id}`, patch),
   activate: (id: string, version: number) => send<unknown>("POST", `/v1/documents/${id}/versions/${version}/activate`),
-  reindex: (id: string) => send<unknown>("POST", `/v1/documents/${id}/reindex`),
+  reindex: (id: string, asIs?: boolean) => send<unknown>("POST", `/v1/documents/${id}/reindex${asIs === undefined ? "" : `?as_is=${asIs}`}`),
   remove: (id: string, purge: boolean) => send<unknown>("DELETE", `/v1/documents/${id}${purge ? "?purge=true" : ""}`),
   search: (query: string) => post<{ reranked: SearchHit[]; timings: Record<string, number> }>("/v1/search", { query }),
+  // many files: receive, check, decide, start, review (ADR 0047)
+  status: () => call<KbStatus>("/v1/kb/status"),
+  kinds: () => call<KbKind[]>("/v1/kb/kinds"),
+  page: (f: { q?: string; kind?: string; state?: string; upload?: string; offset?: number; limit?: number }) =>
+    call<{ total: number; documents: KbRow[]; kinds: { kind: string; n: number; enabled: number }[] }>(`/v1/kb/documents?${query(f)}`),
+  bulk: (body: { action: "enable" | "disable" | "retry"; ids?: string[]; kind?: string; state?: string }) => post<{ changed: number }>("/v1/kb/documents/bulk", body),
+  cleaning: (id: string) => call<KbCleaning>(`/v1/kb/documents/${id}/cleaning`),
+  pause: (paused: boolean) => post<unknown>("/v1/kb/pause", { paused }),
+  vectorsUrl: `${API}/v1/kb/vectors`,
+  openUpload: (name: string) => post<{ id: string }>("/v1/kb/uploads", { name }),
+  addFiles: (id: string, files: { file: File; path: string }[]) => {
+    const form = new FormData();
+    files.forEach((f) => form.append("files", f.file, f.file.name));
+    form.append("paths", JSON.stringify(files.map((f) => f.path)));
+    return call<{ received: number }>(`/v1/kb/uploads/${id}/files`, { method: "POST", headers: headers(false), body: form });
+  },
+  checkUpload: (id: string) => post<unknown>(`/v1/kb/uploads/${id}/check`, {}),
+  getUpload: (id: string) => call<KbUpload>(`/v1/kb/uploads/${id}`),
+  uploadFiles: (id: string, f: { status?: string; kind?: string; folder?: string; suggestion?: string; q?: string; offset?: number }) =>
+    call<{ total: number; files: KbFile[] }>(`/v1/kb/uploads/${id}/files?${query(f)}`),
+  preview: (fileId: string) => call<KbPreview>(`/v1/kb/files/${fileId}/preview`),
+  decide: (id: string, body: { decision?: KbDecision | null; ids?: string[]; kind?: string; folder?: string; suggestion?: string; as_is?: boolean }) =>
+    post<{ changed: number }>(`/v1/kb/uploads/${id}/decide`, body),
+  startUpload: (id: string, reviewFirst: boolean) => post<unknown>(`/v1/kb/uploads/${id}/start`, { review_first: reviewFirst }),
+  discardUpload: (id: string) => send<unknown>("DELETE", `/v1/kb/uploads/${id}`),
+  review: (id: string) => call<KbReview>(`/v1/kb/uploads/${id}/review`),
+  putLive: (id: string) => post<{ live: number }>(`/v1/kb/uploads/${id}/live`, {}),
   stats: () => call<{ documents: number; searchable_chunks: number; pending_jobs: number }>("/v1/stats"),
 };
 
@@ -441,7 +501,7 @@ export type FlowStep = {
 export type ReadableStep = { id: string; type: string; label: string; next?: unknown; says?: string; capability?: string;
   rules?: { label: string; when: string; next: string | null }[] };
 export type Flow = {
-  id: string; name: string; description: string; status: "enabled" | "disabled" | "archived"; mode: "legacy" | "shadow" | "live";
+  id: string; name: string; description: string; status: "enabled" | "disabled" | "archived"; mode: "legacy" | "live";
   hook: string; entry: { label?: string; when: Cond[] }[]; start: string; steps: Record<string, FlowStep>; order: string[];
   problems?: Problem[]; rules?: ReadableStep[]; uses?: { responses: string[]; phrases: string[]; capabilities: string[] };
   needs_verification?: boolean; changed?: boolean; is_new?: boolean;
@@ -477,9 +537,6 @@ export type Coverage = { tests: number; steps: [number, number]; rules: [number,
   untested_steps: string[]; untested_rules: string[]; untested_responses: string[] };
 export type TestRun = { total: number; passed: number; failed: number; critical_failed: string[]; results: TestResult[];
   coverage: Record<string, Coverage>; rev: number };
-export type Parity = { journey: string; checked: number; same: number; handed_back?: number; note?: string;
-  differences: { caller: string; request: Record<string, unknown>; language: string; error?: string;
-    code?: { sentences: string[]; outcome: string; fields: string[] }; flow?: { sentences: string[]; outcome: string; fields: string[] } }[] };
 export type ReviewFinding = { kind: string; severity: "high" | "medium" | "low"; step: string; text: string; suggestion_type: string;
   suggestion: string; test?: SavedTest };
 export type DraftProposal = { journey: string; domain: string; questions: string[]; changes: DraftChanges; problems: Problem[] };
@@ -490,7 +547,6 @@ export const platform = {
   runTests: (journey?: string) => post<TestRun>("/v1/content/tests/run", { journey: journey ?? null }),
   simulate: (body: { journey: string; caller: string; language: string; request?: Record<string, unknown> | null; reply?: string;
     run?: Record<string, unknown> | null }) => post<SimTurn>("/v1/content/simulate", body),
-  parity: (journey: string) => post<Parity>("/v1/content/parity", { journey }),
   checkRouting: (intents: string[] | null, limit: number) => post<{ checked: number; right: number;
     results: { intent: string; language: string; example: string; got: string; ok: boolean; error?: string }[] }>(
     "/v1/content/intents/check", { intents, limit }),

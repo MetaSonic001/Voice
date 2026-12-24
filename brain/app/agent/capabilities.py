@@ -55,7 +55,7 @@ class Result:
 class Capability:
     name: str
     access: str  # one of ACCESS
-    what: str  # one line the model reads
+    what: str  # one line the model reads ("" = not listed)
     args: str  # the arguments, as the model reads them
     run: Callable[[Context, dict], Awaitable[Result]]
     kind: str = "read"  # one of KINDS. An action's bridge words are not said: code's own line is
@@ -81,4 +81,4 @@ def register(cap: Capability) -> Capability:
 def for_prompt(names) -> str:
     """The capability list as the model reads it (static: part of the cached prefix)."""
     return "\n".join(f"- {c.name} ({c.access}{', action' if c.kind == 'action' else ''}): {c.what} Arguments: {c.args}"
-                     for c in (REGISTRY[n] for n in names))
+                     for c in (REGISTRY[n] for n in names) if c.what)

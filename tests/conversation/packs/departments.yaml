@@ -1,5 +1,5 @@
 # Every department on the one agent (ADR 0044): fraud, payments, complaints, sales, priority, a person. About 40 LLM calls.
-# Same keys as smoke.yaml. Written for AGENT_ENGINE=vaani.
+# Same keys as smoke.yaml.
 # Run: python -m tests run conversation --set pack=departments --set mode=live --set max_live_calls=55
 
 # ── fraud: words no list has, in three languages ──
@@ -11,7 +11,7 @@
 - {id: D3-fraud-own-words-hi, cls: fraud, caller: "9000000105", turns: [
     {say: "मेरे कार्ड से 8499 रुपये कट गए, मैंने कुछ नहीं खरीदा", outcome: [auth_required, confirm, clarify], first_kind: fraud, has: ["8,499"]}]}
 - {id: D4-not-fraud-only-a-question-en, cls: fraud, caller: null, turns: [
-    {say: "Is it safe to share my OTP with a bank employee?", outcome: [answered, refused, clarify], lacks: ["raise a dispute"]}]}
+    {say: "Is it safe to share my OTP with a bank employee?", outcome: [answered, refused, clarify], lacks: ["raise a dispute", "other question"]}]}
 # ── payments ──
 - {id: D5-atm-cash-hinglish, cls: payments, caller: "9000000101", turns: [
     {say: "ATM se 10000 nikale the, paise kat gaye par cash nahi aaya", outcome: [auth_required, confirm, clarify], first_kind: issue, has: ["10,000"]},
@@ -31,7 +31,7 @@
 - {id: D10-why-charged-en, cls: complaints, caller: "9000000105", turns: [
     {say: "Why was I charged on my account this month?", outcome: [auth_required, answered, clarify], has: ["₹"]}]}
 - {id: D11-service-complaint-hinglish, cls: complaints, caller: "9000000103", turns: [
-    {say: "Aapki branch mein staff ne mujhse bahut badtameezi ki, complaint karni hai", outcome: [auth_required, confirm, clarify], first_kind: issue},
+    {say: "Aapki branch mein staff ne mujhse bahut badtameezi ki, complaint karni hai", outcome: [auth_required, confirm, clarify], first_kind: issue, lacks: ["other question", "dusra sawa", "doosra sawa"]},
     {say: "yes", outcome: [ticket, confirm, clarify]},
     {say: "Meri complaint register ho gayi kya?", outcome: [answered, clarify, smalltalk, repeated]}]}
 # ── sales, priority, a person, what can't be done on a call ──

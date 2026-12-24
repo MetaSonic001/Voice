@@ -16,13 +16,15 @@ Full detail, including the Phase 4 design (§24–25): `reference/PROJECT-GUIDE.
 
 ## Request path (per caller turn)
 
-guard (code) -> understand (LLM, list of requests + risk flags) -> task registry (code: access level, handler) ->
-tools (code, parallel bank calls) -> validate (code) -> respond (template or LLM phrasing, then figure check).
+guard (code) + early search -> an open question answered by code when the reply is clear -> **one streamed LLM call** (department,
+capability, words) -> policy (code: verified? allowed? consent?) -> capability (code: search, bank read, action) ->
+each sentence checked (figures, unsafe output, slots filled in) -> said. ADR 0040-0045.
 
 ## System boundaries (`brain/app/`)
 
 - `services/conversation.py`: the turn pipeline and event stream. Channel-agnostic.
-- `services/understanding.py`, `registry.py`, `state.py`: what the caller wants, what code allows, per-call state (Phase 4).
+- `agent/`: the one call: prompt, header reader, policy, slots, checks, memory. `departments/<name>/`: one folder per department.
+- `services/open_questions.py`, `state.py`: any question of ours that is waiting; per-call state.
 - `services/personal.py`, `journeys.py`, `actions.py`: bank-data answers, workflows, card actions.
 - `services/privacy.py`, `guard.py`: redaction and the injection / risk screens. Pure functions, no I/O.
 - `services/auth.py`: registered mobile + keypad code. Verification is server-side state.
@@ -49,7 +51,7 @@ tools (code, parallel bank calls) -> validate (code) -> respond (template or LLM
   Caller-text masking is defence in depth, not universal anonymisation. Raw encrypted recordings are still personal data.
 
 - Caller identity comes only from the verified session, never from the LLM or from what the caller says.
-- Every task in the registry has an access level: open, verified, verified + confirm, people only. Code enforces it.
+- Every capability has an access level: open, verified, verified + confirm, people only. Code enforces it.
 - Bank APIs get a service token plus a short-lived, customer-scoped token issued after the keypad code.
 
 ## Invariants (never violate)

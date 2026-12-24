@@ -1,0 +1,90 @@
+# Search questions on the AU website part of the knowledge base (ADR 0046): what callers ask in the departments the
+# bank's first documents did not cover, in the three languages. Used by the `retrieval` suite (search only, free).
+# sources: a found passage must contain one of these strings (title, section or text; lower case is ignored).
+# Every answer was read on au.bank.in, crawl of 23 Dec 2026. Rates carry the date they apply from.
+
+# ───────── deposits ─────────
+- {id: w-fd-2y, lang: en, q: "What is the FD interest rate for two years?", sources: ["18 months 1 days to 24 months"]}
+- {id: w-fd-best, lang: hinglish, q: "Sabse zyada FD rate kaunse tenure pe milta hai?", sources: ["24 Months 1 Day to 30 Months"]}
+- {id: w-fd-senior, lang: hi, q: "सीनियर सिटीजन को एक साल की एफडी पर कितना ब्याज मिलेगा?", sources: ["Interest Rates (Per annum): 6.85%"]}
+- {id: w-rd-rate, lang: hinglish, q: "Ek saal ki RD pe kitna interest milega?", sources: ["7 Months to 12 Months | ROI"]}
+- {id: w-savings-rate, lang: en, q: "What interest do I get on a savings account balance of 2 lakh?", sources: ["Balance Slab"]}
+- {id: w-swadesh-end, lang: en, q: "Is the Swadesh savings account being closed? What happens to my account?", sources: ["AU Swadesh Savings Account is being discontinued", "discontinuing the AU Swadesh"]}
+- {id: w-swadesh-hg, lang: hinglish, q: "Mera Swadesh account band ho raha hai kya, naya account number milega?", sources: ["Swadesh Savings Account is being discontinued", "discontinuing the AU Swadesh"]}
+- {id: w-locker, lang: en, q: "How much is the yearly rent for a small locker?", sources: ["Annual Locker Rent"]}
+- {id: w-locker-hi, lang: hi, q: "बैंक लॉकर का सालाना किराया कितना है?", sources: ["Annual Locker Rent"]}
+- {id: w-deceased, lang: en, q: "My father passed away. How do I claim the money in his account?", sources: ["deceased"]}
+- {id: w-deceased-hi, lang: hi, q: "मेरे पिताजी का देहांत हो गया है, उनके खाते का पैसा कैसे मिलेगा?", sources: ["deceased"]}
+- {id: w-tds-cash, lang: en, q: "Is tax deducted if I withdraw more than one crore in cash?", sources: ["TDS on cash withdrawal", "194N"]}
+- {id: w-nominee, lang: hinglish, q: "FD mein nominee kaise add karun app se?", sources: ["nominee for FD", "Add or Update Nominee"]}
+- {id: w-aarambh, lang: en, q: "Who can open an Aarambh savings account?", sources: ["Have availed a Home Loan"]}
+- {id: w-kyc-docs, lang: en, q: "Which documents are valid as address proof for KYC?", sources: ["Officially Valid Documents"]}
+- {id: w-cheque-return, lang: hinglish, q: "Cheque bounce hone par kitna charge lagta hai?", sources: ["cheque return", "Cheque Return", "Inward Return"]}
+# ───────── cards ─────────
+- {id: w-lit, lang: en, q: "How long does a feature stay active on the LIT credit card?", sources: ["validity period of 90 days"]}
+- {id: w-ixigo-forex, lang: en, q: "What is the forex markup on the ixigo credit card?", sources: ["ixigo"]}
+- {id: w-dc-limit, lang: en, q: "What is the daily limit on a Visa Platinum debit card?", sources: ["Visa Platinum Debit Card | INR 200,000"]}
+- {id: w-dc-fee, lang: hinglish, q: "Royale debit card ki annual fee kitni hai?", sources: ["1399"]}
+- {id: w-card-replace, lang: hi, q: "डेबिट कार्ड दोबारा बनवाने का चार्ज कितना है?", sources: ["Replacement"]}
+- {id: w-kosmo, lang: en, q: "What is the Kosmo credit card?", sources: ["KOSMO"]}
+- {id: w-tokenise, lang: en, q: "What is card tokenisation?", sources: ["tokenisation"]}
+- {id: w-cash-advance, lang: hinglish, q: "Credit card se cash nikalne par kitna charge lagega?", sources: ["cash withdrawal amount", "Cash Advance", "cash advance"]}
+- {id: w-dc-pin, lang: hinglish, q: "Debit card ka naya PIN kaise banaye?", sources: ["PIN"]}
+# ───────── loans ─────────
+- {id: w-pl-fee, lang: en, q: "What is the processing fee for a personal loan?", sources: ["Up to 2% of loan amount subject to a minimum"]}
+- {id: w-car-foreclose, lang: en, q: "What is the foreclosure charge on a car loan?", sources: ["Fore-closure charges", "foreclosure charges"]}
+- {id: w-car-foreclose-hg, lang: hinglish, q: "Gaadi ka loan jaldi band karne par kitna charge lagta hai?", sources: ["Fore-closure charges", "foreclosure charges", "Pre-payment"]}
+- {id: w-gold-docs, lang: hi, q: "गोल्ड लोन के लिए क्या योग्यता चाहिए?", sources: ["18 and 75 years"]}
+- {id: w-gold-fee, lang: en, q: "What is the processing fee for a gold loan of two lakh rupees?", sources: ["100001- 300000", "100001-300000"]}
+- {id: w-hl-legal, lang: en, q: "What are the property legal and valuation charges for a home loan?", sources: ["Property Valuation Charges"]}
+- {id: w-mclr, lang: en, q: "What is the current one year MCLR?", sources: ["MCLR (%)"]}
+- {id: w-emi-bounce, lang: hinglish, q: "Vehicle loan ki EMI bounce ho gayi to kitna charge?", sources: ["Return Charges"]}
+- {id: w-tractor, lang: hi, q: "क्या ट्रैक्टर के लिए लोन मिलता है?", sources: ["Tractor"]}
+- {id: w-education, lang: en, q: "Do you give education loans and what are the charges?", sources: ["Education Loan", "Educational Loan"]}
+# ───────── payments ─────────
+- {id: w-fastag-fee, lang: en, q: "How much does a FASTag for a car cost?", sources: ["Tag Issuance Fee", "Tag Class: 4"]}
+- {id: w-fastag-hg, lang: hinglish, q: "FASTag ka recharge kaise karein?", sources: ["recharge"]}
+- {id: w-imps-limit, lang: en, q: "How much money can I transfer in a day through the app?", sources: ["overall daily payment limit"]}
+- {id: w-neft-time, lang: en, q: "Till what time can I do an RTGS from the branch?", sources: ["Cut-Off timing"]}
+- {id: w-upi-nri, lang: en, q: "Can I use UPI with my foreign mobile number?", sources: ["international number", "UPI"]}
+- {id: w-upi-hi, lang: hi, q: "यूपीआई का पिन कैसे बनाएं?", sources: ["UPI"]}
+# ───────── digital ─────────
+- {id: w-missed-call, lang: en, q: "Is there a missed call number to check my balance?", sources: ["1800-120-2586"]}
+- {id: w-missed-call-hi, lang: hi, q: "मिस्ड कॉल से बैलेंस कैसे पता करें?", sources: ["1800-120-2586"]}
+- {id: w-whatsapp, lang: hinglish, q: "WhatsApp banking kaise start karun?", sources: ["WhatsApp"]}
+- {id: w-video, lang: en, q: "Can I do my banking over a video call?", sources: ["Video Banking"]}
+- {id: w-positive-pay, lang: en, q: "What is positive pay for cheques?", sources: ["Positive Pay"]}
+- {id: w-mpin, lang: hinglish, q: "App ka MPIN bhool gaya, reset kaise karun?", sources: ["MPIN"]}
+- {id: w-pin-block, lang: en, q: "How do I block my debit card from the app?", sources: ["Block this Card"]}
+# ───────── fraud and safety ─────────
+- {id: w-digital-arrest, lang: en, q: "Someone on a video call says I am under digital arrest. Is that real?", sources: ["Digital Arrest"]}
+- {id: w-digital-arrest-hi, lang: hi, q: "डिजिटल अरेस्ट क्या होता है?", sources: ["Digital Arrest"]}
+- {id: w-vishing, lang: en, q: "What is a phone call scam and how do I spot it?", sources: ["Vishing"]}
+- {id: w-report, lang: hinglish, q: "Unauthorised transaction ki report kaise karun?", sources: ["unauthorised", "unauthorized"]}
+# ───────── investments and insurance ─────────
+- {id: w-apy, lang: en, q: "Who can join the Atal Pension Yojana and how much pension will I get?", sources: ["Atal Pension Yojana"]}
+- {id: w-apy-hi, lang: hi, q: "अटल पेंशन योजना में कौन शामिल हो सकता है?", sources: ["Atal Pension"]}
+- {id: w-pmsby, lang: en, q: "What does the PMSBY accident cover pay?", sources: ["PMSBY", "Suraksha Bima"]}
+- {id: w-nps-vatsalya, lang: en, q: "What is NPS Vatsalya?", sources: ["Vatsalya"]}
+- {id: w-asba, lang: hinglish, q: "IPO ke liye apply kaise karun?", sources: ["ASBA", "IPO"]}
+- {id: w-bike-ins, lang: en, q: "Do you offer two wheeler insurance?", sources: ["Two-Wheeler Insurance", "Two Wheeler Insurance"]}
+# ───────── forex and NRI ─────────
+- {id: w-forex-card, lang: en, q: "I lost my forex card abroad. What should I do?", sources: ["Forex Card", "forex card"]}
+- {id: w-remit-canada, lang: en, q: "How long does it take to send money to Canada?", sources: ["1–3 business days"]}
+- {id: w-lrs, lang: en, q: "How much money can I send abroad in a year?", sources: ["2,50,000"]}
+- {id: w-remit-hg, lang: hinglish, q: "Videsh paise bhejne ke liye kya karna hoga?", sources: ["abroad"]}
+- {id: w-fcnr, lang: en, q: "What is the FCNR deposit rate in US dollars?", sources: ["FCNR"]}
+# ───────── business ─────────
+- {id: w-pos, lang: en, q: "How do I get a card swipe machine for my shop?", sources: ["card swipe machine", "Point of Sale"]}
+- {id: w-lc, lang: en, q: "Do you issue letters of credit?", sources: ["Letter of Credit"]}
+- {id: w-doorstep, lang: hinglish, q: "Kya bank ghar aakar cash collect karta hai?", sources: ["Doorstep"]}
+# ───────── priority ─────────
+- {id: w-eternity, lang: en, q: "What is the AU Eternity banking program?", sources: ["Eternity"]}
+- {id: w-ivy, lang: en, q: "How much balance do I need for the ivy savings account?", sources: ["25,00,000", "25 lakh"]}
+# ───────── general ─────────
+- {id: w-nodal, lang: en, q: "My complaint was not resolved. Who do I escalate it to?", sources: ["Nodal Officer"]}
+- {id: w-ombudsman-hi, lang: hi, q: "बैंकिंग लोकपाल में शिकायत कैसे करें?", sources: ["Ombudsman"]}
+- {id: w-comp, lang: en, q: "Will the bank pay me compensation if a failed transaction is refunded late?", sources: ["compensation"]}
+- {id: w-dicgc, lang: hinglish, q: "Bank doob gaya to mera paisa kitna safe hai?", sources: ["DICGC", "5 lakh", "5,00,000"]}
+- {id: w-holiday, lang: en, q: "Is the bank closed on Republic Day?", sources: ["Republic Day"]}
+- {id: w-merger, lang: en, q: "I had a Fincare bank account. What happens after the merger?", sources: ["Fincare"]}

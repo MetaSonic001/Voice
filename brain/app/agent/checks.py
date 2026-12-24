@@ -3,6 +3,7 @@
 1. Safety: no instructions, secrets or prompt text (services/guard.unsafe_output, one check for every reply).
 2. Figures: a number the model wrote itself (outside a slot) must appear in what it was given: the caller's words,
    the passages, the holdings index or a capability's facts (services/numbers, one figure check for every reply).
+   A rate or amount written in words can't be checked, so it fails too.
 3. Slots: every slot must exist in the table; code fills it with the trusted value.
 
 A sentence that fails is dropped and recorded; it is never repaired by guessing.
@@ -13,7 +14,7 @@ from dataclasses import dataclass, field
 
 from app.agent.slots import SLOT, Slots
 from app.services.guard import unsafe_output
-from app.services.numbers import allowed_numbers, clean_markup, unsupported_numbers
+from app.services.numbers import allowed_numbers, clean_markup, spelled_figures, unsupported_numbers
 
 
 _BRIDGE = re.compile(r"^\s*((let me|i'?ll|i will|allow me to) (check|look|find|see|confirm|get|pull|fetch)|"
@@ -44,7 +45,7 @@ class Checker:
         written = SLOT.sub(" ", text)
         if unsafe_output(written, self.sources):
             return self._drop(text, "unsafe")
-        bad = unsupported_numbers(written, self.allowed)
+        bad = unsupported_numbers(written, self.allowed) or self._in_words(written)
         if bad:
             return self._drop(text, "figure", figures=bad)
         try:
@@ -54,6 +55,12 @@ class Checker:
         self.used += used
         cleaned = clean_markup(filled).strip()
         return cleaned or None
+
+    def _in_words(self, text: str) -> list[str]:
+        """A rate or an amount written in words ("saat point paanch percent") can't be checked, so it isn't said, unless
+        the caller or a source said it that way."""
+        known = self.sources.lower()
+        return [f for f in spelled_figures(text) if f.lower() not in known]
 
     def _drop(self, text: str, why: str, **detail) -> None:
         self.dropped.append({"why": why, "words": len(text.split()), **detail})

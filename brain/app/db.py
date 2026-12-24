@@ -76,6 +76,13 @@ def _embedding_type(conn) -> str:
         "WHERE attrelid = 'chunk_embeddings'::regclass AND attname = 'embedding'").fetchone()["t"]
 
 
+def _vector_connection(conn) -> None:
+    """Every pooled connection: the vector type, and a wider walk of the HNSW index. Its default (40) returned 96% of the
+    true nearest 30 passages with the website loaded; 200 returns 99.8% and still takes about 6 ms (23 Dec 2026)."""
+    register_vector(conn)
+    conn.execute("SET hnsw.ef_search = 200")
+
+
 def _log_tail(path: Path, lines: int = 8) -> str:
     try:
         return "\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:])
@@ -97,7 +104,7 @@ class Database:
             min_size=2,
             max_size=10,
             kwargs={"row_factory": dict_row, "autocommit": True},
-            configure=register_vector if self.pgvector else None,
+            configure=_vector_connection if self.pgvector else None,
             open=True,
         )
 

@@ -8,7 +8,7 @@ from app.agent.departments import Department, register
 
 DEPARTMENT = register(Department(
     name="digital",
-    about="the AU 0101 mobile app, net banking and UPI registration: how to do things, features, limits",
+    about="the AU 0101 mobile app, net banking, WhatsApp and video banking, UPI registration: how to do things, features, limits",
     capabilities=("kb_search", "connect_person"),
     team="digital",
 ))

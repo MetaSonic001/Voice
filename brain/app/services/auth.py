@@ -23,7 +23,7 @@ from app.db import Database
 from app.domain import Customer
 from app.services.locking import serialized_session
 from app.logs import log
-from app.ports import Bank
+from app.ports import Bank, BankError
 
 logger = logging.getLogger(__name__)
 REUSE_CODE_S = 60  # a new personal question this soon after a code was sent keeps that code (no second SMS)
@@ -166,7 +166,11 @@ class AuthService:
                 return AuthResult("locked")
             self._save(session_id, auth, "otp_failed", auth.get("cif"), {"attempts_left": left})
             return AuthResult("invalid", attempts_left=left)
-        customer = self.bank.customer(auth["cif"])
+        try:
+            customer = self.bank.customer(auth["cif"])
+        except BankError as e:  # the code was right but the bank didn't answer: it stays valid, the caller can type it again
+            log(logger, "bank unavailable at verification", session_id=session_id, error=str(e))
+            return AuthResult("unavailable", masked_mobile=auth.get("masked_mobile", ""))
         pending = auth.get("pending_question")
         with self.db.connection() as conn, conn.transaction():
             conn.execute("UPDATE sessions SET customer_id = %s, verified_at = now(), auth = %s WHERE id = %s",
@@ -184,28 +188,10 @@ class AuthService:
                          (session_id,))
             self._event(conn, session_id, "verification_ended", None)
 
-    def pending_query(self, session_id: str) -> dict | None:
-        """The personal question waiting for "which account?" to be answered, if any."""
-        return self._auth(session_id).get("pending_query")
-
-    def set_pending_query(self, session_id: str, query: dict | None) -> None:
-        with self.db.connection() as conn:
-            if query is None:
-                conn.execute("UPDATE sessions SET auth = auth - 'pending_query' WHERE id = %s", (session_id,))
-            else:
-                conn.execute("UPDATE sessions SET auth = jsonb_set(auth, '{pending_query}', %s::jsonb) WHERE id = %s",
-                             (json.dumps(query), session_id))
-
     def record_read(self, session_id: str, customer: Customer, topic: str, fields: list[str]) -> None:
         """Audit: which data of which customer was disclosed, in which session."""
         with self.db.connection() as conn:
             self._event(conn, session_id, "data_read", customer.cif, {"topic": topic, "fields": fields})
-
-    def was_read(self, session_id: str, field: str) -> bool:
-        """Whether this call already disclosed a field, e.g. "debit_card:declines" (the caller reported a card failing)."""
-        with self.db.connection() as conn:
-            return conn.execute("SELECT 1 FROM auth_events WHERE session_id = %s AND event = 'data_read' "
-                                "AND detail->'fields' ? %s LIMIT 1", (session_id, field)).fetchone() is not None
 
     # ───────── internals ─────────
 

@@ -6,12 +6,11 @@ services and the same brain, so the only difference is how a turn is detected:
 | Variant | Engine | Turn-taking | STT / TTS |
 |---|---|---|---|
 | `builtin` | the brain's own (`brain/app/voice/session.py`) | Silero VAD + our rules (700 ms end, longer after "and...", our barge-in checks) | Sarvam realtime STT socket (saaras:v4, codemix) + Bulbul WebSocket TTS |
-| `pipecat_smart_ai` | Pipecat (`brain/pipecat_agent/`), optional (`--variants`), v1 only | Silero + Smart Turn v3; the brain's understanding call also says whether the caller finished (`TURN_COMPLETION=llm`), our call manners on top | the same |
 | `pipecat_smart` | Pipecat, **what calls use since 22 Dec** | Silero + Smart Turn v3 + our word rule ("...and", "I want to") | the same |
 
-The default run is `builtin` (the baseline and fallback) and `pipecat_smart`. `pipecat_smart_ai` was chosen on 13 Dec (runs
-`c01-fix`, `pick-1`) with v1 and dropped on 22 Dec, because the Vaani engine never makes the brain's check; Sarvam VAD (slower by 600-800 ms), a 1.2 s Smart Turn fallback (talked over pauses) and Pipecat without our
-rules (no faster) were dropped. Their runs still show on the page.
+The default run is both. Dropped after testing: the model saying whether the caller finished (`pipecat_smart_ai`), Sarvam
+VAD (600-800 ms slower), a 1.2 s Smart Turn fallback (talked over pauses) and Pipecat without our rules (no faster).
+Their old runs still show on the page.
 
 The brain's speech comes from `STT_PROVIDER=sarvam_realtime` and `TTS_PROVIDER=sarvam_ws`, the Docker Compose
 defaults. The run records which providers each engine reported, and the page shows them, so a run with different

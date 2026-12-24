@@ -1,5 +1,5 @@
 """What one turn produces: the events streamed to the caller (spoken sentences, the keypad step, the end) and the
-final Reply. Shared by both conversation engines: v1 (`services/conversation.py`) and Vaani (`agent/`)."""
+final Reply. Used by `services/conversation.py` and the agent (`agent/`)."""
 
 from dataclasses import dataclass, field
 

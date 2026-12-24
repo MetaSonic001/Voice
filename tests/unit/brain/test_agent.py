@@ -67,10 +67,10 @@ def _h(chunks):
 
 @pytest.mark.parametrize("chunks,verified,action", [
     (["@dept deposits\nThe rate is..."], False, "answer"),
-    (["@dept fraud\n"], True, "v1"),  # switched off in S
+    (["@dept fraud\n"], True, "handover"),  # switched off in S
     (["@dept products\nno such department"], True, "answer"),
     (["@dept complaints\n@do report_problem {}\n"], True, "run"),
-    (["\nno header at all"], True, "v1"),
+    (["\nno header at all"], True, "answer"),
     (["@dept deposits\n@do verify {}\nSure."], False, "verify"),
     (["@dept deposits\n@do verify {}\nSure."], True, "answer"),
     (["@dept deposits\n@do transactions {}\nOne moment."], True, "refuse"),  # switched off in S
@@ -102,8 +102,8 @@ def test_a_capability_runs_only_in_a_department_that_lists_it():
 
 def test_kill_switch_per_department_or_capability():
     off = Settings(agent_disabled="cards")
-    assert policy.decide(_h(["@dept cards\nLounge access is..."]), True, off).action == "v1"
-    assert policy.decide(_h(["@dept general\n@do card_action {}\n"]), True, off).action == "v1"  # no re-filing into it
+    assert policy.decide(_h(["@dept cards\nLounge access is..."]), True, off).action == "handover"
+    assert policy.decide(_h(["@dept general\n@do card_action {}\n"]), True, off).action == "handover"  # no re-filing into it
     assert "cards" not in policy.enabled(off)
     only_action = Settings(agent_disabled="card_action")
     assert policy.decide(_h(["@dept cards\nLounge access is..."]), True, only_action).action == "answer"
@@ -132,11 +132,11 @@ def test_the_safety_net_keeps_the_details_the_model_heard():
     assert policy.reroute(header, "I lost my credit card", Settings()) == "" and header.args["card"] == "credit"
 
 
-def test_with_the_fraud_department_switched_off_the_older_engine_takes_it():
+def test_with_the_fraud_department_switched_off_a_person_takes_it():
     off = Settings(agent_disabled="fraud")
     header = Header(department="deposits")
     policy.reroute(header, "I lost my card", off)
-    assert policy.decide(header, True, off).action == "v1"
+    assert policy.decide(header, True, off).action == "handover"
 
 
 # ── search gate ──
@@ -231,7 +231,7 @@ def test_own_data_questions_skip_the_search_wait(question, own):
     assert about_own_data(question) is own
 
 
-# ── one embedding per turn (office A2, 21 Dec: a second embedding queued behind the first; keyword search only) ──
+# ── the second search (office A2, 21 Dec: an embedding queued behind the first; keyword search only) ──
 
 class _Early:
     text = "fd rate for senior citizens for 2 years"
@@ -244,11 +244,13 @@ class _Early:
 
 
 class _Retriever:
-    def __init__(self):
-        self.searches, self.keywords = [], []
+    def __init__(self, slow=()):
+        self.searches, self.keywords, self.slow = [], [], slow
 
     async def search(self, dense_query, keyword_query, timings):
         self.searches.append((dense_query, keyword_query))
+        if dense_query in self.slow:
+            timings["dense_timeout"] = True
         return [], []
 
     def keyword(self, query, k):
@@ -256,22 +258,34 @@ class _Retriever:
         return []
 
 
-def _ctx(timings):
+def _ctx(timings, slow=()):
     from types import SimpleNamespace
 
-    return SimpleNamespace(early_search=_Early(), retriever=_Retriever(), timings=timings,
+    return SimpleNamespace(early_search=_Early(), retriever=_Retriever(slow), timings=timings,
                            settings=SimpleNamespace(keyword_k=30, rerank_candidates=16))
 
 
-def test_kb_search_reuses_the_callers_vector_and_uses_the_models_words_for_keywords():
+def test_kb_search_uses_the_models_words_for_meaning_and_keywords():
+    """23 Dec: with the caller's vector the second search found 4 of 10 of what the first had missed; now 10 of 10."""
     import asyncio
 
     from app.departments.common import _search
 
-    ctx = _ctx({})
-    _, timings = asyncio.run(_search(ctx, "senior citizen fixed deposit interest rate 2 years"))
-    assert ctx.retriever.searches == [(_Early.text, "senior citizen fixed deposit interest rate 2 years")]
+    ctx, words = _ctx({}), "senior citizen fixed deposit interest rate 2 years"
+    _, timings = asyncio.run(_search(ctx, words))
+    assert ctx.retriever.searches == [(words, words)]
     assert timings is not ctx.timings  # its own timings: an early timeout can't mark this search
+
+
+def test_kb_search_falls_back_to_the_callers_vector_when_its_own_is_slow():
+    import asyncio
+
+    from app.departments.common import _search
+
+    words = "senior citizen fixed deposit interest rate"
+    ctx = _ctx({}, slow=(words,))
+    _, timings = asyncio.run(_search(ctx, words))
+    assert ctx.retriever.searches == [(words, words), (_Early.text, words)] and not timings.get("dense_timeout")
 
 
 def test_kb_search_after_a_vector_timeout_uses_keywords_only():
@@ -327,7 +341,7 @@ def test_the_system_message_is_identical_for_every_turn():
 
     a = prompt.messages("What is the FD rate?", AgentMemory(turn=1), False, None, [], [])
     b = prompt.messages("Mera balance kitna hai?", AgentMemory(turn=7, department="cards", language="hinglish"), True,
-                        Slots(index=["acct.1: savings"]), [], [{"question": "hi", "answer": "hello"}], "senior citizen")
+                        Slots(index=["acct.1: savings"]), [], [{"question": "hi", "answer": "hello"}])
     assert a[0] == b[0] and a[0]["role"] == "system"
     assert len(a[0]["content"]) > 4500  # well past Bedrock's 1,024-token minimum for caching
 
@@ -393,12 +407,12 @@ def test_the_turn_adopts_the_search_and_pii_check_started_during_the_end_of_turn
     async def run():
         c = object.__new__(Conversation)
         c.agent, c.masker, c._prepared = Agent(), Masker(), {}
-        c._prepare_vaani("s1", "my name is Ravi, what is the FD rate")
+        await c.prepare("my name is Ravi, what is the FD rate", "s1")
         timings: dict = {}
         early, masked = c._take_prepared("s1", "my name is Ravi, what is the FD rate", timings, True)
         assert timings["prepared"] and await masked == "my name is [NAME], what is the FD rate"
         assert await early.result() == ["my name is Ravi, what is the FD rate"]
-        c._prepare_vaani("s1", "what is the FD rate")
+        await c.prepare("what is the FD rate", "s1")
         other, masked = c._take_prepared("s1", "what is the FD rate for 2 years", {}, True)
         assert masked is None and c.agent.started[-1] == "what is the FD rate for 2 years"
         other.cancel()
@@ -465,6 +479,7 @@ def test_the_model_is_told_the_language_code_decided():
     assert clear_language("What is my balance?", "hi") == "en"
     assert clear_language("मेरा balance", "en") == ""  # half and half: the model's own reading, as before
     assert "Devanagari" in language_line("hi") and language_line("") == ""
+    assert not any(c.isdigit() for lang in ("en", "hi", "hinglish") for c in language_line(lang))  # a figure here gets copied
 
 
 def test_an_english_let_me_check_line_in_a_hindi_reply_is_said_in_hindi():
@@ -570,3 +585,11 @@ def test_not_only_a_no(text):
 def test_naming_a_product_does_not_change_the_language(text, call, expected):
     from app.services.language import reply_language
     assert reply_language(text, "en", call) == expected
+
+
+def test_a_charge_is_said_with_its_amount_date_and_type():
+    """Office D10, 23 Dec: the sentence with the amount was held back (a slot that didn't exist), so only the reason was said."""
+    slots = Slots({"chg.1.amount": 590.0, "chg.1.date": date(2026, 12, 5), "chg.1.type": "amb_shortfall"}, [])
+    said = Checker(slots, "").sentence("It was ₹{chg.1.amount} on {chg.1.date}, for {chg.1.type}.")
+    assert said == "It was ₹590 on 5 December, for not keeping the minimum balance."
+    assert slots.fill("{chg.1.type}", "hi")[0] == "न्यूनतम बैलेंस न रखने"

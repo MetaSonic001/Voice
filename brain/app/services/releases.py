@@ -62,15 +62,11 @@ def _languages(body: dict) -> dict:
 
 # What each prompt does, in plain words, for the prompts tab (order = order on the page).
 PROMPTS = {
-    "answer_style": "How the agent sounds when it answers product questions from the bank's documents: tone, length and "
-                    "what to avoid. The locked rules below are added after it.",
-    "strategy": "One line per kind of product question, telling the answer model how much to say (a direct answer, an "
-                "overview, a comparison, a recommendation...).",
-    "answer_rules": "The answer model's safety rules: only the bank's documents, figures copied exactly, and the words "
-                    "CLARIFY, CONFLICT and NO_ANSWER that code acts on. Locked: code depends on them.",
+    "answer_style": "How the agent sounds: tone, length and what to avoid. The first part of the instructions it reads "
+                    "on every turn.",
+    "agent": "How a call works: the output format code reads, when to search, verify, act or hand over, and how to answer "
+             "several requests. The departments' playbooks follow it. Locked: code depends on it.",
     "language": "How each language is spoken (everyday Hindi with English banking words, Hinglish in Latin letters). Locked.",
-    "understand": "Reads each caller turn and returns the JSON the code routes on (what they want, risk, language). "
-                  "Locked: code reads its output field by field.",
     "judge": "Scores each finished call and writes the fix list. Changing it changes reviews, not what callers hear.",
     "summary": "Writes the note a person sees when a call is handed to them.",
     "copilot_review": "The journey copilot's reviewer: finds missing branches, untested paths, unclear wording and open "
@@ -151,19 +147,10 @@ def apply_changes(body: dict, changes: dict, live: dict) -> dict:
             auto.pop(mid, None)
     prompts = body.setdefault("prompts", {})
     for name, value in (changes.get("prompts") or {}).items():
-        if name not in EDITABLE_PROMPTS and name != "strategy":
+        if name not in EDITABLE_PROMPTS:
             raise ReleaseError(f"The '{name}' prompt is locked: a developer changes it in git.")
         if value is None:
             _restore(prompts, (live.get("prompts") or {}).get(name), name)
-        elif name == "strategy":
-            if not isinstance(value, dict) or not set(value) <= set(SEED.prompts["strategy"]) \
-                    or not all(isinstance(v, str) for v in value.values()):
-                raise ReleaseError("Strategy lines: send {strategy: text} for the existing strategies.")
-            merged = prompts.get("strategy", {}) | {k: v.strip() for k, v in value.items()}
-            merged = {k: v for k, v in merged.items() if v != SEED.prompts["strategy"][k]}
-            prompts["strategy"] = merged
-            if not merged:
-                prompts.pop("strategy")
         elif isinstance(value, str):
             prompts[name] = value.replace("\r\n", "\n")
             if prompts[name] == SEED.prompts[name]:
@@ -656,8 +643,6 @@ class Releases:
                              (json.dumps(evidence), row["id"]))
         return result | {"rev": row["rev"]}
 
-    def parity(self, journey: str) -> dict:
-        return flowtests.parity(self.draft_catalog(), self.bank, self.s.demo_today, journey)
 
     # ── requests for what the platform can't do yet ──
 
@@ -890,7 +875,7 @@ class Releases:
         prompts = {}
         for name, about in PROMPTS.items():
             value = draft.prompts[name]
-            pr = {"text": value, "about": about, "locked": name not in EDITABLE_PROMPTS + ("strategy",)}
+            pr = {"text": value, "about": about, "locked": name not in EDITABLE_PROMPTS}
             if value != live.prompts[name]:
                 pr["live"] = live.prompts[name]
             prompts[name] = pr
@@ -958,8 +943,6 @@ class Releases:
                 WHERE c.score IS NOT NULL GROUP BY 1""", (r["canary_since"],)).fetchall()
             journeys = conn.execute("""
                 SELECT data->'journey'->>'journey' AS journey, data->'content'->>'arm' AS arm, count(*) AS turns,
-                       count(*) FILTER (WHERE data->'journey'->>'engine' = 'flow') AS by_flow,
-                       count(*) FILTER (WHERE (data->'journey'->'shadow'->>'same') = 'false') AS differed,
                        count(*) FILTER (WHERE outcome IN ('answered', 'action_done', 'ticket', 'callback')) AS done
                 FROM traces WHERE created_at >= %s AND data ? 'journey' GROUP BY 1, 2""", (r["canary_since"],)).fetchall()
         out = {arm: {"turns": 0, "calls": 0, "p50_ms": None, "done": 0, "failed": 0, "handoff": 0, "judged": 0, "score": None}
@@ -1012,7 +995,7 @@ def changes_between(live: Catalog, draft: Catalog) -> list[dict]:
         if before != after:
             out.append({"area": "message", "id": mid, "before": before.get("en"), "after": after.get("en"),
                         "translation_only": before.get("en") == after.get("en")})
-    for name in EDITABLE_PROMPTS + ("strategy",):
+    for name in EDITABLE_PROMPTS:
         if draft.prompts[name] != live.prompts[name]:
             out.append({"area": "prompt", "id": name})
     for section in EDITABLE_SETTINGS:

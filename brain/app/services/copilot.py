@@ -17,7 +17,7 @@ from app.services.capabilities import catalogue as capability_catalogue
 from app.services.content import PM_PREFIX, SEED, Catalog
 from app.services.flowtests import DEMO_CALLERS
 from app.services.flows import readable, uses, validate
-from app.services.registry import GUARDRAILS
+from app.services.guardrails import GUARDRAILS
 
 FINDING_KINDS = ("missing_branch", "missing_test", "unclear_wording", "overlapping_intent", "open_question", "risk")
 REVIEW_SCHEMA = {

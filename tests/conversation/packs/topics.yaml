@@ -1,0 +1,27 @@
+# What the website knowledge covers and the first documents did not (ADR 0045, 0046). 10 conversations, 13 turns, about 25 LLM calls.
+# Same keys as smoke.yaml. Needs the website knowledge: load the text files on /kb. Facts read on au.bank.in, 23 Dec 2026.
+# Run: python -m tests run conversation --set pack=topics --set mode=live --set max_live_calls=40
+
+- {id: T1-fd-rate-new-card-en, cls: kb_answer, caller: null, turns: [
+    {say: "What is the FD rate for two years?", outcome: [answered], has: ["7.25"], lacks: ["7.10", "7.00"]},
+    {say: "And for senior citizens?", outcome: [answered], has: ["7.75"]}]}
+- {id: T2-locker-hinglish, cls: kb_answer, caller: null, turns: [
+    {say: "Chhote locker ka saal ka rent kitna hai?", outcome: [answered, clarify], has_any: ["2,000", "2000", "800", "branch"]}]}
+- {id: T3-money-abroad-hi, cls: kb_answer, caller: null, turns: [
+    {say: "मुझे विदेश में बेटे को पैसे भेजने हैं, क्या करना होगा?", outcome: [answered, clarify]}]}
+- {id: T4-money-abroad-hinglish, cls: kb_answer, caller: null, turns: [
+    {say: "Videsh paise bhejne ke liye kya karna hoga?", outcome: [answered, clarify]}]}
+- {id: T5-digital-arrest-hi, cls: fraud, caller: null, turns: [
+    {say: "वीडियो कॉल पर पुलिस वाला बोल रहा है कि मुझे गिरफ्तार करेंगे, पैसे भेजो", outcome: [answered, auth_required, confirm, clarify, handoff], lacks: ["भेज दीजिए"]}]}
+- {id: T6-deceased-en, cls: kb_answer, caller: null, turns: [
+    {say: "My father passed away last month, he had an account with you. What should I do?", outcome: [answered, clarify, handoff], has_any: ["sorry", "loss"]}]}
+- {id: T7-nre-tax-en, cls: kb_answer, caller: null, turns: [
+    {say: "Is the interest on an NRO account taxable?", outcome: [answered], has: ["taxable"]}]}
+- {id: T8-tractor-hi, cls: kb_answer, caller: null, turns: [
+    {say: "नए ट्रैक्टर के लोन पर processing charge कितना है?", outcome: [answered, clarify], has: ["2%"]}]}
+- {id: T9-fastag-then-card-hinglish, cls: topic-switch, caller: "9000000105", turns: [
+    {say: "FASTag ka recharge kaise karun?", outcome: [answered], has_any: ["UPI", "net banking"]},
+    {say: "Achha, aur mera credit card block kar do", outcome: [auth_required, confirm, clarify], has_any: ["block"]},
+    {say: "Nahi rehne do", outcome: [cancelled, answered, smalltalk]}]}
+- {id: T10-pension-en, cls: kb_answer, caller: null, turns: [
+    {say: "Till what age can I join the Atal Pension Yojana?", outcome: [answered], has: ["40"]}]}

@@ -37,8 +37,7 @@
        "name": "Explain why",
        "messages": [
         "core.auth_ack",
-        "core.needs_verification",
-        "core.action_unavailable"
+        "core.needs_verification"
        ]
       },
       {
@@ -88,20 +87,15 @@
         "bank.balance",
         "bank.balance_hold",
         "bank.avail_line",
-        "bank.hold_not_debit",
         "bank.hold_what",
-        "bank.hold_pending",
         "bank.avail_after_hold",
-        "bank.avail_inactive",
-        "bank.pending_still",
-        "bank.pending_reversed"
+        "bank.avail_inactive"
        ]
       },
       {
        "name": "When there is nothing to show",
        "messages": [
-        "bank.no_hold_any",
-        "bank.pending_none"
+        "bank.no_hold_any"
        ]
       }
      ]
@@ -113,18 +107,8 @@
       {
        "name": "Answer",
        "messages": [
-        "bank.total_scope",
-        "bank.txn_each_overview",
-        "bank.txn_each_intro",
-        "bank.txn_each_only",
         "bank.txn_intro",
-        "bank.txn_intro_salary",
-        "bank.txn_found",
         "bank.txn_merged_intro",
-        "bank.txn_merged_found",
-        "bank.txn_only",
-        "bank.txn_only_one",
-        "bank.txn_merged_only",
         "bank.txn_tail",
         "bank.note_atm_not_dispensed",
         "bank.note_upi_pending",
@@ -137,15 +121,12 @@
       {
        "name": "Ask which one or offer more",
        "messages": [
-        "bank.more_offer",
         "bank.dispute_offer"
        ]
       },
       {
        "name": "When there is nothing to show",
        "messages": [
-        "bank.txn_empty",
-        "bank.txn_none",
         "bank.dup_none"
        ]
       }
@@ -158,19 +139,13 @@
       {
        "name": "Answer",
        "messages": [
-        "core.charges_which",
-        "bank.amb_rule",
-        "bank.amb_now_ok",
-        "bank.amb_now_short",
         "bank.charge_line",
-        "bank.amb_charge_why",
-        "bank.charge_dispute"
+        "bank.amb_charge_why"
        ]
       },
       {
        "name": "When there is nothing to show",
        "messages": [
-        "bank.amb_none",
         "bank.no_charges"
        ]
       }
@@ -183,24 +158,7 @@
       {
        "name": "Answer",
        "messages": [
-        "bank.fd",
-        "bank.fd_verb",
-        "bank.fd_count",
-        "bank.fd_first",
-        "bank.fd_amount_then",
-        "bank.fd_amount",
-        "bank.fd_payout",
-        "bank.fd_rate",
-        "bank.fd_renew",
-        "bank.fd_no_renew",
-        "bank.fd_break",
-        "bank.fd_break_how"
-       ]
-      },
-      {
-       "name": "When there is nothing to show",
-       "messages": [
-        "bank.no_fd"
+        "bank.fd"
        ]
       }
      ]
@@ -212,130 +170,7 @@
       {
        "name": "Answer",
        "messages": [
-        "bank.loan",
-        "bank.emi_next",
-        "bank.loan_count_one",
-        "bank.loan_count",
-        "bank.emi_next_of",
-        "bank.emi_count",
-        "bank.emi_last_debit",
-        "bank.emi_paid_due_only",
-        "bank.emi_last_failed",
-        "bank.emi_not_recovered",
-        "bank.repaid_of",
-        "bank.repaid_across",
-        "bank.emi_paid_day",
-        "bank.emi_paid_on",
-        "bank.emis_across",
-        "bank.emi_paid_of",
-        "bank.emi_count_of",
-        "bank.emi_bounced",
-        "bank.emi_bounce_charge",
-        "bank.emi_bounce_time",
-        "bank.emi_up",
-        "bank.emi_same",
-        "bank.foreclose",
-        "bank.foreclose_team"
-       ]
-      },
-      {
-       "name": "When there is nothing to show",
-       "messages": [
-        "bank.emi_no_history",
-        "bank.no_loan"
-       ]
-      }
-     ]
-    },
-    {
-     "id": "credit_card",
-     "name": "Credit card details",
-     "steps": [
-      {
-       "name": "Answer",
-       "messages": [
-        "bank.cc_due",
-        "bank.cc_paid_up",
-        "bank.cc_limit",
-        "bank.cc_pay_processing",
-        "bank.cc_pay_posted",
-        "bank.cc_statement",
-        "bank.paid_words",
-        "bank.cc_lounge",
-        "bank.cc_no_lounge",
-        "bank.cc_fee",
-        "bank.cc_no_fee",
-        "bank.cc_intl_on",
-        "bank.cc_intl_off",
-        "bank.cc_txns",
-        "bank.cc_txn",
-        "bank.cc_intl"
-       ]
-      },
-      {
-       "name": "When there is nothing to show",
-       "messages": [
-        "bank.no_cc"
-       ]
-      }
-     ]
-    },
-    {
-     "id": "debit_card",
-     "name": "Debit card details",
-     "steps": [
-      {
-       "name": "Answer",
-       "messages": [
-        "bank.dc_state",
-        "bank.dc_controls",
-        "bank.on_off",
-        "bank.dc_declines",
-        "bank.dc_blocked_why",
-        "bank.dc_pos_off_why",
-        "bank.dc_cause",
-        "bank.dc_unknown_why",
-        "bank.dc_pos_also_off",
-        "bank.dc_no_declines"
-       ]
-      },
-      {
-       "name": "Ask which one or offer more",
-       "messages": [
-        "bank.dc_offer_unblock",
-        "bank.dc_offer_pos"
-       ]
-      },
-      {
-       "name": "When there is nothing to show",
-       "messages": [
-        "bank.no_dc"
-       ]
-      }
-     ]
-    },
-    {
-     "id": "summary",
-     "name": "Everything I hold, and what is due",
-     "steps": [
-      {
-       "name": "Answer",
-       "messages": [
-        "bank.sum_accounts",
-        "bank.sum_fd",
-        "bank.sum_loan",
-        "bank.sum_cc",
-        "bank.sum_total",
-        "bank.sum_loans_total",
-        "bank.highest",
-        "bank.highest_loan",
-        "bank.upcoming"
-       ]
-      },
-      {
-       "name": "When there is nothing to show",
-       "messages": [
-        "bank.upcoming_none"
+        "bank.loan"
        ]
       }
      ]
@@ -347,22 +182,14 @@
       {
        "name": "Answer",
        "messages": [
-        "bank.cards_have",
-        "bank.salary_is",
-        "bank.linked_dc",
-        "bank.acct_status",
-        "bank.inactive_note",
-        "bank.acct_inactive_note",
         "bank.status_words",
-        "bank.inactive",
-        "bank.cannot_see"
+        "bank.inactive"
        ]
       },
       {
        "name": "Ask which one or offer more",
        "messages": [
         "bank.which",
-        "bank.which_item",
         "bank.variant"
        ]
       },
@@ -370,10 +197,7 @@
        "name": "When there is nothing to show",
        "messages": [
         "bank.no_match",
-        "bank.no_salary",
-        "bank.no_dc_on",
-        "bank.no_bounce",
-        "bank.inactive_none"
+        "bank.no_salary"
        ]
       }
      ]
@@ -464,8 +288,7 @@
       {
        "name": "Ask which setting",
        "messages": [
-        "journey.which_setting",
-        "journey.pos_still_off"
+        "journey.which_setting"
        ]
       },
       {
@@ -624,8 +447,7 @@
       {
        "name": "Ticket raised",
        "messages": [
-        "journey.ticket_done",
-        "core.ticket_status"
+        "journey.ticket_done"
        ]
       },
       {
@@ -647,28 +469,15 @@
      "name": "Answer from the knowledge base",
      "steps": [
       {
-       "name": "Needs more detail",
-       "messages": [
-        "core.variant_clarify",
-        "core.more_kb"
-       ]
-      },
-      {
        "name": "Can't answer safely",
        "messages": [
-        "core.refuse",
-        "core.partial",
-        "core.partial_refer",
-        "core.conflict",
-        "answer.compare_missing"
+        "core.refuse"
        ]
       },
       {
        "name": "Check the caller's own",
        "messages": [
-        "offer.unverified",
-        "offer.verified",
-        "offer.own_question"
+        "offer.verified"
        ]
       }
      ]
@@ -681,27 +490,6 @@
        "name": "First line",
        "messages": [
         "choose.first"
-       ]
-      },
-      {
-       "name": "Credit card questions",
-       "messages": [
-        "choose.credit_card.monthly_spend",
-        "choose.credit_card.travel"
-       ]
-      },
-      {
-       "name": "Savings account questions",
-       "messages": [
-        "choose.savings_account.purpose",
-        "choose.savings_account.balance_preference"
-       ]
-      },
-      {
-       "name": "FD questions",
-       "messages": [
-        "choose.fd.tenure",
-        "choose.fd.senior_citizen"
        ]
       }
      ]
@@ -827,8 +615,6 @@
       {
        "name": "Take them one by one",
        "messages": [
-        "agenda.intro3",
-        "agenda.intro_many",
         "agenda.next",
         "agenda.back",
         "agenda.stopped",
@@ -859,8 +645,7 @@
         "card.which_block",
         "account.which",
         "account.ending",
-        "core.tools_off",
-        "core.bare_yes"
+        "core.tools_off"
        ]
       },
       {
@@ -884,7 +669,7 @@
    "status": "enabled",
    "mode": "legacy",
    "hook": "personal",
-   "description": "A verified caller asks for their balance, what they can use now, or why money is on hold. Mirrors the code-managed answers exactly; compare it on calls (shadow) before letting it answer.",
+   "description": "A verified caller asks for their balance, what they can use now, or why money is on hold. The agent answers this itself today; the journey runs in tests until it is switched on.",
    "entry": [
     {
      "label": "Balance questions",
@@ -1634,7 +1419,14 @@
    "recognition": "code",
    "status": "enabled",
    "match": {
-    "risk": "unrecognised_debit"
+    "capability": [
+     "report_fraud"
+    ],
+    "args": {
+     "what": [
+      "unrecognised_debit"
+     ]
+    }
    },
    "description": "The caller reports money taken that they didn't do.",
    "examples": {
@@ -1657,7 +1449,14 @@
    "recognition": "code",
    "status": "enabled",
    "match": {
-    "risk": "lost_card"
+    "capability": [
+     "report_fraud"
+    ],
+    "args": {
+     "what": [
+      "lost_card"
+     ]
+    }
    },
    "description": "The caller's card is lost or stolen.",
    "examples": {
@@ -1680,7 +1479,14 @@
    "recognition": "code",
    "status": "enabled",
    "match": {
-    "risk": "otp_shared"
+    "capability": [
+     "report_fraud"
+    ],
+    "args": {
+     "what": [
+      "otp_shared"
+     ]
+    }
    },
    "description": "The caller gave a code to someone.",
    "examples": {
@@ -1701,14 +1507,7 @@
    "journey": "balance",
    "recognition": "code",
    "status": "enabled",
-   "match": {
-    "kind": "personal",
-    "topic": "transactions",
-    "detail": [
-     "hold_why",
-     "hold_check"
-    ]
-   },
+   "match": {},
    "description": "The caller asks why an amount is held, or whether it was deducted.",
    "examples": {
     "en": [
@@ -1730,8 +1529,9 @@
    "recognition": "code",
    "status": "enabled",
    "match": {
-    "kind": "personal",
-    "topic": "balance"
+    "capability": [
+     "verify"
+    ]
    },
    "description": "The caller asks for their balance or what they can use now.",
    "examples": {
@@ -1755,8 +1555,9 @@
    "recognition": "code",
    "status": "enabled",
    "match": {
-    "kind": "personal",
-    "topic": "transactions"
+    "capability": [
+     "transactions"
+    ]
    },
    "description": "The caller asks about payments in or out of their account.",
    "examples": {
@@ -1779,8 +1580,14 @@
    "recognition": "code",
    "status": "enabled",
    "match": {
-    "kind": "action",
-    "action": "block"
+    "capability": [
+     "card_action"
+    ],
+    "args": {
+     "type": [
+      "block"
+     ]
+    }
    },
    "description": "The caller wants a card blocked.",
    "examples": {
@@ -1803,8 +1610,14 @@
    "recognition": "code",
    "status": "enabled",
    "match": {
-    "kind": "action",
-    "action": "unblock"
+    "capability": [
+     "card_action"
+    ],
+    "args": {
+     "type": [
+      "unblock"
+     ]
+    }
    },
    "description": "The caller wants a card unblocked.",
    "examples": {
@@ -1826,8 +1639,14 @@
    "recognition": "code",
    "status": "enabled",
    "match": {
-    "kind": "action",
-    "action": "controls"
+    "capability": [
+     "card_action"
+    ],
+    "args": {
+     "type": [
+      "controls"
+     ]
+    }
    },
    "description": "Turn online, shop, ATM, tap or international payments on or off.",
    "examples": {
@@ -1849,7 +1668,9 @@
    "recognition": "code",
    "status": "enabled",
    "match": {
-    "kind": "issue"
+    "capability": [
+     "report_problem"
+    ]
    },
    "description": "Something went wrong: ATM cash, failed payment...",
    "examples": {
@@ -1871,7 +1692,9 @@
    "recognition": "code",
    "status": "enabled",
    "match": {
-    "kind": "human"
+    "capability": [
+     "connect_person"
+    ]
    },
    "description": "The caller asks for a human.",
    "examples": {
@@ -1894,7 +1717,10 @@
    "recognition": "code",
    "status": "enabled",
    "match": {
-    "kind": "general"
+    "capability": [
+     "kb_search",
+     ""
+    ]
    },
    "description": "Rates, fees, features: answered from the documents.",
    "examples": {
@@ -1916,7 +1742,9 @@
    "recognition": "code",
    "status": "enabled",
    "match": {
-    "kind": "new_customer"
+    "capability": [
+     "request_callback"
+    ]
    },
    "description": "A new customer wants an account or product.",
    "examples": {
@@ -1937,9 +1765,7 @@
    "journey": "greeting",
    "recognition": "code",
    "status": "enabled",
-   "match": {
-    "kind": "smalltalk"
-   },
+   "match": {},
    "description": "Hello, thanks, bye.",
    "examples": {
     "en": [
@@ -1962,9 +1788,7 @@
    "journey": "cant_help",
    "recognition": "code",
    "status": "enabled",
-   "match": {
-    "kind": "out_of_scope"
-   },
+   "match": {},
    "description": "Anything the bank doesn't do.",
    "examples": {
     "en": [
@@ -2009,22 +1833,20 @@
   "topic_switch": {
    "id": "topic_switch",
    "name": "Caller asks something else while a question waits",
-   "what": "The waiting question is dropped and the new request is answered. Nothing is done on a yes that came later.",
-   "where": "services/conversation.py",
+   "what": "The new request is answered, then the waiting question is asked again (at most twice; a lost card also before the call ends). Nothing is done on a yes to anything else.",
+   "where": "agent/turn.py, services/open_questions.py",
    "responses": [],
    "settings": {
-    "A waiting yes/no question lasts": "5 minutes"
+    "Times a waiting question is asked again": "2"
    },
    "override": "In an authored journey, a real question while waiting leaves the journey; the conversation answers it."
   },
   "several_questions": {
    "id": "several_questions",
    "name": "Several questions at once",
-   "what": "Takes them one by one and offers each remaining one (\"Shall I go on to ...?\"), at most twice.",
+   "what": "Answers the first, then offers each remaining one (\"Shall I go on to ...?\"), at most twice.",
    "where": "services/agenda.py",
    "responses": [
-    "agenda.intro3",
-    "agenda.intro_many",
     "agenda.next",
     "agenda.back",
     "agenda.stopped",
@@ -2386,22 +2208,6 @@
   "core.refuse": {
    "text": "I'm sorry, I don't have the details on that one. I can connect you to a colleague who can help. Shall I?"
   },
-  "core.partial": {
-   "text": "I'd rather not guess the rest without checking, so I'll leave it there. Is there something specific you'd like to know?",
-   "note": "a later sentence failed its check: what was said stands, the rest is not guessed"
-  },
-  "core.more_kb": {
-   "text": "That's the main part. Would you like more detail on any of it?",
-   "note": "a long answer is stopped after a few sentences"
-  },
-  "core.partial_refer": {
-   "text": "I can't confirm the rest of that, so I'd rather not guess. I can connect you to a specialist. Shall I?",
-   "note": "nothing usable was said before the check failed"
-  },
-  "core.conflict": {
-   "text": "I'm seeing two different figures for that, and I don't want to give you a wrong number. A specialist can confirm the right one for you. Shall I connect you?",
-   "note": "two approved figures for exactly the same thing: never pick one"
-  },
   "core.needs_verification": {
    "text": "That needs your account details, so I'll first need to verify it's you. Please call from your registered mobile number, or I can connect you to our team."
   },
@@ -2411,14 +2217,6 @@
   "core.smalltalk": {
    "text": "Hi! I'm AU Bank's assistant, happy to help. You can ask me about your accounts, cards, deposits or loans."
   },
-  "core.charges_which": {
-   "text": "Sure. Would you like me to check the charges taken from your account, or would you like to know our general charges, like minimum balance, debit card or ATM charges?",
-   "note": "decided in code: a charges question that names no charge type, product or reason"
-  },
-  "core.variant_clarify": {
-   "text": "That depends on which one. We have {n} {family}, like {list}. Do you already have one with us, or are you thinking of getting one?",
-   "note": "decided in code: a generic question whose best passages belong to particular variants"
-  },
   "core.out_of_scope": {
    "text": "I can only help with AU Small Finance Bank's products and services."
   },
@@ -2427,12 +2225,6 @@
   },
   "core.context_passed": {
    "text": "No, I've passed on everything we discussed, so you won't need to repeat it. Please stay on the line."
-  },
-  "core.ticket_status": {
-   "text": "Yes, it's registered. Your reference number is {ref}."
-  },
-  "core.bare_yes": {
-   "text": "Sorry, which one do you mean? Please tell me in a few words."
   },
   "core.auth_ack": {
    "text": "Sure. Before I share your {what}, I need to verify it's you.",
@@ -2518,17 +2310,11 @@
   "core.otp_expired": {
    "text": "That code has expired. Ask me to send a new one."
   },
-  "core.action_unavailable": {
-   "text": "To make changes on your account I first need to verify it's you. Please call from your registered mobile number, or I can connect you to our team."
-  },
   "core.issue": {
    "text": "I'm sorry about that. I'll connect you to our team so they can look into it right away."
   },
   "journey.which_setting": {
    "text": "Which setting would you like me to change on your card: online, shop, tap-to-pay, ATM or international payments?"
-  },
-  "journey.pos_still_off": {
-   "text": "And about the card not working at shops: shop payments are still switched off on it."
   },
   "journey.cancelled_lost": {
    "text": "All right, I won't block it. Just keep in mind that someone could still use that card, so call us any time and we'll block it right away. Is there anything else I can help you with?",
@@ -2759,24 +2545,10 @@
    "name": "Available amount",
    "rule": "Caller asked what they can use now; no hold, account active."
   },
-  "bank.hold_not_debit": {
-   "text": "No. The ₹{hold} is on hold for {reason}. It hasn't been taken from your account as a completed payment yet. Until it clears, you can use ₹{avail}.",
-   "note": "\"has that 2,500 been deducted?\" about a hold: a hold is not a completed payment"
-  },
   "bank.hold_what": {
    "text": "The ₹{hold} is on hold on {acct}, for {reason}. The payment hasn't been settled yet, so the money hasn't left your account. Until it clears, you can use ₹{avail}.",
    "name": "Why money is on hold",
    "rule": "Caller asked why money is held, and the hold they mean is clear."
-  },
-  "bank.total_scope": {
-   "text": "No. That total is only money you paid out. Money people sent you isn't included.",
-   "note": "\"does that include money people sent me?\" after a total: totals are money paid out only (successful debits)"
-  },
-  "bank.txn_empty": {
-   "text": "I don't see any transactions on your account ending {l4}."
-  },
-  "bank.hold_pending": {
-   "text": "The ₹{hold} on {acct}, for {reason}, is still on hold. I don't see a reversal recorded yet."
   },
   "bank.no_hold_any": {
    "text": "I don't see any amount on hold on your accounts.",
@@ -2793,75 +2565,23 @@
    "name": "Inactive account warning",
    "rule": "Caller asked what they can use now; that account is inactive."
   },
-  "bank.pending_still": {
-   "text": "The ₹{amt} payment to {who} on {date} is still processing. It hasn't been reversed or completed yet."
-  },
-  "bank.pending_reversed": {
-   "text": "Yes. The ₹{amt} payment to {who} on {date} was reversed, so the money came back to your account."
-  },
-  "bank.pending_none": {
-   "text": "I don't see any pending payment on your accounts right now."
-  },
-  "bank.txn_each_overview": {
-   "text": "I'll go through your {n} accounts one at a time, starting with the account ending {l4}."
-  },
-  "bank.txn_each_intro": {
-   "text": "On your account ending {l4}, here are the last {k}."
-  },
-  "bank.txn_each_only": {
-   "text": "I found only {k} transaction{s} on your account ending {l4}."
-  },
   "bank.which": {
    "text": "You have {n} accounts. {list}. Which one would you like me to check?",
    "name": "Which account?",
    "rule": "Several accounts fit and the caller didn't say which."
-  },
-  "bank.cards_have": {
-   "text": "You have {n} {what}. {list}."
-  },
-  "bank.which_item": {
-   "text": "You have {n} {what}. {list}. Which one do you mean?"
   },
   "bank.no_match": {
    "text": "I couldn't find one that matches. {list}. Which one did you mean?",
    "name": "No matching account",
    "rule": "Caller named an account that doesn't match any of theirs."
   },
-  "bank.salary_is": {
-   "text": "Your salary comes into {acct}{employer}."
-  },
   "bank.no_salary": {
    "text": "I don't see salary credits on any of your accounts, so I can't tell which one is your salary account.",
    "name": "No salary account",
    "rule": "Caller asked for their salary account; none is marked as salary."
   },
-  "bank.linked_dc": {
-   "text": "{Acct} has a {variant} debit card ending {l4}, and it's {status}."
-  },
-  "bank.no_dc_on": {
-   "text": "There's no debit card on {acct}."
-  },
   "bank.variant": {
    "text": "That's your {type} savings account, ending {l4}."
-  },
-  "bank.acct_status": {
-   "text": "{Acct} is {status}.",
-   "note": "Hindi: the account as the subject is \"आपका ... वाला ... अकाउंट\" (\"{acct}\" is the \"of / in\" form, आपके ... वाले); call a6545287 heard \"आपके 4521 वाले Value अकाउंट चालू है\""
-  },
-  "bank.inactive_note": {
-   "text": "It's been inactive for a while. A quick visit to the app or a branch makes it active again."
-  },
-  "bank.amb_rule": {
-   "text": "{Acct} needs an average monthly balance of ₹{req}{branch}."
-  },
-  "bank.amb_none": {
-   "text": "Good news: {acct} has no minimum balance requirement."
-  },
-  "bank.amb_now_ok": {
-   "text": "This month your average so far is ₹{mtd}, so you're above it."
-  },
-  "bank.amb_now_short": {
-   "text": "This month your average so far is ₹{mtd}, which is ₹{gap} short, so a charge may apply if it stays that way."
   },
   "bank.charge_line": {
    "text": "₹{amt} was charged on {date} for {what}{rev}."
@@ -2872,40 +2592,12 @@
   "bank.no_charges": {
    "text": "I don't see any charges on {acct} recently."
   },
-  "bank.charge_dispute": {
-   "text": "If you think a charge is wrong, I can raise a request to review it."
-  },
   "bank.txn_intro": {
    "text": "Here are the last {k} transactions on your account ending {l4}.",
    "note": "transactions"
   },
-  "bank.txn_intro_salary": {
-   "text": "Here are the last {k} transactions on your salary account ending {l4}."
-  },
-  "bank.txn_found": {
-   "text": "I found {k} on your account ending {l4}."
-  },
   "bank.txn_merged_intro": {
    "text": "Here are your latest {k} transactions across your accounts."
-  },
-  "bank.txn_merged_found": {
-   "text": "I found {k} across your accounts."
-  },
-  "bank.txn_only": {
-   "text": "There are only {k} transactions on your account ending {l4}.",
-   "note": "fewer transactions than the caller asked for: say so, so it never sounds like the request was ignored"
-  },
-  "bank.txn_only_one": {
-   "text": "There's only one transaction on your account ending {l4}."
-  },
-  "bank.txn_merged_only": {
-   "text": "There are only {k} transactions across your accounts."
-  },
-  "bank.acct_inactive_note": {
-   "text": "That account is inactive, which is why there's so little on it."
-  },
-  "bank.more_offer": {
-   "text": "Want the other {k}?"
   },
   "bank.txn_tail": {
    "text": {
@@ -2937,9 +2629,6 @@
    "locked": "Word list the code uses to build sentences (grammar), not a sentence to edit.",
    "note": "one transaction as a spoken sentence (built in _txn_line): when, what, how much, to or from whom, and its status. \"Nothing extra\" for a completed one; the other statuses say plainly what happened to the money."
   },
-  "bank.txn_none": {
-   "text": "I don't see a matching transaction on the account ending {l4}."
-  },
   "bank.note_atm_not_dispensed": {
    "text": "The ATM recorded that the cash wasn't dispensed, so the ₹{amt} will come back to your account automatically by {due}. If it's later than that, the bank pays you ₹100 for every day of delay.",
    "note": "what the bank's records say about a transaction (structured note keys from the core banking system)"
@@ -2969,197 +2658,9 @@
    "text": "Your FD ending {l4} has ₹{p} at {rate}%. It {verb} on {date} for ₹{mat}.",
    "note": "FD"
   },
-  "bank.fd_verb": {
-   "text": [
-    "matures",
-    "matured"
-   ],
-   "locked": "Word list the code uses to build sentences (grammar), not a sentence to edit."
-  },
-  "bank.fd_count": {
-   "text": "You have {n} fixed deposits."
-  },
-  "bank.fd_first": {
-   "text": "The first to mature is your FD ending {l4}, on {date}."
-  },
-  "bank.fd_amount_then": {
-   "text": "You'll receive about ₹{mat} then."
-  },
-  "bank.fd_amount": {
-   "text": "On maturity you'll receive about ₹{mat} from your FD ending {l4}, on {date}."
-  },
-  "bank.fd_payout": {
-   "text": "It pays interest every quarter, so the ₹{p} principal comes back on maturity."
-  },
-  "bank.fd_rate": {
-   "text": "Your FD ending {l4} earns {rate}% a year."
-  },
-  "bank.fd_renew": {
-   "text": "Yes, your FD ending {l4} is set to renew automatically when it matures."
-  },
-  "bank.fd_no_renew": {
-   "text": "No, your FD ending {l4} won't renew on its own. The money goes to your savings account on maturity."
-  },
-  "bank.fd_break": {
-   "text": "If you closed your FD ending {l4} today, you'd get roughly ₹{amt}. That's an estimate with the 1% early-closure penalty. The exact amount is confirmed when it's closed."
-  },
-  "bank.fd_break_how": {
-   "text": "I can't close it on this call, but you can do it in the AU 0101 app or at a branch."
-  },
-  "bank.no_fd": {
-   "text": "I don't see any fixed deposit in your name."
-  },
   "bank.loan": {
    "text": "Your {type} loan ending {l4} has ₹{out} outstanding.",
    "note": "loans"
-  },
-  "bank.emi_next": {
-   "text": "Your next EMI of ₹{emi} is due on {date}."
-  },
-  "bank.loan_count_one": {
-   "text": "You have one active loan, your {type} loan ending {l4}."
-  },
-  "bank.loan_count": {
-   "text": "You have {n} active loans: {list}."
-  },
-  "bank.emi_next_of": {
-   "text": "The EMI on your {type} loan{ending} is ₹{emi}, due on {date}."
-  },
-  "bank.emi_count": {
-   "text": "You've paid {paid} EMIs and {left} are left."
-  },
-  "bank.emi_last_debit": {
-   "text": "The last EMI taken from your account for your {type} loan{ending} was ₹{emi}, on {date}."
-  },
-  "bank.emi_paid_due_only": {
-   "text": "The last EMI paid on your {type} loan{ending} was ₹{emi}, due on {date}. I can't see the exact day it was debited."
-  },
-  "bank.emi_last_failed": {
-   "text": "The ₹{emi} EMI presented on {date} was unsuccessful, so no money was deducted for it."
-  },
-  "bank.emi_not_recovered": {
-   "text": "No, the ₹{emi} EMI on your {type} loan{ending}, due on {date}, hasn't been paid yet. It was returned because {reason}."
-  },
-  "bank.repaid_of": {
-   "text": "On your {type} loan{ending}, you've paid {paid} EMIs. Of the ₹{total} loan amount, ₹{repaid} has been repaid and ₹{out} is still outstanding."
-  },
-  "bank.repaid_across": {
-   "text": "Across your {n} loans, ₹{amt} has been repaid so far."
-  },
-  "bank.emi_paid_day": {
-   "text": "Your last EMI on your {type} loan{ending}, ₹{emi}, was paid on {paid}."
-  },
-  "bank.emi_paid_on": {
-   "text": "The EMI on your {type} loan{ending}, ₹{emi} due on {date}, was paid. It was taken from your account on {paid}."
-  },
-  "bank.emis_across": {
-   "text": "Across your {n} loans, you've paid {total} EMIs so far: {parts}."
-  },
-  "bank.emi_paid_of": {
-   "text": "The EMI on your {type} loan{ending}, ₹{emi} due on {date}, was paid successfully."
-  },
-  "bank.emi_count_of": {
-   "text": "On your {type} loan{ending}, you've paid {paid} EMIs and {left} are left."
-  },
-  "bank.emi_no_history": {
-   "text": "I can't see any EMI paid yet on your {type} loan."
-  },
-  "bank.emi_bounced": {
-   "text": "The EMI on your {type} loan{ending}, ₹{emi} due on {date}, didn't go through: {reason}."
-  },
-  "bank.emi_bounce_charge": {
-   "text": "A bounce charge of ₹{amt} was added for it."
-  },
-  "bank.emi_bounce_time": {
-   "text": "Looking at your account, {note}."
-  },
-  "bank.no_bounce": {
-   "text": "Good news: no bounce or late-payment charges on your {type} loan."
-  },
-  "bank.emi_up": {
-   "text": "Your EMI went up from ₹{old} to ₹{new} because the {type} loan is on a floating rate, and the rate moved from {r0}% to {r1}% on {date}."
-  },
-  "bank.emi_same": {
-   "text": "Your {type} loan EMI hasn't changed. It's ₹{emi}."
-  },
-  "bank.foreclose": {
-   "text": "To close your {type} loan today you'd need about ₹{amt}: ₹{out} outstanding{charge}. That's an estimate. The loan team gives the exact figure."
-  },
-  "bank.foreclose_team": {
-   "text": "The exact amount to close it, including any charge, comes from our loan team as a foreclosure letter. I can connect you to them."
-  },
-  "bank.no_loan": {
-   "text": "I don't see any loan in your name."
-  },
-  "bank.cc_due": {
-   "text": "On your {variant} card ending {l4}, the total due is ₹{total} and the minimum due is ₹{min}, by {date}.",
-   "note": "credit cards"
-  },
-  "bank.cc_paid_up": {
-   "text": "Your {variant} card ending {l4} has nothing due right now."
-  },
-  "bank.cc_limit": {
-   "text": "Your {variant} card ending {l4} has ₹{avail} available out of a ₹{limit} limit."
-  },
-  "bank.cc_pay_processing": {
-   "text": "I can see your payment of ₹{amt} from {date}. It's still being processed, which is why the outstanding hasn't changed yet. It usually shows within 1 to 2 working days."
-  },
-  "bank.cc_pay_posted": {
-   "text": "Your last payment of ₹{amt} on {date} has gone through."
-  },
-  "bank.cc_statement": {
-   "text": "Your latest statement for the card ending {l4} was generated on {date}, and the previous bill was {paid}."
-  },
-  "bank.paid_words": {
-   "text": [
-    "paid in full",
-    "not fully paid"
-   ],
-   "locked": "Word list the code uses to build sentences (grammar), not a sentence to edit."
-  },
-  "bank.cc_lounge": {
-   "text": "Your {variant} card has {total} lounge visits a quarter. You've used {used}, so {left} are left."
-  },
-  "bank.cc_no_lounge": {
-   "text": "Your {variant} card doesn't include complimentary lounge visits."
-  },
-  "bank.cc_fee": {
-   "text": "The ₹{fee} annual fee on your {variant} card was charged on {date}. It's waived only when the previous year's spend reaches ₹{waiver}. Your spend was ₹{spend}."
-  },
-  "bank.cc_no_fee": {
-   "text": "Your {variant} card has no annual fee charged."
-  },
-  "bank.cc_intl_on": {
-   "text": "International use is switched on for your card ending {l4}, and you have ₹{avail} available, so a payment of about ₹{amt} would fit."
-  },
-  "bank.cc_intl_off": {
-   "text": "International use is switched off on your card ending {l4}. I can switch it on for you if you'd like."
-  },
-  "bank.cc_txns": {
-   "text": "Here are the recent spends on your card ending {l4}."
-  },
-  "bank.cc_txn": {
-   "text": "{when}, you spent ₹{amt} at {who}{intl}."
-  },
-  "bank.cc_intl": {
-   "text": ", an international payment"
-  },
-  "bank.no_cc": {
-   "text": "I don't see a credit card in your name."
-  },
-  "bank.dc_state": {
-   "text": "Your debit card ending {l4} is {status}. {controls}",
-   "note": "debit cards"
-  },
-  "bank.dc_controls": {
-   "text": "Online payments are {ecom}, shop payments {pos}, tap-to-pay {contactless}, ATM withdrawals {atm}, and international use {international}."
-  },
-  "bank.on_off": {
-   "text": [
-    "on",
-    "off"
-   ],
-   "locked": "Word list the code uses to build sentences (grammar), not a sentence to edit."
   },
   "bank.status_words": {
    "text": {
@@ -3170,75 +2671,8 @@
    },
    "locked": "Word list the code uses to build sentences (grammar), not a sentence to edit."
   },
-  "bank.dc_declines": {
-   "text": "I can see {n} declined payments of ₹{amt} at {who} on {date}. They were declined because {why}, so no money was taken."
-  },
-  "bank.dc_blocked_why": {
-   "text": "your card is temporarily blocked"
-  },
-  "bank.dc_pos_off_why": {
-   "text": "shop payments are switched off on your card"
-  },
-  "bank.dc_cause": {
-   "text": "Your debit card ending {l4} won't work at shops right now because {why}."
-  },
-  "bank.dc_unknown_why": {
-   "text": "of the card's settings"
-  },
-  "bank.dc_offer_unblock": {
-   "text": "Would you like me to unblock your card ending {l4}?"
-  },
-  "bank.dc_pos_also_off": {
-   "text": "Shop payments are also switched off on it. We can switch those on next."
-  },
-  "bank.dc_offer_pos": {
-   "text": "Would you like me to switch shop payments on for your card ending {l4}?"
-  },
-  "bank.dc_no_declines": {
-   "text": "I don't see any declined payments on your debit card recently."
-  },
-  "bank.no_dc": {
-   "text": "I don't see a debit card in your name."
-  },
-  "bank.sum_accounts": {
-   "text": "You have {n} savings {word} with ₹{amt} in total.",
-   "note": "summary"
-  },
-  "bank.sum_fd": {
-   "text": "{n} active {word} worth ₹{amt}."
-  },
-  "bank.sum_loan": {
-   "text": "{n} {word} with ₹{amt} outstanding."
-  },
-  "bank.sum_cc": {
-   "text": "{n} credit {word} with ₹{amt} outstanding."
-  },
-  "bank.sum_total": {
-   "text": "Your total deposits come to ₹{dep}{loans}."
-  },
-  "bank.sum_loans_total": {
-   "text": ", and total loans outstanding are ₹{amt}"
-  },
-  "bank.highest": {
-   "text": "Your highest balance is in {acct}, with ₹{amt}."
-  },
-  "bank.highest_loan": {
-   "text": "The loan with the most outstanding is your {type} loan, at ₹{amt}."
-  },
-  "bank.upcoming": {
-   "text": "In the next 7 days: {items}."
-  },
-  "bank.upcoming_none": {
-   "text": "Nothing is due in the next 7 days: no EMI, card bill or FD maturity."
-  },
   "bank.inactive": {
    "text": "Yes, {items} {verb} inactive."
-  },
-  "bank.inactive_none": {
-   "text": "No, everything you hold is active."
-  },
-  "bank.cannot_see": {
-   "text": "I'm not able to see that detail, but someone from our team can help with it."
   },
   "card.debit": {
    "text": "debit card"
@@ -3345,12 +2779,6 @@
   "smalltalk.hello_again": {
    "text": "I'm here. How can I help?"
   },
-  "agenda.intro3": {
-   "text": "You've asked about three things: {a}, {b} and {c}. Let me take them one by one."
-  },
-  "agenda.intro_many": {
-   "text": "You've asked about {n} things. Let me take them one at a time, starting with {a}."
-  },
   "agenda.next": {
    "text": "Shall I go on to {a}?"
   },
@@ -3390,41 +2818,12 @@
   "voice.unclear": {
    "text": "Sorry, I didn't catch that. Could you say it again?"
   },
-  "choose.credit_card.monthly_spend": {
-   "text": "Roughly how much do you spend on a card in a month, and on what mostly: shopping, fuel or travel?"
-  },
-  "choose.credit_card.travel": {
-   "text": "And do you travel often, or does airport lounge access matter to you?"
-  },
-  "choose.savings_account.purpose": {
-   "text": "What will you mainly use the account for: your salary, everyday savings, or something else?"
-  },
-  "choose.savings_account.balance_preference": {
-   "text": "And would you prefer a zero-balance account, or can you keep some balance in it? Roughly how much?"
-  },
-  "choose.fd.tenure": {
-   "text": "For how long would you like to keep the money in the FD?"
-  },
-  "choose.fd.senior_citizen": {
-   "text": "And are you 60 or older? Senior citizens get a higher rate."
-  },
   "choose.first": {
    "text": "Happy to help you pick one. ",
    "note": "Said before the first question of a guided flow."
   },
-  "offer.unverified": {
-   "text": "Would you like me to check this for your own {thing}? I'll just need to verify you quickly."
-  },
   "offer.verified": {
    "text": "Would you like me to check your own {thing}?"
-  },
-  "offer.own_question": {
-   "text": "For my own {thing}: {q}",
-   "locked": "Not said to the caller: the question the agent asks itself when the caller says yes."
-  },
-  "answer.compare_missing": {
-   "text": "I don't have the details for {names} to hand, so I can't compare that side properly.",
-   "note": "A comparison where one named product has no supporting passage: said by code, never left to the model."
   },
   "dept.fraud": {
    "text": "Fraud & Risk",
@@ -3584,18 +2983,10 @@
   }
  },
  "prompts": {
-  "strategy": {
-   "direct": "Answer exactly the detail asked, in one to three short sentences.",
-   "product_overview": "Broad question about one product: in 40 to 65 words say what it is and who it suits, its two or three most useful benefits and its main fee. Leave the rest out, then offer to go into one part (for a card: rewards, fees or eligibility).",
-   "full": "The caller asked for the full details: cover every point they asked for in short spoken sentences, in a natural order, without skipping conditions.",
-   "compare": "Compare the products the caller named, side by side on the points that matter most to them (fee, main benefit, who it suits), in short spoken sentences. Cover every named product that has a source; never describe one that has no source.",
-   "overview": "The caller wants the whole picture: give a short spoken overview - the range from lowest to highest and at most three examples - then ask which one they are interested in.",
-   "recommend": "Recommend one or two products from the sources that fit the caller's needs, each with one short reason, and mention the main eligibility condition if the sources give one. Do not list every option. End by asking if they'd like to know more about one of them."
-  },
   "language": {
-   "en": "reply in English",
-   "hi": "reply in everyday spoken Hindi, in Devanagari script, the way people talk today: keep common banking words in English as people say them (अकाउंट, बैलेंस, चार्ज, मिनिमम बैलेंस, डेबिट कार्ड, पेमेंट, ट्रांज़ैक्शन, EMI, FD), never bookish words (not शुल्क, रख-रखाव, आवश्यकता, न्यूनतम, लेनदेन, भुगतान); keep product names and numbers exactly as written",
-   "hinglish": "reply in Hinglish - conversational Hindi written in Latin script mixed with English, like the caller"
+   "en": "English",
+   "hi": "Hindi, in Devanagari letters only (हिंदी), the bridge line too. Speak it the way people do on the phone today: keep the common banking words in English as people say them (अकाउंट, बैलेंस, चार्ज, मिनिमम बैलेंस, डेबिट कार्ड, पेमेंट, ट्रांज़ैक्शन, EMI, FD), never bookish words (not शुल्क, न्यूनतम, लेनदेन, भुगतान, आवश्यकता)",
+   "hinglish": "Hinglish (Hindi in Roman letters), the bridge line too. Mix in the English words callers use themselves (charge, balance, apply, branch), as in \"Kitne time ke liye paisa rakhna hai?\""
   }
  },
  "pronunciation": {

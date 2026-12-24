@@ -26,9 +26,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { type CapabilityRequest, type Flow, platform } from "@/lib/api";
 
 export const MODE_LABEL: Record<string, { name: string; about: string }> = {
-  legacy: { name: "Code answers", about: "Calls are answered by the code-managed journey. This journey runs only in tests." },
-  shadow: { name: "Compare on calls", about: "The code still answers callers; this journey runs alongside, silently, and every difference is recorded on the call." },
-  live: { name: "This journey answers", about: "Callers get this journey. Any case it hands back to the code, or an error, is answered by the code." },
+  legacy: { name: "Tests only", about: "Callers don't get this journey yet: the agent answers these requests itself. It runs only in tests." },
+  live: { name: "This journey answers", about: "Callers get this journey. A case it has no step for, or an error, goes to a person." },
 };
 
 export function modeBadge(flow: Flow | undefined): string {
@@ -50,7 +49,7 @@ export function JourneyWorkspace({ journeyId, author, ...shared }: Shared & { jo
   function createFlow() {
     const f: Flow = { id: journeyId, name: journey.name, description: "", status: "enabled", mode: "legacy", hook: "", entry: [],
       start: "end", steps: { end: { id: "end", type: "end", label: "Answered", outcome: "answered" } }, order: ["end"] };
-    void onSave({ flows: { [journeyId]: f } }, "Authored version created. Build it in the Flow view; calls still use the code.");
+    void onSave({ flows: { [journeyId]: f } }, "Authored version created. Build it in the Flow view; callers don't get it until you switch it on.");
     setView("flow");
   }
 
@@ -100,8 +99,7 @@ function CodeManaged({ onCreate }: { onCreate: () => void }) {
         <CardTitle className="flex items-center gap-2 text-base"><FileCode2 className="size-4" /> Runs in code today</CardTitle>
         <CardDescription>
           When each line of this journey plays is decided in Python. You can change every sentence (Wording), and each one says
-          when it is used. To decide the steps and rules yourself, create an authored version: build it, test it, compare it
-          with the code on calls, then let it answer.
+          when it is used. To decide the steps and rules yourself, create an authored version: build it, test it, then let it answer.
         </CardDescription>
       </CardHeader>
       <CardContent><Button onClick={onCreate}><PlusCircle /> Create an authored version</Button></CardContent>

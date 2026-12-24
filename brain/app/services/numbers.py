@@ -169,11 +169,16 @@ _SMALL = (r"zero|one|two|three|four|five|six|seven|eight|nine|ek|do|teen|char|ch
 _WORD_POINT = re.compile(rf"(?<![\wऀ-ॿ])({_SMALL})\s+(point|dashamlav|दशमलव)\s+({_SMALL})(?![\wऀ-ॿ])", re.I)
 
 
+# Words before a unit that make it no figure at all: "how many rupees", "in lakhs", "the percent", "कितने रुपये"
+_NO_FIGURE = set("how many much in the of per each some few more any and or to for as that this your what which kitne kitna kitni "
+                 "kuch zyada ke ka ki ko mein aur ya har कितने कितना कितनी कुछ ज़्यादा के का की को में और या हर इस उस".split())
+
+
 def spelled_figures(sentence: str) -> list[str]:
     """Rates/amounts written in words in an answer sentence (each one fails the figure check)."""
     found = [m.group(0) for m in _WORD_POINT.finditer(sentence)]
     for m in _MONEY_UNIT_AFTER.finditer(sentence):
-        before = m.group(1) or ""
-        if not re.search(r"\d", before) and before not in ("₹", "Rs", "Rs."):
+        before = (m.group(1) or "").strip("\"'(,.।?!").lower()
+        if before and not re.search(r"\d", before) and before not in ("₹", "rs") and before not in _NO_FIGURE:
             found.append(m.group(0).strip())
     return found

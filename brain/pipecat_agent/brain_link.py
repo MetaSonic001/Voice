@@ -36,7 +36,6 @@ class BrainLink:
         self.on_agent_joined: Callable[[dict], Awaitable[None]] | None = None
         self.on_desk_audio: Callable[[bytes], None] | None = None
         self.on_close: Callable[[str], Awaitable[None]] | None = None
-        self.on_prepared: Callable[[dict], None] | None = None  # TURN_COMPLETION=llm: the early reading's verdict
 
     async def start(self, **start) -> dict:
         try:
@@ -97,10 +96,10 @@ class BrainLink:
         finally:
             self._turns.pop(turn_id, None)
 
-    def prepare(self, text: str, judge: bool = False) -> None:
-        """The caller paused but may not be finished: the brain reads these words now and uses that reading only if the
-        turn that follows has the same understanding input ("" = drop it, the caller spoke again)."""
-        self._send({"type": "prepare", "text": text, "judge": judge})  # judge: also say whether the caller finished
+    def prepare(self, text: str) -> None:
+        """The caller paused but may not be finished: the brain searches for these words now and uses the result only
+        if the turn that follows has the same words ("" = drop it, the caller spoke again)."""
+        self._send({"type": "prepare", "text": text})
 
     def cancel(self, turn_id: str) -> None:
         self._send({"type": "cancel", "id": turn_id})
@@ -157,9 +156,6 @@ class BrainLink:
                 elif kind == "turn_end":
                     if queue := self._turns.get(event.get("id")):
                         queue.put_nowait(None)
-                elif kind == "prepared":  # TURN_COMPLETION=llm: the early reading's verdict
-                    if self.on_prepared:
-                        self.on_prepared(event)
                 elif kind in self._waiting and self._waiting[kind]:
                     future = self._waiting[kind].popleft()
                     if not future.done():

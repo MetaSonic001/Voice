@@ -1,4 +1,4 @@
-"""Saved journey tests, coverage and the code-vs-flow comparison (ADR 0035).
+"""Saved journey tests and coverage (ADR 0035).
 
 A saved test is a conversation with expected results, run against an exact catalogue (the draft under review, or a
 release): what the caller asks (the request as understood, so no LLM is needed) and replies, then per turn the expected
@@ -15,13 +15,13 @@ from dataclasses import asdict, fields as dc_fields
 from app.services import content
 from app.services.capabilities import RunContext
 from app.services.content import Catalog
-from app.services.flows import Engine, FlowError, readable
+from app.services.flows import Engine, FlowError
 from app.services.personal import PersonalQuery
-from app.services.runtime import compare
-from app.services.personal import answer as legacy_answer
 
 logger = logging.getLogger(__name__)
 _PQ = {f.name for f in dc_fields(PersonalQuery)}
+
+DEMO_CALLERS = tuple(f"90000001{i:02d}" for i in range(1, 8))  # the mock bank's customers a journey can be tried on
 
 
 def _request(flow: dict, request: dict) -> dict:
@@ -184,70 +184,3 @@ def coverage(catalog: Catalog, results: list) -> dict:
                     "untested_steps": sorted(set(steps) - seen_steps), "untested_rules": sorted(rules - seen_rules),
                     "untested_responses": sorted(responses - seen_responses)}
     return out
-
-
-# ───────── the code-vs-flow comparison (migration proof, the offline twin of shadow mode) ─────────
-
-DEMO_CALLERS = tuple(f"90000001{i:02d}" for i in range(1, 8))
-VARIANTS = (  # requests a balance-style journey must answer exactly like the code does
-    {"topic": "balance"}, {"topic": "balance", "account": "salary"}, {"topic": "balance", "account": "both"},
-    {"topic": "balance", "account": "4521"}, {"topic": "balance", "account": "digital"}, {"topic": "balance", "account": "9999"},
-    {"topic": "balance", "detail": "available_only"}, {"topic": "balance", "detail": "available_only", "account": "salary"},
-    {"topic": "transactions", "detail": "hold_why"}, {"topic": "transactions", "detail": "hold_why", "amount": 2500},
-    {"topic": "transactions", "detail": "hold_why", "amount": 999},
-)
-
-
-def parity(catalog: Catalog, bank, today, journey: str, languages=("en", "hi", "hinglish")) -> dict:
-    """Run a personal-hook flow and the code on every demo caller x request x language; list every difference."""
-    from app.services.runtime import entry_flow
-
-    flow = (catalog.flows or {}).get(journey)
-    if not flow or flow.get("hook") != "personal":
-        return {"journey": journey, "checked": 0, "same": 0, "differences": [],
-                "note": "Only journeys that answer bank-data questions can be compared with the code."}
-    checked, same, diffs, handed_back = 0, 0, [], 0
-    content.use(catalog)
-    try:
-        for mobile in DEMO_CALLERS:
-            customer = _caller(bank, mobile)
-            if customer is None:
-                continue
-            for variant in VARIANTS:
-                request = _request(flow, variant)
-                hit = entry_flow(_force(catalog), "personal", request)
-                if not hit or hit["id"] != journey:
-                    continue
-                for lang in languages:
-                    q = PersonalQuery(**{k: v for k, v in variant.items() if k in _PQ})
-                    code = legacy_answer(customer, q, lang, today)
-                    ctx = RunContext(lang, customer, request, today, simulate=True, caller={"verified": True, "language": lang})
-                    checked += 1
-                    try:
-                        result = Engine(catalog).start(journey, ctx)
-                    except FlowError as e:
-                        diffs.append({"caller": mobile, "request": variant, "language": lang, "error": str(e)})
-                        continue
-                    if result.legacy:
-                        handed_back += 1
-                        same += 1
-                        continue
-                    c = compare(code, result)
-                    if c["same"]:
-                        same += 1
-                    else:
-                        diffs.append({"caller": mobile, "request": variant, "language": lang} | c)
-    finally:
-        content.use(None)
-    return {"journey": journey, "checked": checked, "same": same, "handed_back": handed_back, "differences": diffs[:50]}
-
-
-def _force(catalog: Catalog) -> Catalog:
-    """The catalogue with hooked flows treated as running (to find which flow a request would reach)."""
-    from dataclasses import replace
-
-    return replace(catalog, preview=True)
-
-
-def overview(catalog: Catalog) -> list:
-    return [{"id": jid, "rules": readable(f)} for jid, f in (catalog.flows or {}).items()]

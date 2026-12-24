@@ -57,7 +57,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from pipecat_agent.rules import _BACKCHANNEL, classify_barge, incomplete, is_noise, unclear_speech, words
 
-CODE_PENDING = {"otp_sent", "invalid"}
+CODE_PENDING = {"otp_sent", "invalid", "unavailable"}
 STOP_WORDS = {"stop", "wait", "ruko", "rukiye", "bas", "sorry", "no", "nahi",  # same as the built-in engine
               "रुको", "रुकिए", "बस", "नहीं", "स्टॉप", "वेट", "सॉरी"}  # Sarvam writes Hindi in Devanagari
 DUCK_GAIN = 0.3
@@ -66,7 +66,6 @@ BARGE_QUIET_RATIO = 0.25
 CONTINUE_MERGE_S = 2.0  # the caller resumed this soon after they stopped: the rest of the same sentence, not a new one
 EARLY_INTERRUPT_WORDS = 3  # streaming STT: this many real words while the agent talks = a real interruption
 HOLD_MESSAGE_S = 30
-STABLE_TEXT_S = 0.3  # TURN_COMPLETION=llm: words this fresh may still be followed by more of the same sentence
 NOISE_WAIT_S = 1.2  # no words this long after a sound stopped = it was noise
 
 
@@ -88,7 +87,6 @@ class Turn:
     last_text_at: float = 0.0
     stopped_at: float = 0.0
     levels: list[float] = field(default_factory=list)  # the caller's loudness (RMS) per audio frame while speaking
-    ended_by_ai: bool = False  # TURN_COMPLETION=llm: ended on the brain's verdict before Smart Turn's fallback
     held: str = ""  # the agent waited for more after an unfinished-sounding turn: "timeout" (none came) | "continued"
     got_text: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -126,9 +124,6 @@ class TurnTaker(FrameProcessor):
                  streaming_stt: bool = True, greeting: dict | None = None, session_id: str = "", **kwargs):
         super().__init__(**kwargs)
         self.brain, self.mixer, self.s = link, mixer, settings
-        self.ai_turns = settings.turn_completion == "llm"  # the brain judges whether a sentence is finished
-        if self.ai_turns and hasattr(link, "on_prepared"):
-            link.on_prepared = self._on_prepared
         self.vad_stop_secs, self.tts_switch, self.barge_mode = vad_stop_secs, tts_switch, barge_mode
         self.smart_turn_info: dict | None = None  # set by pipeline.build (watch_turns): what Smart Turn decided
         self.streaming_stt, self.greeting, self.session_id = streaming_stt, greeting, session_id
@@ -362,7 +357,7 @@ class TurnTaker(FrameProcessor):
     def _prepare(self, text: str) -> None:
         if text != self._prepared:
             self._prepared = text
-            self.brain.prepare(text, judge=self.ai_turns)  # TURN_COMPLETION=llm (per call): ask whether it is finished
+            self.brain.prepare(text)
 
     async def _decide(self, turn: Turn) -> None:
         if not turn.parts:  # the transcript can arrive just after the turn ends (it is queued behind it)
@@ -412,7 +407,7 @@ class TurnTaker(FrameProcessor):
             turn.held = "continued"  # the wait paid off: the caller went on
         text = " ".join(p for p in (self._pending_prefix, merge, text) if p).strip()
         self._pending_prefix = ""
-        if self.s.incomplete_rule and not self.ai_turns and incomplete(text):
+        if self.s.incomplete_rule and incomplete(text):
             waited = time.monotonic() - (self._speech_end or turn.stopped_at)
             self._pending_prefix = text  # if the caller goes on, the rest is added to this
             self._prepare(text)  # read now: if they say nothing more, this is the turn
@@ -421,26 +416,12 @@ class TurnTaker(FrameProcessor):
             return
         self._start_reply(text, turn)
 
-    async def _finish_after(self, text: str, turn: Turn, wait_s: float, final: bool = False) -> None:
+    async def _finish_after(self, text: str, turn: Turn, wait_s: float) -> None:
         await asyncio.sleep(wait_s)
         if self._pending_prefix == text and self._turn is None:
             self._pending_prefix = ""
             turn.held = "timeout"  # waited and nothing more came: this wait was pure delay
-            self._start_reply(text, turn, final=final)
-
-    def _on_prepared(self, verdict: dict) -> None:
-        """TURN_COMPLETION=llm: the brain read the words early and calls them a finished turn. If Smart Turn is still
-        holding the turn open, end it now instead of waiting out its fallback. Only if nothing has changed since the
-        words were sent: no new words, the caller not speaking, and the last words not just arrived (speech
-        recognition can split one sentence into two finals)."""
-        turn = self._turn
-        if (not self.ai_turns or not verdict.get("complete") or turn is None or turn.stopped_at or self._in_speech
-                or verdict.get("text") != self._prepared or not self._prepared or self.mode != "ai" or turn.barge
-                or self.agent_active or time.monotonic() - turn.last_text_at < STABLE_TEXT_S):
-            return
-        turn.stopped_at = time.monotonic()
-        turn.ended_by_ai = True
-        self._spawn(self._decide(turn))
+            self._start_reply(text, turn)
 
     # ───────── stopping the agent ─────────
 
@@ -466,7 +447,7 @@ class TurnTaker(FrameProcessor):
 
     # ───────── replies ─────────
 
-    def _start_reply(self, text: str, turn: Turn | None, input_kind: str = "speech", final: bool = False) -> None:
+    def _start_reply(self, text: str, turn: Turn | None, input_kind: str = "speech") -> None:
         if self._reply_task and not self._reply_task.done():
             self._reply_task.cancel()
             if self._reply_turn_id:
@@ -474,17 +455,15 @@ class TurnTaker(FrameProcessor):
         self._reprompts = 0
         self._prepared = ""  # the turn takes the early reading (or drops it)
         self._last_question = text
-        self._reply_task = self._spawn(self._reply(text, turn, input_kind, final))
+        self._reply_task = self._spawn(self._reply(text, turn, input_kind))
 
-    async def _reply(self, question: str, turn: Turn | None, input_kind: str, final: bool = False) -> None:
+    async def _reply(self, question: str, turn: Turn | None, input_kind: str) -> None:
         turn_id = uuid.uuid4().hex[:12]
         self._reply_turn_id, self._reply_audio, self._reply_audio_at = turn_id, False, 0.0
         self._awaiting_code = False
         decided = time.monotonic()
         speech_end = self._speech_end if input_kind == "speech" else decided
         timings = {"input": input_kind, "engine": "pipecat", "turn_mode": self.s.turn_mode}
-        if self.ai_turns:
-            timings["turn_completion"] = "llm"  # this call asks the brain whether the caller finished
         if turn and input_kind == "speech":
             timings.update(endpoint_ms=round((decided - speech_end) * 1000),
                            utterance_ms=round((turn.stopped_at - turn.started) * 1000) if turn.stopped_at else None)
@@ -507,22 +486,16 @@ class TurnTaker(FrameProcessor):
                 timings["smart_turn_at_ms"] = max(0, round((info["verdict_at"] - speech_end) * 1000))
                 if info.get("fallback_at", 0) >= info["verdict_at"]:  # it said "not finished"; silence ended the turn
                     timings["smart_turn_fallback_ms"] = max(0, round((info["fallback_at"] - speech_end) * 1000))
-            if final:
-                timings["turn_final"] = True  # TURN_COMPLETION=llm: the wait is over; answer what was said
-            if turn.ended_by_ai:
-                timings["ended_by"] = "ai"  # the brain called it finished while Smart Turn still waited
             if turn.levels:  # how loud the caller was: tells "not heard" apart from "spoke too softly"
                 ordered = sorted(turn.levels)
                 timings["speech_dbfs"] = dbfs(ordered[len(ordered) // 2])
                 timings["speech_peak_dbfs"] = dbfs(ordered[-1])
         await self.tell({"type": "user", "text": question, "stt_language": turn.language if turn else None})
-        trace_id, sentences, unfinished = None, 0, False
+        trace_id, sentences = None, 0
         try:
             async for event in self.brain.turn(question, timings, turn_id):
                 kind = event.get("kind")
-                if kind == "incomplete":  # TURN_COMPLETION=llm: they stopped mid-sentence; nothing is said
-                    unfinished = True
-                elif kind == "understood":
+                if kind == "understood":
                     self.language = event.get("language") or self.language
                 elif kind == "auth":
                     self._awaiting_code = (event.get("auth") or {}).get("status") in CODE_PENDING
@@ -554,14 +527,6 @@ class TurnTaker(FrameProcessor):
             logger.error(f"reply failed: {type(e).__name__}")
             self.brain.event("error", source="reply", error=type(e).__name__)
             await self._say_phrase("unclear", wait=True)
-        if unfinished and self._turn is None and not self._pending_prefix:
-            # keep listening: more words join these (as with "...and"); else, after the usual wait, they are answered
-            self._pending_prefix = question
-            waited = time.monotonic() - speech_end
-            self._pending_task = self._spawn(self._finish_after(
-                question, turn or Turn(), max(0.0, self.s.incomplete_wait_ms / 1000 - waited), final=True))
-            await self.tell({"type": "waiting_for_more", "text": question, "by": "ai"})
-            return
         voice = {**timings}
         if self._reply_audio_at and input_kind == "speech":
             voice["voice_to_voice_ms"] = round((self._reply_audio_at - speech_end) * 1000)

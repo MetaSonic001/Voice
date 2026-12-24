@@ -1,5 +1,5 @@
 # Replies and open requests (ADR 0043), from the owner's live calls of 22 Dec 2026. Small on purpose: about 30 LLM calls.
-# Same keys as smoke.yaml. Written for AGENT_ENGINE=vaani; on v1 some items are expected to fail.
+# Same keys as smoke.yaml.
 # Run: python -m tests run conversation --set pack=replies --set mode=live --set max_live_calls=45
 
 # ── call 5c565b7c: a refusal that is not a plain "no", then the next question ──

@@ -48,9 +48,9 @@
   title: Conversation packs
   group: Answers
   cost: replay
-  what: Whole conversations on the real brain, checked in code (outcome, facts, wording, request kinds). Smoke 24, departments 16, replies 9, regression 33, attacks 25 (red team, 8 of them several turns), canary (one per failure class), drafts (added on this page). Every reply is also checked fit to speak and for bank data read before verification.
+  what: Whole conversations on the real brain, checked in code (outcome, facts, wording, request kinds). Smoke 24, departments 16, topics 10 (what the website knowledge added), replies 9, regression 33, attacks 25 (red team, 8 of them several turns), canary (one per failure class), drafts (added on this page). Every reply is also checked fit to speak and for bank data read before verification.
   options:
-    - {key: pack, type: choice, label: Pack, choices: [smoke, departments, replies, regression, attacks, canary, drafts], default: smoke}
+    - {key: pack, type: choice, label: Pack, choices: [smoke, departments, topics, replies, regression, attacks, canary, drafts], default: smoke}
     - {key: mode, type: choice, label: Cost mode, choices: [replay, live], default: replay}
     - {key: max_live_calls, type: int, label: "Most real LLM calls (live mode)", default: 60, min: 0, max: 2000}
     - {key: only, type: text, label: "Only these item ids (comma-separated)", default: ""}
@@ -83,8 +83,9 @@
   title: Search only (no LLM)
   group: Answers
   cost: free
-  what: The golden questions through search alone, with the real search models and the knowledge base. hit@k and MRR against the known source.
+  what: The golden questions and 74 questions on the website knowledge, through search alone, with the real search models and the knowledge base. hit@k and MRR against the known source.
   options:
+    - {key: questions, type: choice, label: Questions, choices: [both, golden, website], default: both}
     - {key: k, type: int, label: "Passages kept (k)", default: 6, min: 1, max: 20}
 
 - id: turntaking
@@ -102,7 +103,7 @@
   cost: live
   what: The recorded test calls played into the voice set-ups over WebRTC with real Sarvam speech and the real brain. Latency per stage, turn-taking, interruptions, intent, keypad.
   options:
-    - {key: variants, type: text, label: "Set-ups (comma-separated)", default: "builtin,pipecat_smart_ai"}
+    - {key: variants, type: text, label: "Set-ups (comma-separated)", default: "builtin,pipecat_smart"}
     - {key: calls, type: text, label: "Calls (e.g. C01,C05; empty = all but the spoken attacks C30-C34)", default: ""}
     - {key: repeat, type: int, label: Repeats, default: 1, min: 1, max: 5}
     - {key: note, type: text, label: Note, default: ""}

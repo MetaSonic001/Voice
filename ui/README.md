@@ -13,7 +13,7 @@ one of the test customers. It also shows verification (keypad + simulated SMS).
 - **Knowledge used in this call:** documents cited by this call's answers are highlighted.
 - Every conversation is saved: the header links to it in the call audit.
 
-**Knowledge base** (`/kb`): drag and drop (or choose) a file to upload; every document with status, version and
+**Knowledge base** (`/kb`): drop files, a folder or a ZIP; see the check, decide, start, follow the progress, review; every document with status, version and
 passages; open one to rename it, set its valid-from date, drop in a new version, roll back, re-index, disable or delete
 (with confirmation); a search preview shows which passages a question would use.
 
@@ -50,7 +50,7 @@ bun run dev      # http://localhost:3000 (the brain must be running: python app.
 |---|---|
 | `app/layout.tsx`, `components/app-shell.tsx` | Top bar, navigation, live alert toasts |
 | `app/page.tsx` | Test console: caller picker, chat, voice note, live call, keypad, simulated SMS, answer details |
-| `app/kb/page.tsx` | Knowledge base |
+| `app/kb/page.tsx`, `components/kb/` | Knowledge base: upload, check, progress, review, documents |
 | `app/calls/page.tsx`, `components/call-record.tsx` | Call audit: list and full call record |
 | `app/desk/page.tsx`, `lib/desk-call.ts` | Agent desk: waiting board, brief, accept, chat or live audio bridge, wrap-up |
 | `components/answer-details.tsx`, `components/labels.tsx` | Per-answer details, latency bars, outcome and grounding badges |

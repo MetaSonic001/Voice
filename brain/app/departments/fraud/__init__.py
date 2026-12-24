@@ -13,8 +13,8 @@ from app.departments.fraud.report import screen  # (also registers `report_fraud
 
 DEPARTMENT = register(Department(
     name="fraud",
-    about="a lost or stolen card, a payment they don't recognise, a shared OTP or PIN, a scam or a suspicious call; how "
-          "to stay safe",
+    about="a lost or stolen card, a payment they don't recognise, a shared OTP or PIN, a scam, a "
+          "suspicious call or a threat of arrest; how to stay safe",
     capabilities=("report_fraud", "kb_search", "connect_person"),
     team="fraud",
     screen=screen,

@@ -16,16 +16,17 @@ from app.agent.slots import FIELDS, Slots
 from app.domain import Hit
 from app.services.content import current
 from app.services.kbmeta import provenance
+from app.services.runtime import for_prompt as for_journeys
 
 RECENT_TURNS = 4
-_LANGUAGE = {"en": "English", "hi": "Hindi, in Devanagari letters only (हिंदी), the bridge line too",
-             "hinglish": "Hinglish (Hindi in Roman letters), the bridge line too"}
 
 
 def language_line(lang: str) -> str:
     """Which language to write, decided in code from the caller's words. In the uncached part, last, because the rule in
-    the system message was missed (smoke G2, 22 Dec: a Hindi question answered in English, then in Roman letters)."""
-    return f"\n\nWrite your reply in {_LANGUAGE[lang]}." if lang in _LANGUAGE else ""
+    the system message was missed (smoke G2, 22 Dec: a Hindi question answered in English, then in Roman letters).
+    How each language is spoken is in the catalogue (prompts.language)."""
+    how = current().prompts["language"]
+    return f"\n\nWrite your reply in {how[lang]}." if lang in how else ""
 
 
 def _several(slots: Slots) -> str:
@@ -50,15 +51,14 @@ def static_system(names: list[str] | None = None) -> str:
     rules = (prompts["agent"].replace("[[FIELDS]]", fields).replace("[[CAPABILITIES]]", for_prompt(used))
              .replace("[[DEPARTMENTS]]", index))
     playbooks = "\n\n".join(f"{n.upper()} PLAYBOOK\n{prompts[f'dept_{n}']}" for n in names)
-    return f"{prompts['answer_style']}\n{rules}\n\n{playbooks}"
+    own = for_journeys(current())  # the product manager's live journeys; "" when there are none
+    return f"{prompts['answer_style']}\n{rules}\n\n{playbooks}" + (f"\n\n{own}" if own else "")
 
 
 def turn_text(question: str, memory: AgentMemory, verified: bool, slots: Slots | None, passages: list[Hit],
-              history: list[dict], facts_line: str = "", open_question: str = "", still_open: list[str] | None = None,
+              history: list[dict], open_question: str = "", still_open: list[str] | None = None,
               cut_off: list[str] | None = None) -> str:
     parts = [memory.view(still_open, cut_off)]
-    if facts_line:
-        parts.append(f"Caller details: {facts_line}")
     if verified and slots is not None:
         parts.append("The caller IS verified. Their holdings are below. You can answer about every one of them: write\n"
                      "the slot, e.g. {acct.1.balance}, and code says the value. Never say you don't have it.\n"
@@ -80,7 +80,7 @@ def turn_text(question: str, memory: AgentMemory, verified: bool, slots: Slots |
 
 
 def passages_text(passages: list[Hit], question: str = "") -> str:
-    """Whole passages with their source and date, as v1 gives them (a rate card is long: its rows must all be there;
+    """Whole passages with their source and date (a rate card is long: its rows must all be there;
     office A2, 20 Dec: cut at 900 characters, the 2-year senior citizen row was missing and the model said so).
     Under a passage, a department may add a note from code (deposits: the rate row that covers the tenure asked)."""
     blocks = []
@@ -91,9 +91,9 @@ def passages_text(passages: list[Hit], question: str = "") -> str:
 
 
 def messages(question: str, memory: AgentMemory, verified: bool, slots: Slots | None, passages: list[Hit],
-             history: list[dict], facts_line: str = "", names: list[str] | None = None, open_question: str = "",
+             history: list[dict], names: list[str] | None = None, open_question: str = "",
              still_open: list[str] | None = None, cut_off: list[str] | None = None) -> list[dict]:
-    user = turn_text(question, memory, verified, slots, passages, history, facts_line, open_question, still_open, cut_off)
+    user = turn_text(question, memory, verified, slots, passages, history, open_question, still_open, cut_off)
     return [{"role": "system", "content": static_system(names)}, {"role": "user", "content": user}]
 
 

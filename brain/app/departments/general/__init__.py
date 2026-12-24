@@ -10,9 +10,9 @@ from app.departments.general import requests  # noqa: F401  (registers `report_p
 DEPARTMENT = register(Department(
     name="general",
     about="greetings, what you can help with, and bank-wide questions of no single product line: branches and "
-          "timings, NRI services, other products; a complaint about our service, the status of a complaint; asking "
+          "timings, lockers, doorstep banking, KYC, a customer who has died, the ombudsman, the Fincare merger; a complaint about our service, the status of a complaint; asking "
           "for a person",
     # no own data here: a security check asked under general is re-filed to deposits
-    capabilities=("kb_search", "report_problem", "request_status", "connect_person"),
+    capabilities=("kb_search", "report_problem", "request_status", "connect_person", "journey", "own_journey"),
     team="general",
 ))

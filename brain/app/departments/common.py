@@ -1,10 +1,11 @@
 """Capabilities every department may use: knowledge-base search and the start of the security check.
 
-kb_search: one embedding per turn. The early search already embeds the caller's words; the search model runs one
-query at a time (a lock in adapters/models.py), so a second embedding of the model's search words queued behind the
-first and, on a busy CPU, ran past SEARCH_TIMEOUT_S: every product answer of office A2 (21 Dec) came from keyword
-search alone. Now the meaning side reuses the caller's vector (cached by the retriever) and only the keyword side uses
-the model's words.
+kb_search: the model's own search words, for the meaning side and the keyword side. It searches again because the
+caller's words missed, often because they were Hindi in Roman letters or a follow-up ("what is its fee?"). Measured on
+23 Dec on the ten questions the first search missed: the right passage is in the top 6 for 4 of 10 with the caller's
+vector, 10 of 10 with the model's words for both. The search model runs one query at a time, so the early search is
+always finished first (office A2, 21 Dec: a second embedding queued behind the first ran past SEARCH_TIMEOUT_S). If
+the second embedding is still too slow, the caller's vector (already cached) is used.
 
 connect_person: a transfer to one of the bank's teams. The caller asked for a person: their request is the consent. We
 propose one because we can't do what they asked: code asks first.
@@ -14,21 +15,37 @@ entry is here so the model sees it in the one list and policy treats it like eve
 """
 
 import asyncio
+import re
 
 from app.agent.capabilities import Capability, Context, Result, register
 from app.agent.departments import more_passages
-from app.services.content import phrase
+from app.services.content import current, phrase
 from app.services.desk import DEPARTMENTS
 from app.services.journeys import Step
 from app.services.kbmeta import select_sources
 from app.services.passages import usable_passages
 from app.services.personal import PERIODS, PersonalQuery
 from app.services.retrieval import rrf_fuse, without_reranker
-from app.services.understanding import amount_said
+from app.services.runtime import journey_of
+
+_AMOUNT = re.compile(r"(?<!ending )(?<!last )(?<![\d,])(?:₹|rs\.?\s*|inr\s*)?(\d{1,3}(?:,\d{2,3})+|\d{3,7})(?![\d,])", re.I)
+
+
+_AMOUNT_UNIT = re.compile(r"(?<![\d,.])(\d+(?:\.\d+)?)\s*(k|thousand|hazaar|hazar|hajar|lakhs?|lacs?|हज़ार|हजार|लाख)(?![a-z])", re.I)
+_LAKH = ("lakh", "lakhs", "lac", "lacs", "लाख")
+
+
+def amount_said(raw: str) -> float:
+    """The transaction amount in the caller's own words (not a card or account ending). "10K", "10 thousand",
+    "10 hazaar" = 10,000; "2 lakh" = 2,00,000 (call a6545287: "took out 10K from the ATM" was read as no amount)."""
+    if u := _AMOUNT_UNIT.search(raw):
+        return float(u.group(1)) * (100000 if u.group(2).lower() in _LAKH else 1000)
+    m = _AMOUNT.search(raw)
+    return float(m.group(1).replace(",", "")) if m else 0.0
 
 
 async def _search(ctx: Context, query: str) -> tuple[list, dict]:
-    """(ranked hits, the timings of this search). Never a second embedding beside the early one."""
+    """(ranked hits, the timings of this search). The early search is finished first: never two embeddings at once."""
     early = ctx.early_search
     if early is None:
         own: dict = {}
@@ -45,7 +62,10 @@ async def _search(ctx: Context, query: str) -> tuple[list, dict]:
         keyword = await asyncio.to_thread(ctx.retriever.keyword, query, ctx.settings.keyword_k)
         own["dense_timeout"] = True
         return without_reranker(rrf_fuse([], keyword)[: ctx.settings.rerank_candidates]), own
-    reranked, _ = await ctx.retriever.search(early.text, query, own)  # vector: cached; keywords: the model's words
+    reranked, _ = await ctx.retriever.search(query, query, own)
+    if own.get("dense_timeout"):  # too slow this time: the caller's vector is cached, so this costs no embedding
+        own = {}
+        reranked, _ = await ctx.retriever.search(early.text, query, own)
     return reranked, own
 
 
@@ -97,6 +117,22 @@ async def connect_person(ctx: Context, args: dict) -> Result:
     return Result(step=step, note={"team": team, "asked": True})
 
 
+async def run_journey(ctx: Context, args: dict) -> Result:
+    """A journey the product manager built on /journeys (ADR 0035): code runs it and says its sentences."""
+    found = journey_of(current(), str(args.get("intent") or ""))
+    if found is None or ctx.journeys is None or not ctx.session_id:
+        return Result(status="unavailable", note={"why": "no such journey"})
+    step = await asyncio.to_thread(ctx.journeys.run_flow, ctx.session_id, ctx.customer, found[0], {"question": ctx.question},
+                                   ctx.lang, ctx.channel)
+    return Result(step=step, note={"journey": found[0]})
+
+
+def _own_journey(args: dict) -> tuple[str, dict] | None:
+    """A journey that reads or changes the caller's own data runs only for a verified caller."""
+    found = journey_of(current(), str(args.get("intent") or ""))
+    return ("own_journey", args) if found and found[1] else None
+
+
 async def _verify_not_run(ctx: Context, args: dict) -> Result:  # pragma: no cover - the agent handles verify itself
     raise RuntimeError("verify is run by the agent")
 
@@ -119,3 +155,8 @@ register(Capability(
          "their cards. Use it when they ask about their own accounts, deposits, loans, cards or transactions, or ask "
          "for a card change, and are not verified yet.",
     args="{}", run=_verify_not_run))
+
+# Not in the capability list: the model is told of these only when a journey is live (services/runtime.for_prompt)
+register(Capability(name="journey", access="public", kind="action", intent="custom", what="", args="", run=run_journey,
+                    redirect=_own_journey))
+register(Capability(name="own_journey", access="verified", kind="action", intent="custom", what="", args="", run=run_journey))

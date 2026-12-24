@@ -1,5 +1,8 @@
 # The plan: Vaani (AU voice agent, version 2)
 
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
+
 **Status (20 Dec 2026):** Phase 0 done (folder, compose, ADR 0040). Phase 3's core is built early for products and accounts (`brain/app/agent/`, `brain/app/capabilities/`), with offline tests; the early search (Phase 2's first item) is in. Next: office tests S4, A1, A2 (`vaani-office-setup.md`), then the conversation set (B2).
 Proof-of-concept stage: AU gives no official call reasons, fixed legal lines, fraud procedure or servicing list yet;
 **we decide sensible assumptions** and mark them, to be replaced when AU validates the POC.

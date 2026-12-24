@@ -1,5 +1,8 @@
 # Built-in voice engine vs Pipecat voice engine
 
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
+
 1 December 2026. Both engines use the **same brain** (understanding, rules, RAG, figure check, keypad, mock bank,
 audit, desk), so this compares only the voice layer. Numbers come from runs on the owner's laptop (RTX 3050, Groq
 LLM, Sarvam speech). Where something was not measured, it says so.

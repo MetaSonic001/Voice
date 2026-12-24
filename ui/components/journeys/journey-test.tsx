@@ -1,9 +1,8 @@
 "use client";
 
 // The Test view of a journey: try the draft with a test caller (no LLM, actions simulated) and see exactly why each line
-// was said; save the conversation as a test; run the saved tests with coverage; compare with the code (migration);
-// and ask the AI reviewer for missing cases and tests.
-import { Bot, CheckCircle2, ChevronDown, ChevronRight, FlaskConical, Play, RotateCcw, Save, Scale, Send, Trash2, XCircle } from "lucide-react";
+// was said; save the conversation as a test; run the saved tests with coverage; and ask the AI reviewer for missing cases and tests.
+import { Bot, CheckCircle2, ChevronDown, ChevronRight, FlaskConical, Play, RotateCcw, Save, Send, Trash2, XCircle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -14,7 +13,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
-  type DraftChanges, type Editor, type ReviewFinding, type Flow, type Parity, platform, type SavedTest, type SimTurn, type TestRun,
+  type DraftChanges, type Editor, type ReviewFinding, type Flow, platform, type SavedTest, type SimTurn, type TestRun,
   type TraceStep,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -27,7 +26,6 @@ export function JourneyTest({ flow, editor, onSave }: { flow: Flow; editor: Edit
     <div className="space-y-4">
       <Simulator flow={flow} editor={editor} onSave={onSave} />
       <SavedTests flow={flow} editor={editor} onSave={onSave} />
-      {flow.hook === "personal" && <CodeComparison flow={flow} />}
       <Reviewer flow={flow} onSave={onSave} />
     </div>
   );
@@ -231,43 +229,6 @@ function Metric({ label, v }: { label: string; v: [number, number] }) {
       <p className="text-muted-foreground">{label}</p>
       <p className={cn("text-base font-medium", pct === 100 ? "text-success" : pct < 60 ? "text-warning" : "")}>{v[0]} / {v[1]}</p>
     </div>
-  );
-}
-
-function CodeComparison({ flow }: { flow: Flow }) {
-  const [result, setResult] = useState<Parity | null>(null);
-  const [busy, setBusy] = useState(false);
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base"><Scale className="size-4" /> Compare with the code</CardTitle>
-        <CardDescription>Runs this journey and the code-managed answer on every test caller, several requests and every language, and
-          lists any difference in wording, outcome or data disclosed. Do this before switching to “compare on calls” or “live”.</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-2 text-sm">
-        <Button size="sm" variant="outline" disabled={busy} onClick={async () => {
-          setBusy(true);
-          try { setResult(await platform.parity(flow.id)); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
-        }}><Scale /> Compare</Button>
-        {result && (
-          <>
-            <p>{result.same} of {result.checked} cases match{result.handed_back ? ` (${result.handed_back} handed back to the code on purpose)` : ""}.
-              {result.differences.length === 0 && result.checked > 0 && <span className="text-success"> No differences.</span>}</p>
-            {result.differences.map((d, i) => (
-              <div key={i} className="space-y-1 rounded-md border border-warning/50 p-2 text-xs break-words">
-                <p className="font-medium">Caller {d.caller} · {JSON.stringify(d.request)} · {d.language}</p>
-                {d.error ? <p className="text-destructive">{d.error}</p> : (
-                  <>
-                    <p><span className="text-muted-foreground">Code:</span> {d.code?.sentences.join(" ")}</p>
-                    <p><span className="text-muted-foreground">Journey:</span> {d.flow?.sentences.join(" ")}</p>
-                  </>
-                )}
-              </div>
-            ))}
-          </>
-        )}
-      </CardContent>
-    </Card>
   );
 }
 

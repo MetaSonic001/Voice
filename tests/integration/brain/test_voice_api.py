@@ -36,7 +36,7 @@ def test_voice_turn_from_file(client, kb):
     r = client.post("/api/v1/voice/turn", files={"file": ("q.wav", _question_wav(), "audio/wav")}).json()
     assert r["outcome"] == "answered" and "10,000" in r["answer"]
     assert base64.b64decode(r["audio_wav_base64"])[:4] == b"RIFF"
-    assert {"stt_ms", "understand_ms", "first_audio_ms", "total_ms"} <= set(r["timings"])
+    assert {"stt_ms", "llm_ttft_ms", "first_audio_ms", "total_ms"} <= set(r["timings"])
     trace = client.get(f"/api/v1/traces/{r['trace_id']}").json()
     assert "voice" in trace["data"]
 

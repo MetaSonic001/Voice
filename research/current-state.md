@@ -1,5 +1,8 @@
 # Where the code base stands (18 Dec 2026)
 
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
+
 Measured from the working tree on 18 Dec 2026 (24 commits, last `e08d8d5`). **Update 20 Dec:** the 19 uncommitted
 files were committed and pushed as `f1f22ba` (background LLM client without hedging, ordinal card picks, a new topic
 during the fraud offer, log masking, Silero/Smart Turn built off the event loop, CPU stall logging). Nothing else

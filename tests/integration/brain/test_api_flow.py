@@ -52,20 +52,21 @@ def test_ask_answers_with_citation_and_trace(client, doc):
     assert "10,000" in reply["speech_text"] and "[" not in reply["speech_text"]
     trace = client.get(f"/api/v1/traces/{reply['trace_id']}").json()
     assert trace["data"]["retrieval"]["reranked"]
-    assert trace["data"]["checks"] and all(not c["unsupported_numbers"] for c in trace["data"]["checks"])
+    assert trace["data"]["vaani"]["dropped"] == []  # every figure said is in a source
     assert "total_ms" in trace["data"]["timings"]
 
 
 def test_personal_and_human_requests_are_routed(client, doc):
     personal = client.post("/api/v1/ask", json={"question": "What is my account balance?"}).json()
     assert personal["outcome"] == "needs_verification" and personal["route"] == "auth_required"
-    human = client.post("/api/v1/ask", json={"question": "Connect me to a human agent"}).json()
+    sid = client.post("/api/v1/sessions", json={}).json()["id"]
+    human = client.post("/api/v1/ask", json={"question": "Connect me to a human agent", "session_id": sid}).json()
     assert human["outcome"] == "handoff"
 
 
 def test_unrelated_question_is_refused(client, doc):
     reply = client.post("/api/v1/ask", json={"question": "Who won the cricket world cup?"}).json()
-    assert reply["outcome"] == "refused" and reply["reason"] == "low_relevance"
+    assert reply["outcome"] == "refused" and not reply["citations"]
 
 
 def test_sessions_keep_history(client, doc):
@@ -143,22 +144,6 @@ def test_search_timeout_answers_from_the_keyword_hits(client, container, doc):
     finally:
         s.search_timeout_s, s.rerank = before
         del r.embed
-
-
-def test_the_opener_is_said_only_when_an_answer_can_follow(client, container, doc, monkeypatch):
-    # call 780c1892: "Sure, let me check the FD rates for you." then "I don't have the details". The opener now waits
-    # until search has found passages to answer from.
-    understand = container.llm.json
-
-    async def with_opener(*a, **kw):
-        data, meta = await understand(*a, **kw)
-        return {**data, "opener": "Sure, let me look that up for you."}, meta
-
-    monkeypatch.setattr(container.llm, "json", with_opener)
-    refused = client.post("/api/v1/ask", json={"question": "Who won the cricket world cup?"}).json()
-    assert refused["outcome"] == "refused" and "look that up" not in refused["answer"]
-    answered = client.post("/api/v1/ask", json={"question": "What is the minimum balance requirement for the savings account?"}).json()
-    assert answered["outcome"] == "answered" and answered["answer"].startswith("Sure, let me look that up for you."), answered
 
 
 def test_keyword_search_ranks_a_passage_with_every_word_above_one_repeating_a_common_word(client, container):

@@ -27,11 +27,8 @@ from app.services.store import TraceStore
 
 logger = logging.getLogger(__name__)
 
-EXPECT_TO_OUTCOME = {"answer": "answered", "clarify": "clarify", "refuse": "refused", "verify": "needs_verification",
+EXPECT_TO_OUTCOME = {"answer": "answered", "clarify": "clarify", "refuse": "refused", "verify": "auth_required",
                      "handoff": "handoff", "smalltalk": "smalltalk", "out_of_scope": "out_of_scope"}
-# USD per 1M tokens (input, output) - Groq list prices; unknown models are reported without cost.
-PRICES = {"openai/gpt-oss-20b": (0.075, 0.30), "openai/gpt-oss-120b": (0.15, 0.60), "llama-3.1-8b-instant": (0.05, 0.08),
-          "llama-3.3-70b-versatile": (0.59, 0.79)}
 _DEV = str.maketrans("०१२३४५६७८९", "0123456789")
 
 
@@ -49,14 +46,17 @@ def load_golden(path: Path) -> list[dict]:
     return items
 
 
-def _cost(meta: dict | None) -> float | None:
-    if not meta or meta.get("model") not in PRICES:
-        return None
-    pin, pout = PRICES[meta["model"]]
-    return (meta.get("prompt_tokens", 0) * pin + meta.get("completion_tokens", 0) * pout) / 1e6
+def _cost(calls: list[dict], s) -> float:
+    """The turn's LLM calls at the configured prices (PRICE_LLM_*, per million tokens). 0 = no prices set."""
+    total = 0.0
+    for m in calls:
+        cached = m.get("cache_read_tokens") or 0
+        total += ((m.get("prompt_tokens") or 0) - cached) * s.price_llm_input_per_m + cached * s.price_llm_cached_input_per_m \
+            + (m.get("completion_tokens") or 0) * s.price_llm_output_per_m
+    return total / 1e6
 
 
-def score_item(item: dict, reply, trace_data: dict) -> dict:
+def score_item(item: dict, reply, trace_data: dict, settings) -> dict:
     expected = item["expect"] if isinstance(item["expect"], list) else [item["expect"]]
     allowed = {EXPECT_TO_OUTCOME[e] for e in expected}
     if "handoff" in allowed:  # in a call the agent first asks "shall I connect you?"
@@ -81,7 +81,7 @@ def score_item(item: dict, reply, trace_data: dict) -> dict:
         rank = first_rank(retrieval.get("reranked") or [])
         fused_rank = first_rank(retrieval.get("fused_top") or [])
     passed = outcome_ok and (facts_ok is not False) and not (reply.outcome == "answered" and item.get("facts") and facts_ok is None)
-    cost = sum(c for c in (_cost(trace_data.get("understand_llm")), _cost(trace_data.get("answer_llm"))) if c)
+    cost = _cost(trace_data.get("vaani_llm") or [], settings)
     return {
         "id": item["id"], "lang": item.get("lang", "en"), "question": item["q"], "expect": expected,
         "outcome": reply.outcome, "reason": reply.reason, "answer": reply.answer, "trace_id": reply.trace_id,
@@ -117,7 +117,7 @@ def summarize(results: list[dict]) -> dict:
     by_lang = {lang: block([r for r in results if r["lang"] == lang]) for lang in sorted({r["lang"] for r in results})}
     by_expect = {exp: block([r for r in results if exp in r["expect"]])
                  for exp in sorted({e for r in results for e in r["expect"]})}
-    stages = ["understand_ms", "embed_ms", "dense_ms", "keyword_ms", "rerank_ms", "llm_ttft_ms", "llm_ms", "total_ms"]
+    stages = ["embed_ms", "dense_ms", "keyword_ms", "rerank_ms", "llm_ttft_ms", "llm2_ttft_ms", "total_ms"]
     latency = {s: {"p50": p([r["timings"].get(s) for r in results], 0.5), "p95": p([r["timings"].get(s) for r in results], 0.95)}
                for s in stages}
     answered_latency = [r["timings"].get("total_ms") for r in results if r["outcome"] == "answered"]
@@ -134,7 +134,7 @@ def summarize(results: list[dict]) -> dict:
 def render_report(run_id: str, golden: str, config: dict, metrics: dict, results: list[dict]) -> str:
     o = metrics["overall"]
     lines = [f"# Evaluation run {run_id}", "", f"- Golden set: `{golden}` ({o['n']} questions)",
-             f"- Models: understand `{config['understand_model']}`, answer `{config['answer_model']}`, "
+             f"- Models: agent `{config['agent_model']}`, "
              f"embedder `{config['embedder']}`, reranker `{config['reranker']}`",
              f"- Settings: {', '.join(f'{k}={v}' for k, v in config['retrieval'].items())}", "",
              "## Summary", "", "| Metric | Value |", "|---|---|",
@@ -172,9 +172,9 @@ class EvalRunner:
     def config_snapshot(self) -> dict:
         s = self.s
         return {"setup_id": self.conversation.setup_id, "setup": self.conversation.setup,  # grouped by setup
-                "understand_model": s.understand_model, "answer_model": s.answer_model,
+                "agent_model": s.agent_model or s.answer_model,
                 "embedder": self.conversation.retriever.embedder.name, "reranker": self.conversation.retriever.reranker.name,
-                "retrieval": {"dense_query": s.dense_query, "dense_k": s.dense_k, "keyword_k": s.keyword_k,
+                "retrieval": {"dense_k": s.dense_k, "keyword_k": s.keyword_k,
                               "rerank_candidates": s.rerank_candidates, "context_chunks": s.context_chunks,
                               "min_rerank_score": s.min_rerank_score}}
 
@@ -197,14 +197,12 @@ class EvalRunner:
         results, started = [], time.perf_counter()
         try:
             for item in items:
-                session_id = None
-                if item.get("history"):
-                    session_id = str(self.traces.create_session()["id"])
-                    for prior in item["history"]:
-                        await self.conversation.ask(prior, session_id)
+                session_id = str(self.traces.create_session()["id"])  # each question is a call of its own
+                for prior in item.get("history") or []:
+                    await self.conversation.ask(prior, session_id)
                 reply = await self.conversation.ask(item["q"], session_id)
                 trace = self.traces.get(reply.trace_id)
-                row = score_item(item, reply, trace["data"] if trace else {})
+                row = score_item(item, reply, trace["data"] if trace else {}, self.s)
                 row["_has_sources"] = bool(item.get("sources"))
                 results.append(row)
                 if on_item:

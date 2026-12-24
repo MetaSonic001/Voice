@@ -5,7 +5,7 @@ import pytest
 
 from app.adapters.models import NoReranker
 from app.domain import Hit
-from app.services.retrieval import without_reranker
+from app.services.retrieval import KEYWORD_WEIGHT, RRF_K, without_reranker
 
 KB = b"""# AU Lab Savings Account
 ## Charges
@@ -56,8 +56,9 @@ def test_refuses_when_nothing_is_close_by_meaning(client, rerank_off):
 
 
 def test_without_reranker_keeps_order_and_scales():
+    best = (1 + KEYWORD_WEIGHT) / (RRF_K + 1)
     hits = [Hit(chunk_id=str(i), text="t", section_path="s", document_id="d", document_title="t", version_id="v",
-                version_no=1, rrf=r) for i, r in enumerate([2 / 61, 1 / 61, 1 / 90])]
+                version_no=1, rrf=r) for i, r in enumerate([best, best / 2, best / 3])]
     out = without_reranker(hits)
     assert [h.chunk_id for h in out] == ["0", "1", "2"]
     assert out[0].rerank_score == 1.0 and out[1].rerank_score == 0.5 and 0 < out[2].rerank_score < 0.5

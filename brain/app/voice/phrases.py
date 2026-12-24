@@ -1,6 +1,6 @@
 """Fixed phrases (greeting + disclosure, re-prompt, code reminder, hold, unclear, goodbye) per language, synthesised once
-and cached as PCM. The timed "one moment" filler was removed on 22 Nov 2026: product answers now start with the
-understanding call's own opener (services/conversation.opener_for)."""
+and cached as PCM. The timed "one moment" filler was removed on 22 Nov 2026: the agent's own first
+sentence fills the wait (its bridge line, agent/protocol.py)."""
 
 import asyncio
 import hashlib

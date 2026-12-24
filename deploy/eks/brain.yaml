@@ -23,8 +23,7 @@ data:
   # Every setting is in brain/app/config.py (brain/.env.example explains each). Secrets come from au-brain-env.
   AWS_REGION: ap-south-1
   LLM_PROVIDER: bedrock
-  UNDERSTAND_MODEL: in.openai.gpt-5.6-luna   # India profile only (ADR 0026)
-  ANSWER_MODEL: in.openai.gpt-5.6-luna
+  ANSWER_MODEL: in.openai.gpt-5.6-luna       # the agent and the hand-over note; India profile only (ADR 0026)
   JUDGE_MODEL: in.openai.gpt-5.6-luna
   STT_PROVIDER: sarvam
   TTS_PROVIDER: sarvam

@@ -138,11 +138,6 @@ export function AnswerDetails({ traceId, timings }: { traceId: string; timings?:
               <Badge variant="secondary">journey: {d.journey.journey}</Badge>
               {d.journey.engine && <Badge variant="secondary">{d.journey.engine === "flow" ? "answered by the flow" : "answered by the code"}</Badge>}
               {d.journey.mode && <Badge variant="outline">{d.journey.mode}</Badge>}
-              {d.journey.shadow && (
-                <Badge variant="outline" className={d.journey.shadow.same ? "text-success" : "text-warning"}>
-                  {d.journey.shadow.same ? "flow agrees with the code" : "flow would differ"}
-                </Badge>
-              )}
             </div>
           )}
           {d.journey?.reason && <p className="text-muted-foreground">{d.journey.reason}</p>}

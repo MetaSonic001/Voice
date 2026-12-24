@@ -45,15 +45,37 @@ def chunk_blocks(blocks: list[Block], doc_title: str, target_words: int = 180, m
             else:
                 section = block.text
         elif block.kind == "para":
-            current().lines.append(block.text)
+            current().lines.extend(_pieces(block.text, max_words))
         elif block.kind == "list":
-            current().lines.append(f"- {block.text}")
+            current().lines.extend(_pieces(f"- {block.text}", max_words))
+        elif block.kind == "passage":  # cut by somebody else, with its own vector: kept as it is
+            section_name = block.rows[0][0] if block.rows else ""
+            chunks.append(ChunkDraft("text", _path(doc_title, doc_title, section_name), block.text))
         elif block.kind == "table":
             _flush_units(units, chunks, doc_title, target_words, max_words)
             units.clear()
             chunks.extend(_table_chunks(block.rows, _path(doc_title, product, section), target_words))
     _flush_units(units, chunks, doc_title, target_words, max_words)
     return _dedupe(chunks)
+
+
+def _pieces(text: str, max_words: int) -> list[str]:
+    """A line longer than a passage (a PDF page without line ends) cut at sentence ends: the embedding model reads only
+    the first ~500 tokens, so the rest of a longer one could never be found."""
+    words = text.split()
+    if len(words) <= max_words:
+        return [text]
+    out, part = [], []
+    for sentence in re.split(r"(?<=[.;!?।])\s+", text):
+        w = sentence.split()
+        if part and len(part) + len(w) > max_words:
+            out.append(" ".join(part))
+            part = []
+        part += w
+        while len(part) > max_words:  # one sentence longer than a passage
+            out.append(" ".join(part[:max_words]))
+            part = part[max_words:]
+    return [*out, " ".join(part)] if part else out
 
 
 def _path(doc_title: str, product: str, *sections: str) -> str:

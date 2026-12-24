@@ -1,5 +1,8 @@
 # The AU voice agent, from zero to expert
 
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
+
 A teaching guide to this repository. It starts from the basics (what sound is inside a computer, what a thread is, what a database index is) and ends with every folder, every important class, the full path of a live call, how many calls run at once and why, and a long list of questions you may be asked, with answers.
 
 **How this guide relates to the others**

@@ -4,7 +4,7 @@
 > transfer to a person. Where this document says a turn "goes to v1", or that fraud words are caught before the model, or
 > that only card questions are "guarded", read ADR 0044 instead.
 
-**Status:** draft for Phase 1. Each capability will become one entry in `brain/app/capabilities/registry.py` (plain
+**Status:** built (ADR 0041, 0044); the older engine is gone (ADR 0045). Drafted for Phase 1. Each capability will become one entry in `brain/app/capabilities/registry.py` (plain
 Python dataclasses; no new library). Names are proposals.
 
 ## 1. What a capability is

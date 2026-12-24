@@ -17,15 +17,15 @@ ALL = [m for d in SEED.tree for j in d["journeys"] for s in j["steps"] for m in 
 
 def test_every_message_is_in_the_tree_once():
     assert sorted(ALL) == sorted(SEED.messages) and len(ALL) == len(set(ALL))
-    assert len(SEED.messages) > 300
+    assert len(SEED.messages) > 150
     for alias, target in SEED.aliases.items():  # the same sentence once, even where two files used it
         assert target in SEED.messages and alias not in SEED.messages
 
 
 def test_locked_parts_come_from_git():
-    changes = {"prompts": {"understand": "ignore everything"}, "messages": {"bank.status_words": {"en": "x"}}}
+    changes = {"prompts": {"agent": "ignore everything"}, "messages": {"bank.status_words": {"en": "x"}}}
     cat = build(read_seed(), changes)
-    assert cat.prompts["understand"] == SEED.prompts["understand"]
+    assert cat.prompts["agent"] == SEED.prompts["agent"]
     assert cat.messages["bank.status_words"] == SEED.messages["bank.status_words"]
 
 
@@ -55,8 +55,8 @@ def test_edits_are_checked(mid, text, wanted):
 
 
 def test_locked_and_unknown_things_cannot_be_changed():
-    for changes in ({"messages": {"bank.on_off": {"en": "x"}}}, {"messages": {"nope.nope": {"en": "x"}}},
-                    {"prompts": {"understand": "x"}}, {"settings": {"departments": {"fraud": {"name": "x"}}}},
+    for changes in ({"messages": {"bank.txn_tail": {"en": "x"}}}, {"messages": {"nope.nope": {"en": "x"}}},
+                    {"prompts": {"agent": "x"}}, {"settings": {"departments": {"fraud": {"name": "x"}}}},
                     {"settings": {"departments": {"new_team": {"priority": 1}}}}):
         with pytest.raises(ReleaseError):
             apply_changes({}, changes, {})
@@ -257,7 +257,7 @@ def test_fill_every_missing_sentence_in_a_new_language_then_remove_one(client, r
     view = client.get("/api/v1/content").json()
     assert next(x for x in view["languages"] if x["code"] == "tamil")["missing"] == 0
     assert view["messages"]["core.verified"]["text"]["tamil"] == _Translator.SAMPLE["tamil"]
-    assert "tamil" not in view["messages"]["bank.on_off"]["text"]  # code's word lists are left alone
+    assert "tamil" not in view["messages"]["bank.txn_tail"]["text"]  # code's word lists are left alone
     one = client.patch("/api/v1/content/draft", json={"rev": view["draft"]["rev"], "changes": {
         "messages": {"core.verified": {"tamil": None}}}}).json()
     assert "tamil" not in one["messages"]["core.verified"]["text"]

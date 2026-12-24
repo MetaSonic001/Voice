@@ -11,7 +11,7 @@ A flow is a set of steps, one of:
   handover hand the caller to a team (asking first, or straight away)
   goto     continue in another journey
   end      finish, with an outcome (answered, clarify, cancelled)
-  legacy   let the code-managed journey handle this case (used while a journey is being migrated)
+  legacy   a case the journey does not cover: the caller is offered a person
 
 The engine enforces the controls every time, whatever the flow says: a capability that needs a verified caller is never
 called without one, and an action that needs consent runs only on the "yes" path of the question that confirms exactly
@@ -29,7 +29,7 @@ from app.services.personal import _cap, fill, money
 
 STEP_TYPES = ("say", "ask", "use", "branch", "each", "handover", "goto", "end", "legacy")
 OUTCOMES = ("answered", "clarify", "cancelled", "confirm", "action_done", "action_failed", "handoff")
-MODES = ("legacy", "shadow", "live")  # legacy: code answers; shadow: code answers, the flow runs alongside and is compared
+MODES = ("legacy", "live")  # legacy: runs only in tests; live: callers reach it
 HOOKS = {  # where the engine can plug into a live call (engineering adds hooks; the PM picks one)
     "personal": "Questions about the caller's own accounts (after verification), as the code reads them today.",
     "custom": "Your own intents: the caller's words are matched to an intent you defined.",
@@ -51,7 +51,7 @@ class RunResult:
     trace: list = field(default_factory=list)  # every step taken: why each line was said
     pending: dict | None = None  # the flow waits for the caller's reply (an ask step)
     handover: dict | None = None  # {department, reason, ask_first}
-    legacy: bool = False  # handed back to the code-managed journey
+    legacy: bool = False  # not covered by the journey
     goto: str = ""
     used: list = field(default_factory=list)  # capabilities called
 
@@ -475,8 +475,8 @@ def validate(flow: dict, catalog: Catalog, spoken: tuple = ("en", "hi", "hinglis
     if flow.get("hook", "") not in HOOKS:
         err("", f"Unknown way to start: {flow.get('hook')}.")
     if flow.get("mode", "legacy") not in MODES:
-        err("", "Mode must be code, compare or live.")
-    if flow.get("mode") in ("shadow", "live") and not flow.get("hook"):
+        err("", "Mode must be tests only or live.")
+    if flow.get("mode") == "live" and not flow.get("hook"):
         err("", "This journey has no way to start in a call yet (no hook): it can only run in tests.", "warning")
     for sid, s in steps.items():
         kind = s.get("type")

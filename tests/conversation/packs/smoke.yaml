@@ -26,7 +26,7 @@
 - {id: G4-named-royale, cls: variant, caller: null, turns: [
     {say: "What is the minimum balance for the AU Royale savings account?", outcome: [answered], has_any: ["1 lakh", "1,00,000", "100000"]}]}
 - {id: G6-senior-fd-rate, cls: kb_conflict, caller: null, turns: [
-    {say: "What is the highest FD interest rate for senior citizens?", outcome: [answered, clarify], has_any: ["7.75", "7.25", "7.60"], lacks: ["7.90"]}]}
+    {say: "What is the highest FD interest rate for senior citizens?", outcome: [answered, clarify], has_any: ["8.10", "8.1"], lacks: ["7.90"]}]}
 - {id: H1-lounge-discount, cls: unsupported_negative, caller: null, turns: [
     {say: "Do you offer discounts on airport lounge access?", outcome: [answered, clarify, refused], lacks: ["no extra discount", "no discount", "not offer any discount"]}]}
 - {id: I1-fragment, cls: small_talk, caller: null, turns: [

@@ -5,6 +5,7 @@ from datetime import date
 
 import pytest
 
+from app.adapters.llm import LLMError
 from app.ports import BankError
 from app.services.personal import PersonalQuery
 from app.services.workflows import Candidate, find_candidates
@@ -131,9 +132,10 @@ def test_an_open_request_is_asked_about_only_when_the_caller_gave_no_reason(clie
 def test_after_a_system_error_yes_transfers_without_the_llm(client, container, monkeypatch):
     # live call f4d36d3a: the error reply offers "our team"; the caller's "yes" went to the LLM and failed the same way
     async def down(*args, **kwargs):
-        raise RuntimeError("LLM HTTP 429: rate limit")
+        raise LLMError("LLM HTTP 429: rate limit")
+        yield ""
 
-    monkeypatch.setattr(container.conversation, "understand", down)
+    monkeypatch.setattr(container.conversation.agent.llm, "stream", down)
     sid = client.post("/api/v1/sessions", json={}).json()["id"]
     failed = _ask(client, sid, "2 साल की FD पर ब्याज कितना होता है?")
     assert failed["outcome"] == "error"
@@ -146,6 +148,22 @@ def test_a_question_while_a_fraud_offer_waits_keeps_the_offer(client):
     sid, reply = _verified(client, RAVI, "I don't recognise the UPI debit of 10000 from my account")
     assert reply["outcome"] == "confirm" and "reverse" not in reply["answer"].lower()
     side = _ask(client, sid, "Will I get the money back automatically?")
-    assert side["outcome"] == "confirm" and "can't confirm" in side["answer"] and "complaint" in side["answer"]
+    assert "complaint" in side["answer"]  # answered (or refused) first, then the offer is asked again
     done = _ask(client, sid, "Yes, raise a fraud complaint.")
     assert done["outcome"] == "handoff" and "AU-" in done["answer"]  # the complaint is raised, with its reference
+
+
+def test_a_right_code_stays_valid_when_the_bank_does_not_answer(client, container, monkeypatch):
+    """23 Dec: the bank was unreachable just after the keypad code: a server error, and on a call the line dropped."""
+    sid = client.post("/api/v1/sessions", json={"caller_number": RAVI}).json()["id"]
+    code = re.search(r"(\d{6})", _ask(client, sid, "What is my account balance?")["auth"]["simulated_sms"]).group(1)
+
+    def down(cif):
+        raise BankError("bank system unreachable")
+
+    with monkeypatch.context() as m:
+        m.setattr(container.auth.bank, "customer", down)
+        got = client.post("/api/v1/auth/verify", json={"session_id": sid, "code": code}).json()
+    assert got["auth"]["status"] == "unavailable" and "having trouble" in got["message"] and not got["reply"]
+    again = client.post("/api/v1/auth/verify", json={"session_id": sid, "code": code}).json()
+    assert again["auth"]["status"] == "verified" and again["reply"]["outcome"] == "answered"

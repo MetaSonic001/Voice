@@ -11,7 +11,7 @@ profiles, `in.openai.gpt-5.6-luna` / `in.openai.gpt-5.6-terra`, Mumbai + Hyderab
   (Bedrock since Oct 2026; streamed before the answer as `response.reasoning_summary_text.delta`). Streamed
   replies on the Responses route only (the agent's calls); the structured JSON calls never ask for it. It costs output
   tokens and may delay the first word: for test runs, not for live traffic. Refused by the model: dropped, once.
-- reasoning effort: per call (`UNDERSTAND_REASONING_EFFORT`, `ANSWER_REASONING_EFFORT`; default low) in
+- reasoning effort: per call (`AGENT_REASONING_EFFORT` for the agent; default low) in
   `additionalModelRequestFields` for OpenAI models. Cached prompt tokens (`cacheReadInputTokens`) are kept in `meta`.
 Stateless on purpose: our own Postgres holds the conversation (docs/adr/0026-stateless-llm-calls.md).
 
@@ -44,7 +44,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 
 from app.adapters.llm import LLMError
 

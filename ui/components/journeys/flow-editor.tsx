@@ -25,7 +25,7 @@ export const STEP_TYPES: { type: FlowStep["type"]; label: string; about: string 
   { type: "handover", label: "Hand over", about: "Pass the caller to a team." },
   { type: "goto", label: "Go to a journey", about: "Continue in another journey." },
   { type: "end", label: "End", about: "Finish, with an outcome." },
-  { type: "legacy", label: "Let the code handle it", about: "While migrating: the code-managed journey answers this case." },
+  { type: "legacy", label: "Not covered", about: "This journey has no answer for the case: the caller is offered a person." },
 ];
 const OUTCOMES = ["answered", "clarify", "cancelled", "confirm", "action_done", "action_failed", "handoff"];
 const OP_LABEL: Record<string, string> = {
@@ -287,7 +287,7 @@ function StepCard({ step, flow, editor, fields, isStart, problems, incoming, onC
             <SelectContent>{OUTCOMES.map((o) => <SelectItem key={o} value={o}>{human(o)}</SelectItem>)}</SelectContent>
           </Select>
         )}
-        {step.type === "legacy" && <p className="text-xs text-muted-foreground">The code-managed journey answers this case, exactly as today.</p>}
+        {step.type === "legacy" && <p className="text-xs text-muted-foreground">The caller is offered a person.</p>}
 
         {["say", "use", "each"].includes(step.type) && (
           <div className="flex flex-wrap items-center gap-2 text-xs">

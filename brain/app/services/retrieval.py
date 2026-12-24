@@ -1,7 +1,7 @@
 """Hybrid retrieval: dense (pgvector, or numpy per VECTOR_STORE) + keyword (Postgres full-text) -> Reciprocal Rank Fusion -> rerank.
 
 Dense search handles meaning and other languages (Hindi/Hinglish questions over English documents);
-keyword search handles exact terms and product names. RRF merges both lists without tuning weights;
+keyword search handles exact terms and product names. RRF merges both lists by rank;
 the cross-encoder reranker then orders the best candidates precisely.
 """
 
@@ -15,8 +15,15 @@ from collections import OrderedDict
 from app.db import Database
 from app.domain import Hit
 from app.ports import Embedder, Reranker
+from app.services.kbclean import weight_of
+from app.services.kbmeta import hit_type
 
-RRF_K = 60
+RRF_K = 20
+DEEP = 3  # each search looks this many times deeper than it keeps, so that a kind of document with a low weight (articles,
+# ended offers: content/knowledge.json) makes room for the ones behind it instead of filling the list
+KEYWORD_WEIGHT = 0.5  # a keyword rank counts half a meaning rank: Hindi and Hinglish questions share few words with
+# English documents. Measured 23 Dec with the website in the knowledge base, no reranker, against 60 / 1.0: golden
+# questions hit@1 50.6 -> 58.2%, hit@6 92.4 -> 93.7%; website questions hit@6 86.5 -> 89.2%.
 
 _HIT_COLUMNS = (
     "c.id AS chunk_id, c.text, c.section_path, d.id AS document_id, d.title AS document_title, "
@@ -25,31 +32,21 @@ _HIT_COLUMNS = (
 _JOIN = "FROM chunks c JOIN document_versions v ON v.id = c.version_id JOIN documents d ON d.id = v.document_id"
 
 
-def family_variants(db, family: str) -> list[str]:
-    """Every variant of a product family in the live knowledge base ("Savings Account" -> Swadesh, Value, Royale, ...),
-    the ones with the most passages first. Read when the agent has to ask "which one?" (rare), so it is never stale."""
-    from app.services.kbmeta import product_of
-    with db.connection() as conn:
-        rows = conn.execute("SELECT section_path FROM chunks WHERE active").fetchall()
-    counts: dict[str, int] = {}
-    for r in rows:
-        f, v = product_of(r["section_path"])
-        if v and f == family:
-            counts[v] = counts.get(v, 0) + 1
-    return sorted(counts, key=lambda v: -counts[v])
-
-
 def rrf_fuse(dense: list[Hit], keyword: list[Hit]) -> list[Hit]:
-    """Merge two ranked lists. A chunk found by both gets both contributions."""
+    """Merge ranked lists by rank. A chunk found by both gets both contributions, times the weight of its document."""
     merged: dict[str, Hit] = {}
-    for hits, field in ((dense, "dense_rank"), (keyword, "keyword_rank")):
+    for hits, field, weight in ((dense, "dense_rank", 1.0), (keyword, "keyword_rank", KEYWORD_WEIGHT)):
         for rank, hit in enumerate(hits, start=1):
             existing = merged.setdefault(hit.chunk_id, hit)
             if existing is not hit:  # keep scores from both searches on one object
                 existing.keyword_rank, existing.keyword_score = hit.keyword_rank, hit.keyword_score
             setattr(existing, field, rank)
-            existing.rrf += 1.0 / (RRF_K + rank)
+            existing.rrf += weight * _weight(hit) / (RRF_K + rank)
     return sorted(merged.values(), key=lambda h: h.rrf, reverse=True)
+
+
+def _weight(hit: Hit) -> float:
+    return weight_of(hit_type(hit), hit.doc_tags)
 
 
 logger = logging.getLogger(__name__)
@@ -108,13 +105,15 @@ class Retriever:
         self.db, self.embedder, self.reranker, self.s = db, embedder, reranker, settings
         self.vectors = vectors  # NumpyVectors (VECTOR_STORE=numpy); None = pgvector inside Postgres
         self._last_used = time.monotonic()
+        self.last_question = float("-inf")  # the latest search for a caller (the ingest worker steps aside for calls)
         self._vectors_seen: OrderedDict[str, list[float]] = OrderedDict()
         self._seen_lock = threading.Lock()
         self._gpu: bool | None = None
 
     def embed(self, text: str) -> list[float]:
-        """The query's vector. The model is deterministic, so a query asked before (the understanding step writes the
-        same English search words for the same question) reuses its vector instead of running the model again."""
+        """The query's vector. The model is deterministic, so a query asked before (the early search
+        and the agent's own search often ask the same words) reuses its vector instead of running the model again."""
+        self.last_question = time.monotonic()
         with self._seen_lock:
             if (vector := self._vectors_seen.get(text)) is not None:
                 self._vectors_seen.move_to_end(text)
@@ -163,6 +162,7 @@ class Retriever:
         for waking it. Office laptop, Dec 2026: after a few idle minutes the first embedding took 3.0-4.5 s (timed out
         at SEARCH_TIMEOUT_S and the question was refused); the next ones 0.1-0.4 s. cpu_ms was close to wall_ms with no
         disk reads, so the model's memory had gone cold (likely the Docker VM giving memory back to Windows)."""
+        self.last_question = time.monotonic()
         if time.monotonic() - self._last_used < 20:
             return
         self._last_used = time.monotonic()
@@ -212,20 +212,22 @@ class Retriever:
         if not query.strip():
             return []
         with self.db.connection() as conn:
-            # OR-of-terms query: any matching word counts. Ranked first by how many DIFFERENT words of the question a
-            # passage holds, then by ts_rank_cd (more and closer matches). ts_rank_cd alone counts repeats and has no
-            # idea which words are rare: "gold loan processing fee" ranked the gold-loan table that holds all four
-            # words 23rd, below passages saying "loan" ten times (office A2, 22 Dec). Measured on the real KB, reranker
-            # off, 79 golden questions: hit@1 51.9 -> 65.8%, hit@3 77.2 -> 84.8%, MRR 0.676 -> 0.769, keyword alone
-            # hit@6 70.9 -> 91.1%; hit@6 after fusion unchanged (92.4%).
+            # Any matching word counts, and a rare word counts for more (inverse document frequency): in the whole
+            # website "bank" and "account" are in most passages, "locker" in a few. Each word is one index lookup, then
+            # only the best 200 passages are read to break ties by how close together the words are. Measured 23 Dec on
+            # 4,465 passages: 117 -> 28 ms (p95 272 -> 68) against counting the matching words per passage, same accuracy.
             rows = conn.execute(
-                f"WITH q AS (SELECT array_agg(lex) AS lexes, "
-                f"to_tsquery('english', string_agg(quote_literal(lex), ' | ')) AS query "
-                f"FROM unnest(tsvector_to_array(to_tsvector('english', %s))) AS lex) "
-                f"SELECT {_HIT_COLUMNS}, ts_rank_cd(c.tsv, q.query) AS score, "
-                f"(SELECT count(*) FROM unnest(q.lexes) AS l WHERE c.tsv @@ to_tsquery('english', quote_literal(l))) "
-                f"AS matched {_JOIN}, q "
-                f"WHERE c.active AND q.query IS NOT NULL AND c.tsv @@ q.query ORDER BY matched DESC, score DESC LIMIT %s",
+                f"WITH q AS MATERIALIZED (SELECT quote_literal(lex)::tsquery AS word "
+                f"FROM unnest(tsvector_to_array(to_tsvector('english', %s))) AS lex), "
+                f"found AS MATERIALIZED (SELECT c.id, q.word FROM q JOIN chunks c ON c.tsv @@ q.word WHERE c.active), "
+                f"freq AS (SELECT word::text AS w, count(*) AS n FROM found GROUP BY 1), "
+                f"total AS (SELECT count(*)::float AS n FROM chunks WHERE active), "
+                f"best AS (SELECT f.id, sum(ln(1 + total.n / freq.n)) AS weight FROM found f "
+                f"JOIN freq ON freq.w = f.word::text, total GROUP BY f.id ORDER BY weight DESC, f.id LIMIT 200), "
+                f"phrase AS (SELECT string_agg(word::text, ' | ')::tsquery AS words FROM q) "
+                f"SELECT {_HIT_COLUMNS}, best.weight + ts_rank_cd(c.tsv, phrase.words, 1) AS score "
+                f"FROM best JOIN chunks c ON c.id = best.id JOIN document_versions v ON v.id = c.version_id "
+                f"JOIN documents d ON d.id = v.document_id, phrase ORDER BY score DESC, c.id LIMIT %s",
                 (query, k)).fetchall()
         return [Hit(**_hit(r), keyword_score=float(r["score"])) for r in rows]
 
@@ -252,14 +254,14 @@ class Retriever:
                 vector = dense_vector
             t2 = time.perf_counter()
             progress["step"] = "vector search"
-            hits = await asyncio.to_thread(self.dense, vector, self.s.dense_k)
+            hits = await asyncio.to_thread(self.dense, vector, self.s.dense_k * DEEP)
             timings["dense_ms"] = _ms(t2)
             progress["step"] = "done"
             return hits
 
         async def keyword_task():
             t = time.perf_counter()
-            hits = await asyncio.to_thread(self.keyword, keyword_query, self.s.keyword_k)
+            hits = await asyncio.to_thread(self.keyword, keyword_query, self.s.keyword_k * DEEP)
             timings["keyword_ms"] = _ms(t)
             return hits
 
@@ -303,7 +305,7 @@ def without_reranker(candidates: list[Hit]) -> list[Hit]:
     first in both searches), so the code after search (passage trim, source checks) works unchanged. This score only
     orders passages: it does not say whether they answer the question, so the refusal gate uses the embedding
     similarity instead (`Conversation`, MIN_DENSE_SCORE)."""
-    best = 2 / (RRF_K + 1)
+    best = (1 + KEYWORD_WEIGHT) / (RRF_K + 1)
     for h in candidates:
         h.rerank_score = round(min(1.0, h.rrf / best), 4)
     return candidates

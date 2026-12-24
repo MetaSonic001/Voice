@@ -5,8 +5,8 @@ the dev "SMS"), transactions, a card product question, and a card block (ADR 004
 waits, answered "no" at the confirmation, so the demo card is never changed. Since 22 Dec every product question is one
 the knowledge base answers (Sample Questions/Knowledge Base), with the answer it must contain: a refusal is a fault,
 never "right because it isn't in the KB". Each turn ends PASS or FAIL, with a score at the end. Prints per turn:
-which engine answered (Vaani or v1, and why), first words time, search wait, LLM first token, cached tokens, and what
-was said. Needs AGENT_ENGINE=vaani in brain/.env and the brain restarted.
+the department, first words time, search wait, LLM first token, cached tokens, and what
+was said.
 
     Get-Content research\\scripts\\vaani_probe.py | docker compose exec -T brain python -
 """

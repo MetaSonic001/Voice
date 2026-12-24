@@ -2,10 +2,8 @@
 fraud protects first then disputes and transfers, complaints raise tickets, transfers ask first and reach the desk."""
 
 import re
-from datetime import date
 
 from app.services.confirm import read_reply
-from app.services.personal import PersonalQuery, answer
 
 RAVI, IMRAN = "9000000101", "9000000105"  # demo customers in the mock core bank
 
@@ -138,15 +136,6 @@ def test_an_offer_to_connect_is_a_real_question(client):
     refused = _ask(client, sid, "zxq qwv plorb")
     assert refused["outcome"] == "refused" and "Shall I?" in refused["answer"]
     assert _ask(client, sid, "yes please")["outcome"] == "handoff"
-
-
-def test_minimum_balance_comes_from_the_callers_own_account(container):
-    ravi = container.bank.customer(container.bank.find_by_mobile(RAVI).cif)
-    rule = answer(ravi, PersonalQuery("charges", detail="minimum_balance", account="4521"), "en", date(2026, 12, 31))
-    assert rule.sentences == ["Your Value account ending 4521 needs an average monthly balance of ₹10,000 at an urban branch.",
-                              "This month your average so far is ₹61,200, so you're above it."]
-    digital = answer(ravi, PersonalQuery("charges", detail="minimum_balance", account="4512"), "en", date(2026, 12, 31))
-    assert digital.sentences[0].startswith("Good news: your Digital account ending 4512 has no minimum balance")
 
 
 def test_a_no_with_a_new_request_answers_the_request(client):

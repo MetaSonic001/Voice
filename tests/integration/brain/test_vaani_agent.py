@@ -1,6 +1,6 @@
-"""Vaani agent end to end through the HTTP API (AGENT_ENGINE=vaani), with a scripted model that writes the agent's
+"""Vaani agent end to end through the HTTP API, with a scripted model that writes the agent's
 output format. Checks what code guarantees: one call for a plain answer, figures only from sources or slots,
-verification before own data, values never sent to the model, other departments handed to v1."""
+verification before own data, values never sent to the model."""
 
 import re
 
@@ -19,7 +19,7 @@ KB = b"""# AU Vaani Test Recurring Deposit
 
 
 class ScriptedLLM(FakeLLM):
-    """The agent's calls get scripted replies; v1's calls (understanding, answers) go to the usual FakeLLM."""
+    """The agent's calls get scripted replies; every other call goes to the usual FakeLLM."""
 
     def __init__(self):
         self.seen: list[str] = []  # every text the agent sent, to check what the model could see
@@ -109,10 +109,10 @@ def llm(client, container):
     container.worker.run_pending()
     scripted = ScriptedLLM()
     c = container.conversation
-    c.agent = Agent(scripted, c.retriever, container.settings, c.auth, c.journeys, c.traces, auth_step=c._auth_step,
-                    settle_step=c._settle_step)
+    usual, c.agent = c.agent, Agent(scripted, c.retriever, container.settings, c.auth, c.journeys, c.traces, auth_step=c._auth_step,
+                                          settle_step=c._settle_step)
     yield scripted
-    c.agent = None
+    c.agent = usual
     client.delete(f"/api/v1/documents/{r.json()['id']}", params={"purge": "true"})  # the session's other tests don't see it
 
 
@@ -228,7 +228,7 @@ def test_own_data_needs_the_keypad_then_slots_are_filled_by_code(client, llm):
 
 
 def test_a_card_block_is_confirmed_by_code_and_done_only_after_yes(client, container, llm):
-    """Cards on Vaani (ADR 0041): the model only fills the request. v1's card journey says the confirmation line, the
+    """Cards on Vaani (ADR 0041): the model only fills the request. the card journey says the confirmation line, the
     caller's yes is read in code, the bank is updated and read back, and only then is "done" said with a reference."""
     sid = _session(client)
     first = _ask(client, sid, "Please block my debit card temporarily")
@@ -238,7 +238,7 @@ def test_a_card_block_is_confirmed_by_code_and_done_only_after_yes(client, conta
     data = _vaani(client, ok)
     assert data["vaani"]["department"] == "cards" and data["vaani"]["capability"]["name"] == "card_action"
     assert not data.get("vaani_llm") and "Done" not in ok["answer"]  # the request already waits: no LLM call after the code
-    if ok["outcome"] == "clarify":  # two debit cards: v1's journey asks which one; the reply is read in code
+    if ok["outcome"] == "clarify":  # two debit cards: the journey asks which one; the reply is read in code
         assert data["journey"]["waiting_for"] == "action_target", data["journey"]
         ok = _ask(client, sid, re.findall(r"\b\d{4}\b", ok["answer"])[0])
     assert ok["outcome"] == "confirm" and "?" in ok["answer"], ok

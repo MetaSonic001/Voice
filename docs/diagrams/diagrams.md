@@ -1,5 +1,8 @@
 # Diagrams
 
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
+
 > **14 Dec 2026:** diagrams 4 and 11–16 are updated to what runs now: UAT on AWS EKS (one CPU node, ADR 0031), the Pipecat voice engine inside the brain (ADR 0038) and the media gateway for phone calls (LiveKit SIP + LiveKit server + Redis, ADR 0037). New: 17 (the phone path, every part) and 18 (a phone call set up, answered and ended). Diagram 5 is the earlier production proposal (ECS), kept for its sizing; 6–10 are research and sizing from November, kept as they were.
 
 All project diagrams in one place, in Mermaid. They render on GitHub, in VS Code (with a Mermaid extension) and at mermaid.live.

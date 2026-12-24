@@ -9,7 +9,8 @@ from app.agent.departments import Department, register
 
 DEPARTMENT = register(Department(
     name="payments",
-    about="UPI, IMPS, NEFT, RTGS and ATM cash: limits, timings, charges; whether a payment went through; a failed or "
+    about="UPI, IMPS, NEFT, RTGS and ATM cash, bill payment, FASTag, money sent to or from abroad, forex card, a "
+          "shop's QR, soundbox and card machine: limits, timings, charges; whether a payment went through; a failed or "
           "pending payment, cash not dispensed, charged twice",
     capabilities=("kb_search", "transactions", "report_problem", "connect_person"),
     team="payments",

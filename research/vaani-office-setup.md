@@ -1,4 +1,6 @@
-# Vaani on the office laptop: one-time setup, then the tests
+# Vaani on the office laptop: one-time setup (done 20 Dec)
+
+Updating an existing copy: `context/progress-tracker.md`, "Office steps".
 
 The Vaani folder runs beside today's code as a second Docker stack (project `vaani`, brain on 8100, UI on 3100,
 database on 5434). It reuses today's images and models: nothing is built or downloaded. Only one stack runs at a time
@@ -33,11 +35,10 @@ robocopy "$OLD\brain\data" "$V\brain\data" /E /XD pg
 
 (`robocopy` prints a table; exit codes 0–7 are fine. It copies the KB files, the recording key and the speech cache.)
 
-Then give the Vaani stack its own name and ports, and turn the new engine on:
+Then give the Vaani stack its own name and ports:
 
 ```powershell
 Add-Content -Encoding ascii "$V\.env" "`nCOMPOSE_PROJECT_NAME=vaani`nBRAIN_PORT=8100`nUI_PORT=3100`nDB_PORT=5434`nBRAIN_IMAGE=au-voice-brain`nUI_IMAGE=au-voice-ui"
-Add-Content -Encoding ascii "$V\brain\.env" "`nAGENT_ENGINE=vaani"
 ```
 
 Check the images exist (both lines must show): `docker images au-voice-brain` and `docker images au-voice-ui`.
@@ -75,7 +76,7 @@ Wait until `vaani-brain-1` says `healthy` (2–4 minutes), then check the engine
 docker compose logs brain | Select-String "container ready"
 ```
 
-It must show `engine=vaani`. The console is at http://localhost:3100 (optional for the tests).
+The console is at http://localhost:3100 (optional for the tests).
 
 ## 5. The three tests (paste each whole output back)
 
@@ -93,5 +94,4 @@ cd $V;   docker compose stop
 cd $OLD; docker compose up -d
 ```
 
-To turn Vaani off but keep its stack: set `AGENT_ENGINE=v1` in `$V\brain\.env`, then
-`docker compose up -d --no-build --force-recreate brain`. Delete `$V\kb.dump` once step 3 worked.
+There is no setting for the older engine any more (ADR 0045). Delete `$V\kb.dump` once step 3 worked.

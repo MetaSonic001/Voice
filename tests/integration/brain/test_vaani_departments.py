@@ -193,3 +193,43 @@ def test_a_transfer_works_with_the_bank_tools_switched_off(client, container, ll
     monkeypatch.setattr(container.settings, "agent_tools", "off")
     llm.replies["real person"] = '@dept general\n@lang en\n@do connect_person {"team": "loans", "asked": true}\n'
     assert _ask(client, _session(client, ARJUN), "I want to talk to a real person")["outcome"] == "handoff"
+
+
+# ── the office run of 23 Dec (departments pack at 0007822) ──
+
+def test_a_request_line_code_cannot_read_is_written_again_once(client, container, llm):
+    """D6: "@do will check that payment" was no capability, and the caller was refused."""
+    llm.replies["is not one of the capabilities"] = '@dept payments\n@lang en\n@do transactions {"count": 5}\nLet me check.'
+    llm.replies["go through today"] = "@dept payments\n@lang en\n@do will check that payment for you.\n"
+    n = len(llm.seen)
+    reply = _ask(client, _session(client, RAVI), "Did my payment to Suresh go through today?")
+    assert reply["outcome"] == "auth_required" and len(llm.seen) == n + 2, reply
+    assert _data(client, reply)["asked_again"] == "unknown capability will"
+
+
+def test_a_second_broken_request_line_is_refused_not_asked_a_third_time(client, llm):
+    llm.replies["go through today"] = llm.replies["is not one of the capabilities"] = "@dept payments\n@lang en\n@do will check.\n"
+    n = len(llm.seen)
+    reply = _ask(client, _session(client, RAVI), "Did my payment to Suresh go through today?")
+    assert reply["outcome"] == "refused" and len(llm.seen) == n + 2, reply
+
+
+@pytest.mark.parametrize("also", ['{"label": "", "ask": "Can bank staff ask for my code?"}',
+                                  '{"label": "sharing the code", "ask": "Is it safe to share my OTP with a bank employee, please?"}'])
+def test_no_other_question_is_offered_when_there_is_none(client, llm, also):
+    """D4 and D11: "Shall I go on to your other question?" after the caller's only question."""
+    llm.replies["safe to share"] = f"@dept fraud\n@lang en\n@also {also}\nNever share it with anyone."
+    reply = _ask(client, _session(client, RAVI), "Is it safe to share my OTP with a bank employee?")
+    assert reply["answer"] == "Never share it with anyone.", reply
+
+
+def test_going_back_to_a_complaint_has_the_outcome_it_had_when_first_asked(client, container, llm):
+    """D9: the same yes/no question was "confirm" the first time and "clarify" when it was asked again."""
+    llm.replies["cash did not come"] = '@dept payments\n@lang en\n@do report_problem {"type": "atm_cash_not_dispensed", "amount": 10000}\n'
+    llm.replies["how do i open"] = "@dept deposits\n@lang en\n@reply other\nWhich account would you like to open?"
+    llm.replies["atm complaint now"] = "@dept payments\n@lang en\n@do resume {}\n"
+    sid, first = _verified(client, RAVI, "I withdrew 10000 and the cash did not come")
+    assert first["outcome"] == "confirm" and _pending(container, sid)["kind"] == "ticket", first
+    _ask(client, sid, "And how do I open an account")
+    back = _ask(client, sid, "Go back to the ATM complaint now")
+    assert back["outcome"] == "confirm" and _pending(container, sid)["kind"] == "ticket", back

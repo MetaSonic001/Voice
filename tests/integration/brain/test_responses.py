@@ -1,12 +1,11 @@
 """Phase 4 step 6: bank-data answers (merged lists, one status table, three at a time), small talk, repeat, transfers."""
 
-import re
 from datetime import date
 
 import pytest
 
 from app.domain import Transaction
-from app.services.personal import PersonalQuery, _txn_line, answer
+from app.services.personal import _txn_line
 from app.services.smalltalk import is_fragment, reply_for
 
 RAVI = "9000000101"
@@ -14,52 +13,6 @@ RAVI = "9000000101"
 
 def _ask(client, sid, text):
     return client.post("/api/v1/ask", json={"question": text, "session_id": sid}).json()
-
-
-def _ravi(container):
-    return container.bank.customer(container.bank.find_by_mobile(RAVI).cif)
-
-
-def test_last_five_across_accounts_is_exactly_five_newest_first_each_with_its_account(container):
-    ans = answer(_ravi(container), PersonalQuery("transactions", account="all", count=5), "en", container.settings.demo_today)
-    lines = [s for s in ans.sentences if "₹" in s]
-    assert len(lines) == 5 and ans.sentences[0].startswith("Here are your latest 5 transactions across your accounts")
-    assert all("account ending" in line for line in lines)  # every line says which account
-    assert not ans.offer.get("more")  # asked for five: all five, not "Want the other 2?" (PM review, 17 Nov)
-    dates = [datetime_of(s) for s in lines]
-    assert dates == sorted(dates, reverse=True)  # newest first, merged across accounts, not 1 + 5 from two accounts
-
-
-def datetime_of(line: str) -> tuple:
-    months = {m: i for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(), 1)}
-    rel = re.search(r"\b(today|yesterday)\b", line, re.I)  # recent days are said "Today, at ..." / "Yesterday, at ..."
-    if rel:
-        y, mo, d = 9999, 12, 31 if rel.group(1).lower() == "today" else 30
-    else:
-        d, m, y = re.search(r"(\d+) ([A-Z][a-z]+)(?: (\d{4}))?", line).groups()  # the year only when it isn't obvious
-        y, mo, d = int(y or 0), months[m[:3]], int(d)
-    t = re.search(r"at (\d{1,2}):(\d\d) (in the morning|in the afternoon|in the evening|at night)", line)
-    if not t:
-        return y, mo, d, (0, 0)
-    h, part = int(t.group(1)) % 12, t.group(3)
-    pm = part in ("in the afternoon", "in the evening") or (part == "at night" and h >= 9)  # 9:40 at night = 21:40
-    return y, mo, d, (h + 12 if pm else h, int(t.group(2)))
-
-
-def test_unasked_count_reads_three_then_offers_the_rest(container):
-    ans = answer(_ravi(container), PersonalQuery("transactions", account="all"), "en", container.settings.demo_today)
-    assert len([s for s in ans.sentences if "₹" in s]) == 3 and ans.sentences[-1] == "Want the other 2?"
-
-
-def test_saying_go_on_reads_the_rest(client):
-    sid = client.post("/api/v1/sessions", json={"caller_number": RAVI}).json()["id"]
-    first = _ask(client, sid, "show my last 5 transactions")
-    code = re.search(r"(\d{6})", first["auth"]["simulated_sms"]).group(1)
-    client.post("/api/v1/auth/verify", json={"session_id": sid, "code": code})
-    reply = _ask(client, sid, "What is my transaction in both accounts")
-    if "Want the other" in reply["answer"]:
-        more = _ask(client, sid, "go on")
-        assert more["outcome"] == "answered" and "₹" in more["answer"] and "Want the other" not in more["answer"]
 
 
 @pytest.mark.parametrize("status,kind,must,must_not", [
@@ -120,12 +73,6 @@ def test_asking_for_a_person_transfers_without_a_second_question(client):
     assert handed["outcome"] == "handoff" and "Is that okay?" not in handed["answer"] and handed["handoff"]
 
 
-def test_a_charge_in_the_bank_data_is_explained_from_the_charges_document():
-    from app.services.personal import CHARGE_KB
-
-    assert set(CHARGE_KB) >= {"amb_shortfall", "sms_alerts", "emi_bounce"}
-
-
 # ───────── spoken form (live Sarvam calls, 16 Nov 2026) ─────────
 
 @pytest.mark.parametrize("text,lang,spoken", [
@@ -153,61 +100,7 @@ def test_dates_and_times_are_said_the_way_people_say_them():
     assert day(far, "en") == f"1 March {far.year}"  # far away: the year is needed
 
 
-def test_two_loans_each_emi_says_which_loan(container):
-    imran = container.bank.customer(container.bank.find_by_mobile("9000000101").cif)
-    ans = answer(imran, PersonalQuery("loan", detail="next_emi"), "en", container.settings.demo_today)
-    emis = [s for s in ans.sentences if "EMI" in s]
-    assert len(emis) == 2 and all(s.startswith("The EMI on your ") for s in emis)
-    # two loans: each says its loan's last four digits, so the caller knows which EMI is which (owner, 17 Nov)
-    assert any("home loan ending" in s for s in emis) and any("personal loan ending" in s for s in emis)
-
-
-@pytest.mark.parametrize("said,keeps", [("Yes.", True), ("Okay sure", True), ("हाँ जी", True),
-                                        ("Yes, what is my balance?", False), ("Tell me in English", False)])
-def test_a_one_word_reply_does_not_change_the_call_language(said, keeps):
-    from app.services.language import _carries_no_language
-    assert _carries_no_language(said) is keeps
-
-
 # ───────── PM review of calls d48a5afe (Pooja) and f4d36d3a (Sunita), 17 Nov ─────────
-
-def _by_mobile(container, mobile):
-    return container.bank.customer(container.bank.find_by_mobile(mobile).cif)
-
-
-def test_pooja_upi_total_and_rajesh_today_answer_the_question(container):
-    pooja, today = _by_mobile(container, "9000000106"), container.settings.demo_today
-    spent = answer(pooja, PersonalQuery("transactions", total=True, period="last_7_days", keyword="UPI", direction="debit"),
-                   "hi", today).sentences
-    assert spent[0].startswith("पिछले 7 दिनों में आपने UPI से कुल ₹") and "पेमेंट्स में" in spent[0]  # a total, said with what it covers
-    rajesh = answer(pooja, PersonalQuery("transactions", period="today", keyword="Rajesh", direction="credit"), "hi", today)
-    assert rajesh.sentences[0].startswith("जी हाँ।") and "Rajesh Sharma" in rajesh.sentences[0] and "₹5,000" in rajesh.sentences[0]
-    nobody = answer(pooja, PersonalQuery("transactions", period="today", keyword="Suresh", direction="credit"), "en", today)
-    assert nobody.sentences == ["No, I don't see any money from Suresh today."]  # says what was searched, not "no transaction"
-    salary = answer(pooja, PersonalQuery("transactions", period="this_month", keyword="salary"), "en", today)
-    assert salary.sentences[0].startswith("Yes. ")
-
-
-def test_how_many_loans_counts_loans_and_does_not_repeat_the_emi(container):
-    from app.domain import Understanding
-    from app.services.understanding import asked_only
-    from app.services.conversation import personal_query
-
-    sunita, today = _by_mobile(container, "9000000107"), container.settings.demo_today
-    u = Understanding("hi", "personal", "", "", requests=[_req("loan", "outstanding", item="gold loan")])
-    q = personal_query(asked_only(u, "अच्छा, और मेरे कितने loan बाकी हैं?").requests[0].personal)
-    assert q.detail == "loan_count_left"
-    said = answer(sunita, q, "hi", today).sentences
-    assert said[0] == "आपके नाम पर अभी एक लोन चल रहा है, आपका 0107 वाला गोल्ड लोन।" and "बाकी" in said[1] and "अगली EMI" not in " ".join(said)
-    owed = answer(sunita, PersonalQuery("loan", detail="outstanding"), "hi", today).sentences
-    assert len(owed) == 1 and "बकाया" in owed[0]  # the amount owed alone, not the next EMI again
-    nxt = answer(sunita, PersonalQuery("loan", detail="next_emi"), "hi", today).sentences
-    assert nxt[0].startswith("आपके 0107 वाले गोल्ड लोन की अगली EMI")  # names the loan and its digits
-
-
-def _req(topic, detail, item=""):
-    from app.domain import Request
-    return Request("personal", "q", {"topic": topic, "detail": detail, "item": item})
 
 
 def test_stale_mock_bank_is_reseeded_for_today(container):

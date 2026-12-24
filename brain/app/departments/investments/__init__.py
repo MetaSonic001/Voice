@@ -9,7 +9,8 @@ from app.agent.departments import Department, register
 
 DEPARTMENT = register(Department(
     name="investments",
-    about="mutual funds, health and life insurance, the 3-in-1 account: what the bank offers and its features",
+    about="mutual funds, IPO, demat and the 3-in-1 account, pension (NPS, APY), life, health and motor insurance: what the "
+          "bank offers and its features",
     capabilities=("kb_search", "connect_person"),
     team="sales",
 ))

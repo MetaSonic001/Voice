@@ -24,6 +24,7 @@ LABELS = {"builtin": "Built-in: Silero + our rules", "pipecat_smart": "Pipecat: 
           "pipecat_pure": "Pipecat: Silero + Smart Turn v3, no rules of ours",
           "pipecat_smart_ai": "Pipecat: Smart Turn v3 + the brain says when finished",
           "pipecat_smart_short": "Pipecat: Smart Turn v3, 1.2 s fallback",
+          "pipecat_smart_phone": "Pipecat: chosen set-up, over a phone line (8 kHz G.711)",
           "pipecat_smart_ai_phone": "Pipecat: chosen set-up, over a phone line (8 kHz G.711)"}
 
 
@@ -177,7 +178,7 @@ ROWS = [
         ("to_words", "Stop speaking -> words ready (end of turn + STT)", ms),
         ("brain_first_sentence", "Words -> first checked sentence (brain)", ms),
         ("brain_llm_ttft_ms", "   of which: answer LLM first token (brain)", ms),
-        ("brain_understand_ms", "   of which: understanding call (brain)", ms),
+        ("brain_understand_ms", "   of which: understanding call (runs before 23 Dec)", ms),
         ("tts_to_ear", "First sentence -> caller hears it (TTS + transport)", ms),
         ("own_endpoint_ms", "Engine's own: end-of-turn wait", ms), ("own_stt_ms", "Engine's own: STT", ms),
         ("own_smart_turn_at_ms", "   Smart Turn's verdict, after the caller stopped", ms),

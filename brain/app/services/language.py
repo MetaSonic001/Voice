@@ -1,5 +1,5 @@
 """Which language to reply in: decided in code from the caller's own words, not from the LLM's label.
-Shared by both conversation engines (v1 `services/conversation.py`, Vaani `agent/turn.py`)."""
+Used by `services/conversation.py` and `agent/turn.py`."""
 
 import re
 
@@ -65,9 +65,3 @@ def clear_language(text: str, fallback: str) -> str:
     (half Hindi script, half English). Told to the model, so it writes in the language code will speak."""
     said = {reply_language(text, label, fallback) for label in ("en", "hi")}
     return said.pop() if len(said) == 1 else ""
-
-
-def _carries_no_language(text: str) -> bool:
-    """A short reply made only of such words ("Yes.", "Okay sure"): the call keeps its language."""
-    w = re.findall(r"[\wऀ-ॿ]+", text.lower())
-    return 0 < len(w) <= 3 and all(x in _NEUTRAL for x in w)

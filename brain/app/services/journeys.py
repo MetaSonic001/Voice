@@ -29,7 +29,7 @@ from app.services.open_questions import (CARD_TOPICS, OFFERS, PERMANENT, TEMPORA
 from app.services.smalltalk import is_goodbye
 from app.services.personal import PersonalQuery, _duplicates, _txn_line, day, fill, money, note_text, period_range
 from app.services.workflows import Candidate, find_candidates, recent_card_spend, recent_debits
-from app.services.personal import answer as personal_answer
+from app.services.personal import charges as charges_said
 
 logger = logging.getLogger(__name__)
 PENDING_TTL = timedelta(minutes=5)
@@ -382,7 +382,7 @@ class Journeys:
             return ""
         if not rows:
             return ""
-        kinds = {"complaint": ("complaint", "शिकायत", "complaint"), "dispute": ("dispute", "विवाद", "dispute"),
+        kinds = {"complaint": ("complaint", "शिकायत", "complaint"), "dispute": ("dispute", "डिस्प्यूट", "dispute"),
                  "service_request": ("request", "अनुरोध", "request")}
         i = {"en": 0, "hi": 1, "hinglish": 2}.get(lang, 0)
         topic = rows[0]["category"].replace("_", " ")
@@ -466,14 +466,6 @@ class Journeys:
                 follow = j("fraud_followup", lang, what=then["what"]) if then.get("what") else j("fraud_followup_generic", lang)
             return Step([text, j("fraud_advice", lang), follow], "action_done", data=data,
                         pending=pending("fraud_followup", lang, **{k: v for k, v in then.items() if k != "kind"}))
-        if plan.kind == "debit" and not then:  # the problem the caller called about is not left behind (live test cfdda8da)
-            fresh = self.auth.verified_customer(session_id)
-            card = next((d for d in (fresh.debit_cards if fresh else []) if d.last4 == plan.last4), None)
-            if card and card.status == "active" and not card.pos and self.auth.was_read(session_id, "debit_card:declines"):
-                nxt = self.action(session_id, fresh, {"type": "controls", "card": "debit", "card_last4": card.last4, "block": "",
-                                                      "pos": "on", "atm": "", "ecom": "", "contactless": "", "international": ""}, lang)
-                if nxt.pending:
-                    return Step([text, j("pos_still_off", lang)] + nxt.sentences, "confirm", data=data, pending=nxt.pending)
         return Step([text], "action_done", data=data)
 
     # ───────── fraud ─────────
@@ -607,8 +599,8 @@ class Journeys:
             return Step(lines + [offer], "confirm", fields=found.fields,
                         pending=pending("ticket", lang, ticket_kind=kind, category=category, department=dept, summary=summary))
         if issue_type == "charge_review":
-            charges = personal_answer(customer, PersonalQuery(topic="charges", detail="charges", account=q.account or "all"),
-                                      lang, self.s.demo_today)
+            charges = charges_said(customer, PersonalQuery(topic="charges", detail="charges", account=q.account or "all"),
+                                   lang, self.s.demo_today)
             lines = [s for s in charges.sentences if "review" not in s and "जाँच" not in s][:3]
             return Step(lines + [offer], "confirm", fields=charges.fields,
                         pending=pending("ticket", lang, ticket_kind=kind, category=category, department=dept,
@@ -682,7 +674,7 @@ class Journeys:
     def handoff_note(self, session_id: str, customer: Customer | None, department: str, reason: str, lang: str) -> dict:
         """The brief the person sees before picking up: built from the record, not written by the AI."""
         with self.audit.db.connection() as conn:
-            s = conn.execute("SELECT caller_number, verified_at, facts, state FROM sessions WHERE id = %s", (session_id,)).fetchone() or {}
+            s = conn.execute("SELECT caller_number, verified_at, state FROM sessions WHERE id = %s", (session_id,)).fetchone() or {}
             turns = conn.execute("SELECT question, answer, intent, outcome FROM traces WHERE session_id = %s "
                                  "ORDER BY created_at DESC LIMIT 4", (session_id,)).fetchall()
             done = conn.execute("SELECT kind, detail FROM call_events WHERE session_id = %s AND kind IN ('card_action', 'ticket') "
@@ -706,7 +698,7 @@ class Journeys:
                 "verified": bool(customer), "verified_at": s.get("verified_at"), "customer": customer.name if customer else None,
                 "cif": customer.cif if customer else None, "segment": customer.segment if customer else None,
                 "rm": customer.rm_name if customer else None, "caller": mask_number(s.get("caller_number")),
-                "asked": asked[-3:], "done": actions, "still_to_answer": left, "facts": s.get("facts") or {},
+                "asked": asked[-3:], "done": actions, "still_to_answer": left,
                 "alerts": [a["message"] for a in alerts]}
 
     def handoff_timeout(self, session_id: str, handoff_id: str, lang: str) -> str:
@@ -730,10 +722,10 @@ class Journeys:
 
     def _lead(self, session_id: str, p: dict, lang: str) -> Step:
         with self.audit.db.connection() as conn:
-            row = conn.execute("SELECT caller_number, facts FROM sessions WHERE id = %s", (session_id,)).fetchone() or {}
+            row = conn.execute("SELECT caller_number FROM sessions WHERE id = %s", (session_id,)).fetchone() or {}
         if not row.get("caller_number"):
             return Step([j("lead_no_number", lang)], "answered")
-        interest = p.get("interest") or (row.get("facts") or {}).get("product", "")
+        interest = p.get("interest") or ""
         ticket = self.desk.create_ticket(session_id=session_id, cif=None, kind="lead", category="lead", department="sales",
                                          summary=f"Caller would like a call about: {interest or 'opening an account'}",
                                          detail={"interest": interest, "consent": "callback"},

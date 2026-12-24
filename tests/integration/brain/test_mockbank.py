@@ -176,6 +176,22 @@ def test_read_faults_raise_a_bank_error(bank_env, fault, error):
         bank.customer(cif)
 
 
+def test_a_dropped_connection_on_a_read_is_asked_again_once(bank_env):
+    """23 Dec: one reset socket while the caller's data was read turned a right code into a server error."""
+    import httpx
+    _, _, bank = bank_env
+    real, dropped = bank.http.request, []
+
+    def flaky(method, url, **kw):
+        if "/cbs/v1/accounts" in url and not dropped:
+            dropped.append(url)
+            raise httpx.ReadError("connection reset")
+        return real(method, url, **kw)
+
+    bank.http.request = flaky
+    assert bank.customer(_cif(bank, RAVI)).accounts and dropped
+
+
 def test_a_timeout_on_a_write_is_unconfirmed_not_failed(bank_env):
     cfg, client, _ = bank_env
     short = HttpBank("http://bank", SERVICE, SECRET, client=TestClient(client.app, base_url="http://bank"), timeout_s=0.2)

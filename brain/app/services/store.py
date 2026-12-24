@@ -74,15 +74,6 @@ class TraceStore:
                 "'-infinity') ORDER BY created_at DESC LIMIT 2", (session_id, session_id)).fetchall()
         return [r["question"][:300] for r in reversed(rows) if r["question"]]
 
-    def facts(self, session_id: str) -> dict:
-        with self.db.connection() as conn:
-            row = conn.execute("SELECT facts FROM sessions WHERE id = %s", (session_id,)).fetchone()
-        return dict(row["facts"] or {}) if row else {}
-
-    def save_facts(self, session_id: str, facts: dict) -> None:
-        with self.db.connection() as conn:
-            conn.execute("UPDATE sessions SET facts = %s WHERE id = %s", (json.dumps(facts), session_id))
-
     def pending(self, session_id: str) -> dict | None:
         """The question the agent is waiting on in this call ("Shall I block card ending 6712?"), if any."""
         with self.db.connection() as conn:
@@ -116,7 +107,7 @@ class TraceStore:
         if not _is_uuid(session_id):
             return None
         with self.db.connection() as conn:
-            s = conn.execute("SELECT id, language, created_at, customer_id, verified_at, facts FROM sessions WHERE id = %s",
+            s = conn.execute("SELECT id, language, created_at, customer_id, verified_at FROM sessions WHERE id = %s",
                              (session_id,)).fetchone()
             if not s:
                 return None
@@ -184,7 +175,8 @@ class TraceStore:
             docs = conn.execute(
                 "SELECT count(*) FILTER (WHERE deleted_at IS NULL) AS documents, "
                 "(SELECT count(*) FROM chunks WHERE active) AS searchable_chunks, "
-                "(SELECT count(*) FROM jobs WHERE status IN ('queued','running')) AS pending_jobs FROM documents").fetchone()
+                "(SELECT count(*) FROM jobs WHERE status IN ('queued','running')) + "
+                "(SELECT count(*) FROM document_versions WHERE status = 'processing') AS pending_jobs FROM documents").fetchone()
             stages = conn.execute(
                 "SELECT stage, count(v) AS n, percentile_cont(0.5) WITHIN GROUP (ORDER BY v) AS p50, "
                 "percentile_cont(0.95) WITHIN GROUP (ORDER BY v) AS p95, percentile_cont(0.99) WITHIN GROUP (ORDER BY v) AS p99 "

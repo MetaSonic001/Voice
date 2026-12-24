@@ -33,11 +33,11 @@ class SlowLLM:
         self.inner, self.delay = inner, delay_ms / 1000
 
     async def json(self, *args, **kwargs):
-        await asyncio.sleep(self.delay * 0.6)  # understanding: the shorter call
+        await asyncio.sleep(self.delay)
         return await self.inner.json(*args, **kwargs)
 
     async def stream(self, model, messages, meta, max_tokens=None, effort=None):
-        await asyncio.sleep(self.delay * 0.4)  # answer: first token
+        await asyncio.sleep(self.delay)  # the turn's one call: first token
         async for delta in self.inner.stream(model, messages, meta, max_tokens=max_tokens, effort=effort):
             yield delta
 

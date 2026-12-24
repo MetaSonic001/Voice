@@ -1,5 +1,8 @@
 # Vaani: what the office runs found, and what was changed (21-22 Dec 2026)
 
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
+
 Every problem the office tests (Bedrock, GPT-5.6 Luna, the real knowledge base) found between 21 and 22 Dec, how each
 was traced to its cause, what was changed, and the evidence before and after. Section 4 explains the search
 (retrieval) change in depth. Branch `vaani`, commits `2e4017a` to `821019a`.

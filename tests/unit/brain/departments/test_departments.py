@@ -35,7 +35,7 @@ def test_the_static_prompt_has_every_playbook_and_capability_once():
     for name in ALL:
         assert text.count(f"{name.upper()} PLAYBOOK") == 1
         assert f"- {name}: " in text
-    for cap in REGISTRY:
+    for cap in (c for c in REGISTRY if REGISTRY[c].what):  # one without a line is listed only when it is in use
         assert text.count(f"- {cap} (") == 1
     assert "[[" not in text  # every placeholder filled
 

@@ -1,5 +1,5 @@
 """report_fraud: something has happened to the caller's card, money or codes. The model says what and passes the details;
-services/journeys.fraud does the steps, the same ones on both engines."""
+services/journeys.fraud does the steps."""
 
 import asyncio
 import re

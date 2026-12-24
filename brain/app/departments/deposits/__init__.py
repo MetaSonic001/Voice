@@ -11,7 +11,8 @@ from app.departments.deposits.tenure import covering_part, table_note
 
 DEPARTMENT = register(Department(
     name="deposits",
-    about="savings and current accounts, fixed deposits, recurring deposits: rates, charges, minimum balance, rules; "
+    about="savings, current and NRI accounts (NRE, NRO, FCNR, escrow), fixed and recurring deposits: rates, charges, "
+          "minimum balance, rules, nominee, cheques, tax deducted on interest; "
           "and the caller's own accounts, deposits, balances and transactions (read only)",
     capabilities=("kb_search", "verify", "transactions", "report_problem", "connect_person"),
     team="deposits",

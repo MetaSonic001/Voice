@@ -18,7 +18,8 @@ from app.services.content import Catalog
 _SOURCES = {  # file -> the message prefix its short keys belong to
     "app/services/personal.py": "bank", "app/services/journeys.py": "journey", "app/services/conversation.py": "core",
     "app/services/actions.py": "card", "app/services/agenda.py": "agenda", "app/services/smalltalk.py": "smalltalk",
-    "app/services/dialogue.py": "", "app/services/desk.py": "", "app/voice/session.py": "voice", "app/voice/phrases.py": "voice",
+    "app/services/desk.py": "", "app/agent/turn.py": "", "app/services/open_questions.py": "",
+    "app/departments/fraud/report.py": "", "app/voice/session.py": "voice", "app/voice/phrases.py": "voice",
 }
 _CALL = re.compile(r"\b(?:t|j|w|template|say|phrase|phrase_text|get)\(\s*f?\"([a-z0-9_.{}]+)\"")
 _INDEX = re.compile(r"\b(?:T|J|W|TEMPLATES|REPLIES|SMALLTALK|PHRASES)\[\s*\"([a-z0-9_]+)\"\s*\]")
@@ -27,7 +28,7 @@ _DEF = re.compile(r"^\s*(?:async\s+)?def\s+([a-zA-Z0-9_]+)\(")
 
 @lru_cache(maxsize=1)
 def code_usage(messages: frozenset) -> dict:
-    """message id -> ["personal.py › _balance", ...]."""
+    """message id -> ["personal.py › charges", ...]."""
     out: dict = {}
     for rel, prefix in _SOURCES.items():
         path = ROOT / rel

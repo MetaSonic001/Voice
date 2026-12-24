@@ -1,11 +1,12 @@
 """Phase 4 step 7: product variants, document types and authority are decided in code, using the real KB's heading paths."""
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
 
 from app.domain import Hit
-from app.services.kbmeta import doc_tags, doc_type_of, product_of, provenance, select_sources, variant_gate
+from app.services.kbmeta import doc_tags, doc_type_of, product_of, provenance, select_sources
 
 CASA = "CASA+TD KB"
 RATE_CARD = "rates-at-a-glance_23rdApr'2026 - Copy"
@@ -40,45 +41,31 @@ def test_document_types_and_authority():
     assert doc_tags(CASA, None, {"doc_type": "terms", "authority": 5})["authority"] == 5  # a person's correction wins
 
 
-def test_generic_question_naming_no_variant_is_a_clarify_in_code():
-    fused = [SWADESH, VALUE, DIGITAL, ROYALE]
-    options = variant_gate("What is the minimum balance for a savings account?", "", [SWADESH, VALUE], fused)
-    assert options and set(options) <= {"Swadesh", "Value", "Digital", "Royale"} and len(options) >= 2
-
-
-def test_a_named_variant_a_known_variant_in_the_call_or_a_comparison_is_not_gated():
-    fused = [SWADESH, VALUE, DIGITAL, ROYALE]
-    assert variant_gate("What is the minimum balance for the AU Swadesh savings account?", "", [SWADESH], fused) is None
-    assert variant_gate("What is the minimum balance for a savings account?", "account: Royale", [ROYALE], fused) is None
-    assert variant_gate("Which savings account has the lowest minimum balance?", "", [SWADESH, VALUE], fused) is None
-    assert variant_gate("Compare savings accounts", "", [SWADESH, VALUE], fused) is None
-
-
-def test_a_general_passage_on_top_is_not_presented_as_a_variants_answer():
-    assert variant_gate("What is the interest rate on a savings account?", "", [OVERVIEW, SWADESH], [OVERVIEW, SWADESH, VALUE]) is None
-
-
-def test_a_family_with_one_variant_has_nothing_to_ask():
-    assert variant_gate("What is the minimum balance for a savings account?", "", [SWADESH], [SWADESH]) is None
-
-
-def test_mixed_variants_in_the_top_passages_are_gated_even_if_the_best_is_general():
-    assert variant_gate("what is the fee for a savings account", "", [OVERVIEW, SWADESH, VALUE], [OVERVIEW, SWADESH, VALUE, DIGITAL])
-
-
-def test_the_dated_rate_card_outranks_an_overview_for_a_rate_question():
-    overview = hit(f"{CASA} › AU Fixed Deposit › Key Features", "up to 7.90%", score=0.8)
-    card = hit(RATE_CARD, "7.75%", title=RATE_CARD, score=0.7)
+def test_a_dated_rate_card_outranks_an_undated_guides_old_rate():
+    overview = replace(hit(f"{CASA} › AU Fixed Deposit › Key Features", "up to 7.90%", score=0.8), effective_from=None)
+    card = hit(RATE_CARD, "Fixed deposit, 24 months: 7.75%", title=RATE_CARD, score=0.7)
     kept, notes = select_sources("What is the highest FD rate for senior citizens?", [overview, card], date(2026, 11, 6))
     assert kept == [card] and any("rate card" in n for n in notes)
     kept, _ = select_sources("What documents are needed for an FD?", [overview, card], date(2026, 11, 6))
     assert len(kept) == 2  # only rate questions prefer the rate card
 
 
+def test_a_rate_card_hides_nothing_it_does_not_answer():
+    """23 Dec, 881 website pages: "personal loan rate and processing fee" lost the fee, "is NRE interest taxable" the rule."""
+    fee = replace(hit("Loans KB › Personal Loan › Fees", "Processing fee: up to 4% of the loan amount", score=0.7), effective_from=None)
+    tax = replace(hit("NRI FAQs › Tax", "Interest on an NRE account is exempt from income tax. TDS is 30% on NRO.", score=0.7), effective_from=None)
+    card = hit("Savings Account Interest Rates", "Savings account: 2.50% per annum", title="Savings Account Rates", score=0.8)
+    kept, _ = select_sources("What interest rate and processing fee would apply?", [card, fee], date(2026, 12, 23))
+    assert fee in kept
+    kept, _ = select_sources("Is interest on an NRE account taxable?", [card, tax], date(2026, 12, 23))
+    assert tax in kept
+
+
 def test_a_rate_card_row_without_the_named_products_rate_does_not_hide_its_guide():
     # office B2, 22 Dec: the card's Swadesh row holds only a minimum balance (the slab rates sit in a merged cell under
     # its first variant), and keeping the card alone dropped the guide's "up to 6.75%": both engines refused
-    guide = hit(f"{CASA} › AU Swadesh Savings Account › High Interest Earnings", "Earn up to 6.75% p.a.", score=0.8)
+    guide = replace(hit(f"{CASA} › AU Swadesh Savings Account › High Interest Earnings", "Earn up to 6.75% p.a.", score=0.8),
+                    effective_from=None)
     row = hit(RATE_CARD, "Nature: Swadesh Savings Account | Urban: 5,000 AMB", title=RATE_CARD, score=0.7)
     slabs = hit(RATE_CARD, "Ivy Savings Account | (a). For balances less than INR 1 Lakh: 2.50% p.a.", title=RATE_CARD,
                 score=0.6)
@@ -111,9 +98,10 @@ def test_every_passage_carries_its_document_type_and_date():
     assert provenance(SWADESH).startswith("product guide")
 
 
-def test_a_rate_card_on_top_does_not_hide_a_generic_non_rate_question():
-    card = hit(RATE_CARD, title=RATE_CARD)
-    fused = [card, SWADESH, VALUE, DIGITAL]
-    # from the real run: "minimum balance for a savings account" ranked the rate card first, with variants behind it
-    assert variant_gate("What is the minimum balance for a savings account?", "", [card, SWADESH, VALUE], fused)
-    assert variant_gate("What is the interest rate on a savings account?", "", [card, SWADESH, VALUE], fused) is None
+def test_the_newer_of_two_dated_rate_cards_for_the_same_deposit_is_used():
+    old = hit("FD rates › Fixed deposit", "1 year: 7.25%", title="Fixed deposit rates", effective="2026-04-23")
+    new = hit("FD interest rates › Fixed deposit", "1 year: 6.75%", title="Fixed deposit interest rates", effective="2026-12-16")
+    nre = hit("NRE FD rates › Fixed deposit", "1 year: 7.10%", title="NRE fixed deposit rates", effective="2026-05-01")
+    savings = hit("Savings rates", "Up to 1 lakh: 2.50%", title="Savings rates", effective="2026-10-01")
+    kept, notes = select_sources("What is the FD interest rate for one year?", [old, new, nre, savings], date(2026, 12, 23))
+    assert kept == [new, nre, savings] and any("older rate card" in n for n in notes)

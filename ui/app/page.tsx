@@ -371,7 +371,7 @@ export default function Console() {
   }
 
   const callerInfo = callers.find((c) => c.mobile === caller);
-  const needsCode = auth && ["otp_sent", "invalid", "expired"].includes(auth.status);
+  const needsCode = auth && ["otp_sent", "invalid", "expired", "unavailable"].includes(auth.status);
   const changeCaller = (v: string) => { setCaller(v); void newSession(v, language); };
   const changeLanguage = (v: string) => { setLanguage(v); void newSession(caller, v); };
 

@@ -9,7 +9,7 @@ Code never holds the text itself. It reads through `current()`, the catalogue of
 `use()` sets it at the start of each turn (a ContextVar, so it follows the call into `asyncio.to_thread`), and anything
 outside a call (desk pages, the post-call judge) gets the main live release. Lookups are plain dict reads: no I/O.
 
-Things marked `locked` (grammar word lists, the understanding prompt, the answer rules, pronunciation) always come from
+Things marked `locked` (grammar word lists, the agent prompt and playbooks, pronunciation) always come from
 the seed: only a developer changes them, in git.
 
 Besides sentences, the catalogue holds the journey platform's definitions (ADR 0035): `flows` (executable journeys,
@@ -91,9 +91,6 @@ class Catalog:
         """{lang: text} of one message (an alias reads the message it points to)."""
         return self.messages[self.aliases.get(mid, mid)]["text"]
 
-    def answer_system(self, language_instruction: str) -> str:
-        return self.prompts["answer_style"] + self.prompts["answer_rules"].format(language=language_instruction)
-
 
 def build(seed: dict, changes: dict | None = None, release: int = 0, label: str = "As shipped") -> Catalog:
     """The seed with a release's changes on top. Changes to something the code no longer has are ignored; anything new
@@ -115,8 +112,6 @@ def build(seed: dict, changes: dict | None = None, release: int = 0, label: str 
     for name, value in (changes.get("prompts") or {}).items():
         if name in EDITABLE_PROMPTS and isinstance(value, str):
             prompts[name] = value
-        elif name == "strategy" and isinstance(value, dict):
-            prompts["strategy"] = seed["prompts"]["strategy"] | {k: v for k, v in value.items() if k in seed["prompts"]["strategy"]}
     settings = copy.deepcopy(seed["settings"])
     for section, rows in (changes.get("settings") or {}).items():
         for key, value in (rows or {}).items():
@@ -388,7 +383,6 @@ def write_seed(catalog: Catalog, folder: Path = SEED_DIR) -> int:
     data["languages"] = [{k: v for k, v in lang.items() if k != "added"} for lang in catalog.languages.values()]
     data["tree"] = [d for d in catalog.tree if d["id"] != "unsorted"] + [d for d in catalog.tree if d["id"] == "unsorted"]
     data["settings"] = catalog.settings
-    data["prompts"]["strategy"] = catalog.prompts["strategy"]
     files = {folder / "catalog.json": json.dumps(data, ensure_ascii=False, indent=1) + "\n"}
     files |= {folder / "prompts" / f"{name}.md": catalog.prompts[name] + "\n" for name in EDITABLE_PROMPTS}
     for code, lang in catalog.languages.items():  # one file per language, English excepted (it is in catalog.json)

@@ -9,7 +9,7 @@ Sarvam's Bulbul WebSocket TTS and the same brain (and so the same LLM):
     builtin         the brain's own engine: Silero + our rules            (STT_PROVIDER=sarvam_realtime, TTS_PROVIDER=sarvam_ws)
     pipecat_smart   Pipecat: Silero + Smart Turn v3, our call manners on top
     pipecat_sarvam  Pipecat: Sarvam's own VAD ends turns, our call manners on top (Silero only as a sensor)
-    pipecat_smart_ai_phone  the chosen Pipecat set-up with both directions through a simulated phone line: 16 kHz ->
+    pipecat_smart_phone  the chosen Pipecat set-up with both directions through a simulated phone line: 16 kHz ->
                     8 kHz G.711 -> 16 kHz (phone_line.py), as a Cisco CUBE call reaches us. Not a set-up to choose:
                     it shows what phone audio does to the same set-up (--phone-codec pcma | pcmu)
 Every clip, noise bed and caller is the same for all three.
@@ -51,21 +51,14 @@ VARIANTS = {
     # The set-up calls use since 22 Dec: Smart Turn and our word rule ("...and", "I want to")
     "pipecat_smart": {"engine": "pipecat", "label": "Pipecat: Silero + Smart Turn v3",
                       "modes": {"turn_mode": "smart_turn", "barge_in": "classify", "stt_provider": "sarvam",
-                                "noise_filter": "none", "turn_completion": "off"}},
-    # optional (--variants), v1 only: Smart Turn, and the brain says whether the caller finished. Chosen on 13 Dec (pick-1,
-    # c01-fix), dropped on 22 Dec: the Vaani engine never makes that check. Removed
-    # after that decision: Sarvam VAD (P50 +600-800 ms), a 1.2 s Smart Turn fallback (talked over pauses) and Pipecat
-    # without our rules (no faster). Their past runs still show on the page.
-    "pipecat_smart_ai": {"engine": "pipecat", "label": "Pipecat: Smart Turn v3 + the brain says when finished",
-                         "modes": {"turn_mode": "smart_turn", "barge_in": "classify", "stt_provider": "sarvam",
-                                   "noise_filter": "none", "turn_completion": "llm"}},
+                                "noise_filter": "none"}},
     # optional (--variants): the same set-up, but the caller is on a phone line. Real phone calls reach Pipecat through
     # LiveKit as 16 kHz audio that was 8 kHz G.711 on the line; this puts the clips (and the agent's voice the caller
     # hears) through the same loss, so the two rows on the page differ only by the line.
-    "pipecat_smart_ai_phone": {"engine": "pipecat", "label": "Pipecat: chosen set-up, over a phone line (8 kHz G.711)",
+    "pipecat_smart_phone": {"engine": "pipecat", "label": "Pipecat: chosen set-up, over a phone line (8 kHz G.711)",
                                "line": "pcma",
                                "modes": {"turn_mode": "smart_turn", "barge_in": "classify", "stt_provider": "sarvam",
-                                         "noise_filter": "none", "turn_completion": "llm"}},
+                                         "noise_filter": "none"}},
 }
 DEFAULT_VARIANTS = ("builtin", "pipecat_smart")
 RATE, FRAME = 16000, 320  # 20 ms frames at 16 kHz

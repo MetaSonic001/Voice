@@ -1,5 +1,8 @@
 # Vaani, explained in full: what we built, why, what broke, what we fixed, and how it works now
 
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
+
 > **Since 23 Dec (ADR 0044):** every department is on the agent, including fraud, payments, complaints, sales and a
 > transfer to a person. Where this document says a turn "goes to v1", or that fraud words are caught before the model, or
 > that only card questions are "guarded", read ADR 0044 instead.

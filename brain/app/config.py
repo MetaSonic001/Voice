@@ -19,8 +19,7 @@ class Settings(BaseSettings):
     llm_provider: str = "openai"
     groq_api_key: SecretStr = SecretStr("")  # key for the OpenAI-compatible endpoint; never printed
     llm_base_url: str = "https://api.groq.com/openai/v1"
-    understand_model: str = "openai/gpt-oss-20b"  # Bedrock: an India geo profile ID (in.…); never apac./global (ADR 0026)
-    answer_model: str = "openai/gpt-oss-120b"
+    answer_model: str = "openai/gpt-oss-120b"  # Bedrock: an India geo profile ID (in.…); never apac./global (ADR 0026)
     llm_timeout_s: float = 20.0
     llm_idle_reset_s: float = 50.0  # Bedrock: after this long idle, open a fresh connection (a dropped one hangs 20 s); 0 = never
     # Bedrock: no first word after this long = the same request is sent once more and the first to start writing is kept
@@ -38,21 +37,16 @@ class Settings(BaseSettings):
     # reuses the ~3,300 fixed tokens across turns (A2: 3,301 cached from turn 3; Converse 0), at a tenth of the price
     bedrock_stream_api: str = "responses"
     bedrock_cache_mode: str = "implicit"  # implicit = also reuse a turn's first call in its second | explicit = system only
-    # How long the model thinks before it answers, per step: none | low | medium | high (GPT-5.6 Luna on Bedrock also
-    # xhigh, max; its own default is medium; Groq's gpt-oss takes low / medium / high, "none" is sent as low). "low" is
-    # what every eval so far ran with. "" = send nothing (the model's default). Compare levels on /calls (each call's Speed & cost tab).
-    understand_reasoning_effort: str = "low"  # routing JSON: kinds, risk flags, several requests in one messy sentence
-    answer_reasoning_effort: str = "low"  # the spoken KB answer (figure-checked); "none" is the first thing to try for speed
     # The model's short account of its own reasoning, kept on each answer's record (/calls, the console's details) and
     # in the log: "" = off (default) | auto | concise | detailed. OpenAI models never return the raw reasoning, only
     # this summary. Costs output tokens and may delay the first word: for test runs, not live traffic. Bedrock only.
     llm_reasoning_summary: str = ""
 
     # ── Vaani: the one-call agent (brain/app/agent/, ADR 0040) ──
-    # AGENT_ENGINE=vaani: the one-call agent takes every turn that needs understanding, in all departments (ADR 0044).
-    # v1 = the older engine takes them (the kill switch: set v1 and restart). AGENT_DISABLED sends one department back.
-    agent_engine: str = "v1"
     agent_model: str = ""  # empty = ANSWER_MODEL
+    # How long the model thinks before it answers: none | low | medium | high (GPT-5.6 Luna on Bedrock also xhigh, max; its
+    # own default is medium; Groq's gpt-oss takes low / medium / high, "none" is sent as low). "low" is what every eval so
+    # far ran with. "" = send nothing (the model's default).
     agent_reasoning_effort: str = "low"
     # How long the call waits for the early search before it starts without passages (it can still ask for a search).
     agent_search_wait_ms: int = 350
@@ -61,11 +55,11 @@ class Settings(BaseSettings):
     agent_trace_prompts: bool = True  # the messages sent and the model's raw output on each answer's record
     agent_log_turns: str = "summary"  # console: off | summary (one block per turn) | full (also the messages sent)
     # AGENT_TOOLS: the one switch for everything the agent can DO. on (default) | off = answers from the knowledge base
-    # only: no bank data, no keypad check, no card actions, tickets or journeys, in either engine. A request that needs
+    # only: no bank data, no keypad check, no card actions, tickets or journeys. A request that needs
     # one hears "I can't do that for you on this call" and is offered a colleague of the right team. AGENT_DISABLED
-    # (below) switches single capabilities or departments off; AGENT_ENGINE=v1 switches the whole Vaani engine off.
+    # (below) switches single capabilities or departments off.
     agent_tools: str = "on"
-    agent_disabled: str = ""  # capabilities switched off, comma-separated (e.g. "transactions"): they can only restrict
+    agent_disabled: str = ""  # capabilities or departments switched off, comma-separated (e.g. "transactions"): their requests go to a person
 
     # ── Local models ──
     embed_model: str = "BAAI/bge-m3"
@@ -117,7 +111,6 @@ class Settings(BaseSettings):
     s3_endpoint_url: str = ""  # e.g. http://127.0.0.1:9000 for MinIO; empty = AWS
 
     # ── Retrieval and answering ──
-    dense_query: str = "english"  # embed the English rewrite ("english") or the caller's own words ("original")
     dense_k: int = 30
     keyword_k: int = 30
     # The cross-encoder reranker after RRF. "auto" (default) = on only where it is fast: a GPU in this process, or the
@@ -140,20 +133,11 @@ class Settings(BaseSettings):
     # reaches the answer model, which says NO_ANSWER, and the figure check stops invented numbers. Watch /calls
     # ("closest passage by meaning") on real Hindi / Hinglish calls before raising it.
     min_dense_score: float = 0.35
-    # Pipecat calls: understand the words while the engine waits to be sure the caller has finished; used only when the
-    # turn's understanding input turns out identical (conversation.prepare). Costs one unused LLM call when they go on.
-    early_understanding: bool = True
-    # off | llm. llm = the understanding call also says whether the caller finished their sentence
-    # (prompts/turn_completion.md), in place of the "...and / aur" word rule: unfinished -> the engine keeps listening
-    # (up to INCOMPLETE_WAIT_MS); finished while Smart Turn still waits -> the reply starts at once.
-    # One env name, two readers: this brain-wide value (off: text turns and the built-in engine) and Pipecat's own
-    # (pipecat_agent/config.py, also off since 22 Dec), which asks for it per call. Only v1 makes this check: don't
-    # switch it on with AGENT_ENGINE=vaani. Both are logged at startup.
-    turn_completion: str = "off"
-    history_turns: int = 6  # recent turns the understanding step sees; caller facts (senior citizen...) last the whole call
+    history_turns: int = 6  # recent turns read from the record; the agent sees the last four (agent/prompt.py)
 
     # ── Ingestion ──
     max_upload_mb: int = 100
+    max_archive_mb: int = 500  # a ZIP or a vector file on /kb; the files inside a ZIP keep the limit above
     chunk_target_words: int = 180
     chunk_max_words: int = 260
     product_title_prefixes: str = "AU "  # bold headings starting with this are product-level titles ('|'-separated)

@@ -56,15 +56,6 @@ _REPORTING = re.compile(
 _PERSON = re.compile(r"\b(connect|transfer|talk to|speak to|put me through)\b|बात करा|जोड़", re.I)
 
 
-def doubt_llm_risk(text: str, kinds: list[str]) -> bool:
-    """True when a risk flag that only the LLM raised should not be believed: the caller is asking how something works
-    ("how do I block a card if I lose it?") or asking for a person ("connect me to your fraud team") without reporting
-    anything happening to them. The code screens (risk_flags) are never doubted."""
-    if "human" in kinds and not _REPORTING.search(text):
-        return True
-    return bool(_ASKING.search(text)) and not _REPORTING.search(text)
-
-
 def asks_how(text: str) -> bool:
     """"How do I block my card if I lose it?": a question about how something works, with nothing reported as happening
     to the caller. Answered from the bank's documents, with no verification and no action started."""

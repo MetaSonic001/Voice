@@ -1,16 +1,14 @@
 """One explicit state record per call (PHASE-4-PLAN §3.2), kept in `sessions.state` (jsonb).
 
 It holds what the chat history cannot reliably carry:
-- agenda: every separate thing the caller asked, with its status (services/agenda.py). Nothing asked is ever dropped
-  silently: an item is answered, declined or skipped by the caller, handed to a person, or offered and let go.
+- agenda: what the caller also asked, with its status (services/agenda.py). Nothing asked is ever dropped silently: an
+  item is answered, declined or skipped by the caller, handed to a person, or offered and let go.
 - done / declined: which tasks were completed or refused, so cancelling one never cancels another.
-- focus: the account / card the caller is talking about ("this account", "that card", "the other one").
-- last_list: the items of a list being read out, so "go on" continues it and "the second one" resolves.
 - greeted: the greeting is said once per call.
-- flow: a guided "help me choose" flow in progress: {"name", "asked": [fact keys], "key", "question"}.
+- agent: what the agent remembers of the call (agent/memory.py).
 - v: the version of this record. A save only succeeds if nobody saved in between (two turns of one call can overlap
   after a barge-in, and later on any copy of the brain); otherwise the newer record is read and the two are merged.
-Verification, the yes/no question waiting and the caller's facts keep their own columns (auth, pending, facts).
+Verification and the question waiting for an answer keep their own columns (auth, pending).
 There is no session restore after a dropped call: the next call verifies again.
 """
 
@@ -23,25 +21,18 @@ from app.db import Database
 logger = logging.getLogger(__name__)
 
 # An item that reached one of these is settled; a save never moves it back to an open status.
-FINAL = ("done", "declined", "skipped", "dropped", "handed_over", "failed")
+FINAL = ("done", "skipped", "dropped", "handed_over")
 
 
 @dataclass
 class CallState:
     agenda: list[dict] = field(default_factory=list)  # agenda items (services/agenda.py), oldest first
-    agenda_meta: dict = field(default_factory=dict)  # {"batch": n, "language", "department", "bye_reminded"}
-    open_requests: list[dict] = field(default_factory=list)  # before 19 Nov 2026: read once into the agenda, then empty
+    agenda_meta: dict = field(default_factory=dict)  # {"batch": n, "bye_reminded", "urgent_reminded"}
     done: list[str] = field(default_factory=list)
     declined: list[str] = field(default_factory=list)
-    focus: dict = field(default_factory=dict)
-    last_list: dict = field(default_factory=dict)  # {"kind": "transactions", "items": [...], "shown": 3}
     greeted: bool = False
-    flow: dict = field(default_factory=dict)
-    # the bank-data requests answered in the last turn (their data fields only, no figures): the next turn drops a request
-    # the LLM copied from them (conversation.copied; calls a6545287, 5884ab26, d42aa7ed)
-    answered: list[dict] = field(default_factory=list)
     release: int | None = None  # the catalogue release this call started on (services/releases.restore)
-    agent: dict = field(default_factory=dict)  # the Vaani agent's call memory (agent/memory.py), when AGENT_ENGINE=vaani
+    agent: dict = field(default_factory=dict)  # agent/memory.py
     v: int = 0
 
     def mark(self, name: str, declined: bool = False) -> None:
@@ -49,18 +40,10 @@ class CallState:
         if name not in target:
             target.append(name)
 
-    def focus_text(self) -> str:
-        return ", ".join(f"{k} {v}" for k, v in self.focus.items() if v)
-
     @classmethod
     def from_dict(cls, d: dict | None) -> "CallState":
-        d = d or {}
-        state = cls(**{k: d[k] for k in cls.__dataclass_fields__ if k in d})
-        if state.open_requests and not state.agenda:  # a call that started before the agenda existed
-            from app.services.agenda import from_open_requests
-            from_open_requests(state)
-        state.open_requests = []
-        return state
+        d = d or {}  # a field an older version saved is ignored
+        return cls(**{k: d[k] for k in cls.__dataclass_fields__ if k in d})
 
 
 def merge(ours: CallState, theirs: CallState) -> CallState:
