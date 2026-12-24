@@ -1,4 +1,4 @@
-"""The agent's model reads replies that aren't a plain yes or no, and code decides (ADR 0043). From the owner's four live
+"""The agent's model reads replies that aren't a plain yes or no, and code decides (ADR 0007). From the owner's four live
 calls of 22 Dec 2026 (32864366, 5c565b7c, 74420c53, aba09872): each problem heard there is a test here."""
 
 import re

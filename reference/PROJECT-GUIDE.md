@@ -28,7 +28,7 @@ Each part starts with a **simple picture** (how you'd explain it to a child), th
 | `context/pending-work.md` | The to-do list for the local demo and for AWS |
 | `adr/` | Why each big decision was made (Architecture Decision Records) |
 | `brain/README.md`, `ui/README.md` | Setup, settings and commands for each part |
-| `deploy/README.md`, `deploy/eks/` | The UAT deployment on AWS EKS (ADR 0031): what to set up, the IAM role, the steps |
+| `deploy/README.md`, `deploy/eks/` | The UAT deployment on AWS EKS (ADR 0013): what to set up, the IAM role, the steps |
 | Google Sheet "AU voice agent - AWS and Sarvam cost estimate" | Cost estimates (tab UAT is current; the production tabs date from the ECS plan of 13–23 Nov) |
 | `AGENTS.md` (`CLAUDE.md` imports it) | The rules for any AI coding agent working on the repo |
 | `reference/aws-primer.md` | AWS explained from scratch |
@@ -38,7 +38,7 @@ Each part starts with a **simple picture** (how you'd explain it to a child), th
 The old `ROADMAP.md`, `PHASE-4-PLAN.md`, `reference/voice-agent-playbook.md` and `reference/system-deep-dive-and-go-live.md` were merged into this guide on 14 Nov 2026. Section 31 says where each of their sections now lives, so older references (in ADRs and code comments) still lead somewhere.
 
 
-> **23 Dec 2026:** the older engine (`understanding.py`, `registry.py`, `dialogue.py`, two LLM calls per turn) is gone (ADR 0045).
+> **23 Dec 2026:** the older engine (`understanding.py`, `registry.py`, `dialogue.py`, two LLM calls per turn) is gone (ADR 0006).
 > Sections 5, 24 and 33 describe today's one-call agent; other sections may still mention the "router" as history.
 
 ---
@@ -102,7 +102,7 @@ The old `ROADMAP.md`, `PHASE-4-PLAN.md`, `reference/voice-agent-playbook.md` and
 | **Hand-over to people** | ✅ Ten teams, a waiting list each, a brief and an AI summary for the person | "Connect me to the fraud team" → transfer straight away |
 | **Post-call review** | ✅ Code checks on every call, an LLM judge, a fix list | `/calls`, `/fixes` |
 | **Other Indian languages** | ❌ Detected as "other" and answered in English (plan in section 27) | |
-| **Real phone calls** | 🟡 Media gateway built (`gateway/`, LiveKit SIP → Pipecat, ADR 0037), tested offline; no real call yet (section 26.3) | |
+| **Real phone calls** | 🟡 Media gateway built (`gateway/`, LiveKit SIP → Pipecat, ADR 0010), tested offline; no real call yet (section 26.3) | |
 
 There are three ways to talk to it: **type**, record a **voice note**, or hold a **live call** in the browser. All three use the same brain.
 
@@ -132,14 +132,14 @@ There are three ways to talk to it: **type**, record a **voice note**, or hold a
 | Background | Document ingestion worker (Postgres job queue); post-call review | `worker.py`, `review.py` |
 | Local models | bge-m3 (embeddings) and bge-reranker-v2-m3 on the GPU; Silero VAD on the CPU | `adapters/models.py`, `voice/providers.py` |
 | Database | A real PostgreSQL 16 server process with pgvector, data on disk in `brain/data/pg` | `db.py` (pgserver) |
-| Cloud APIs (dev) | Groq (US): router and answer LLM, judge, Whisper speech-to-text. Microsoft Edge: text-to-speech | `adapters/llm.py`, `voice/providers.py` |
+| Cloud APIs (dev) | The test LLM (US): router and answer LLM, judge, Whisper speech-to-text. Microsoft Edge: text-to-speech | `adapters/llm.py`, `voice/providers.py` |
 
 How to read it: requests flow **down** the table. Every way in enters through FastAPI. The two voice doors also use the speech services to turn audio into text and back. Every question then goes through the same conversation core.
 
 **Design rules behind this picture:**
 - **One brain, many doors.** The `Conversation` class takes text and returns checked sentences. REST, voice notes and live calls all call it, so a fix in one place fixes every channel.
-- **Ports and adapters** (ADR 0009). Everything outside the brain (LLM, speech-to-text, text-to-speech, files, bank data, service desk, embedding model, reranker) sits behind a small interface ("port") in `app/ports.py`. Its implementation ("adapter") is chosen in one file, `app/container.py`, from `.env`. Swapping Groq for Bedrock, or Edge for Sarvam, or the mock bank for AU's APIs, is a settings change or one new adapter.
-- **Code decides, the LLM suggests** (ADR 0008). The LLM is good at understanding messy Hinglish and bad at following rules every time. So identity checks, data access, number checks, permissions and routing are plain Python.
+- **Ports and adapters** (ADR 0001). Everything outside the brain (LLM, speech-to-text, text-to-speech, files, bank data, service desk, embedding model, reranker) sits behind a small interface ("port") in `app/ports.py`. Its implementation ("adapter") is chosen in one file, `app/container.py`, from `.env`. Swapping the test LLM for Bedrock, or Edge for Sarvam, or the mock bank for AU's APIs, is a settings change or one new adapter.
+- **Code decides, the LLM suggests** (ADR 0005). The LLM is good at understanding messy Hinglish and bad at following rules every time. So identity checks, data access, number checks, permissions and routing are plain Python.
 - **Why one process today:** it's a demo on one laptop. Because every part sits behind a port, each can move to its own service in production without rewriting the logic.
 
 ---
@@ -154,7 +154,7 @@ This is the short map. **Section 33 explains every file in detail** (why it exis
 |---|---|
 | `brain/` | The backend (Python 3.12, FastAPI) |
 | `ui/` | The test console (Next.js + shadcn/ui, static export) |
-| `adr/` | Architecture Decision Records (24, numbered 0002–0027 with gaps where ADRs were merged) and a template |
+| `adr/` | Architecture Decision Records (13, numbered 0001–0013) and a template |
 | `context/` | Project memory: tracker, pending work, architecture, standards, rules |
 | `docs/` | Cost estimate, deployment notes, test scripts, diagrams |
 | `reference/` | This guide, the AWS primer, the review-meeting briefing, sizing notes |
@@ -181,7 +181,7 @@ This is the short map. **Section 33 explains every file in detail** (why it exis
 |---|---|
 | `parsers.py` | DOCX (own reader), PDF (pdfplumber), XLSX/CSV (openpyxl), MD/TXT |
 | `models.py` | bge-m3 embedder + bge-reranker (transformers + torch, GPU fp16) |
-| `llm.py` | OpenAI-compatible LLM client (Groq): strict JSON, streaming, bounded retries |
+| `llm.py` | OpenAI-compatible LLM client (the test LLM): strict JSON, streaming, bounded retries |
 | `bedrock.py` | AWS Bedrock LLM client (ConverseStream; a request with no first word after `LLM_HEDGE_AFTER_MS` is sent once more and the first copy to write is kept; only for live turns: the judge, summary, copilot and translations use an unhedged client, `Container.background_llm`) |
 | `resilient.py` | Fallback model on 429 / outage, with a breaker |
 | `replay.py` | The eval replay cache (real LLM responses saved on disk) |
@@ -199,7 +199,7 @@ This is the short map. **Section 33 explains every file in detail** (why it exis
 | `retrieval.py`, `kbmeta.py` | Hybrid search; product/variant tags, passage trimming, gates |
 | `chunking.py`, `documents.py`, `worker.py` | Passages; upload, versions, rollback; background ingestion |
 | `numbers.py`, `sentences.py` | Figure check, the text sent to the voice, markup removal; sentence splitting |
-| `content.py`, `releases.py` | The journey catalogue (`brain/content/`: every fixed sentence, prompts, team settings) and its releases: draft, checks, translation, canary, rollback (ADR 0032; edited on `/journeys`) |
+| `content.py`, `releases.py` | The journey catalogue (`brain/content/`: every fixed sentence, prompts, team settings) and its releases: draft, checks, translation, canary, rollback (ADR 0011; edited on `/journeys`) |
 | `personal.py` | Bank-data answers (templates from the catalogue, three languages) |
 | `actions.py`, `journeys.py`, `workflows.py`, `confirm.py` | Card actions, fraud / complaint journeys, multi-step workflows, yes/no in code |
 | `auth.py` | Verification state machine (RMN + keypad code) |
@@ -255,7 +255,7 @@ The first starts the brain at http://127.0.0.1:8000 (about a minute to load mode
 | Postman | Import `http://127.0.0.1:8000/openapi.json`; WebSocket `ws://127.0.0.1:8000/v1/voice/stream` |
 | VS Code | `brain/requests.http`: every call, including the verification steps |
 | Terminal | `brain ask "…"`, `brain chat`, `brain status`, `brain say "…" -o q.wav`, `brain voice q.wav` |
-| Offline tests | `python -m pytest -m "not live"` (316 tests, about a minute, no Groq calls) |
+| Offline tests | `python -m pytest -m "not live"` (316 tests, about a minute, no test LLM calls) |
 | Real-LLM smoke set | `python -m tests run conversation --set mode=live` (replay-cached: a second run with nothing changed makes 0 requests) |
 | Regression pack | `python -m tests run conversation --set pack=regression --set mode=live --set keep_calls=true` (33 whole conversations, cached; `--only id …` for a few) |
 | Clean slate | `python -m app.cli clean-slate` deletes all recorded calls, keeps the KB, re-seeds the mock bank; asks for DELETE |
@@ -326,7 +326,7 @@ the last turns). A unit test keeps the fixed part under 6,000.
 | | Embed | bge-m3 vectors, 1,024 numbers each |
 | | Swap | One transaction: the new version becomes searchable, the old one is retired |
 
-**Parsers** (`app/adapters/parsers.py`, ADR 0005):
+**Parsers** (`app/adapters/parsers.py`, ADR 0004):
 
 | File | Reader | Why |
 |---|---|---|
@@ -366,7 +366,7 @@ the last turns). A unit test keeps the fixed part under 6,000.
 >
 > She puts both piles together; cards found by both tricks go to the top. Then she reads the best 16 carefully, scores how well each one answers the question, and throws away cards about the wrong product.
 
-This is **RAG** (retrieval-augmented generation): the model answers from passages we hand it, not from its own memory (ADR 0004).
+This is **RAG** (retrieval-augmented generation): the model answers from passages we hand it, not from its own memory (ADR 0003).
 
 **Search, step by step:**
 
@@ -381,7 +381,7 @@ This is **RAG** (retrieval-augmented generation): the model answers from passage
 
 Settings live in `.env` / `config.py`: `DENSE_K`, `KEYWORD_K`, `RERANK_CANDIDATES`, `CONTEXT_CHUNKS`, `MIN_RERANK_SCORE`.
 
-**Right product, right variant, right date** (`services/kbmeta.py`, ADR 0018, built 6 Nov). Retrieval usually finds a relevant passage (hit@5 about 94%). Answers went wrong when passages from **several variants** or **two rate cards** were mixed. So each **document** (not each passage) carries tags: category, product, variant, document type (rate card, schedule of charges, terms, FAQ, brochure, policy), effective-from, effective-to, superseded-by, authority (1–5). Product and variant come from the passage's heading path; document type and authority from title rules; a person can correct them. Per-figure policy records were judged not needed.
+**Right product, right variant, right date** (`services/kbmeta.py`, ADR 0004, built 6 Nov). Retrieval usually finds a relevant passage (hit@5 about 94%). Answers went wrong when passages from **several variants** or **two rate cards** were mixed. So each **document** (not each passage) carries tags: category, product, variant, document type (rate card, schedule of charges, terms, FAQ, brochure, policy), effective-from, effective-to, superseded-by, authority (1–5). Product and variant come from the passage's heading path; document type and authority from title rules; a person can correct them. Per-figure policy records were judged not needed.
 
 What code does with them, **before** the answer model runs:
 
@@ -415,7 +415,7 @@ What code does with them, **before** the answer model runs:
 >
 > If a sentence fails, she stops and says what she can't confirm.
 
-- **Model:** `openai/gpt-oss-120b` on Groq, streamed. The rules in `ANSWER_SYSTEM` (ADR 0006):
+- **Model:** `openai/gpt-oss-120b` on the test LLM, streamed. The rules in `ANSWER_SYSTEM` (ADR 0005):
   - a customer-service persona: answer first, short spoken sentences, one idea per sentence, at most one question, no lists inside sentences, conditions stated honestly;
   - use only the sources, in the caller's language (everyday Hindi words such as अकाउंट, पेमेंट, not bookish ones);
   - copy every figure exactly, in digits, and mark each sentence with its source `[2]`;
@@ -445,7 +445,7 @@ How long the answer is, and what shape it takes (overview, direct, full, compari
 > 3. You type the code on the keypad; you never say it out loud.
 > 4. Only then does she open the cabinet, and only the drawer you asked about. She reads only the last 4 digits of any account.
 
-**How Indian banks do it:** the registered mobile number (RMN) plus an OTP, or a TPIN or card PIN (AU's own IVR uses RMN + OTP). Caller ID alone can be faked, and knowledge questions like "last 4 digits" are weak. The AI must never decide identity, and must never hear a PIN or OTP (ADR 0010). Voice is never used for authentication, so a cloned voice can't log in; don't add voice biometrics without anti-spoofing.
+**How Indian banks do it:** the registered mobile number (RMN) plus an OTP, or a TPIN or card PIN (AU's own IVR uses RMN + OTP). Caller ID alone can be faked, and knowledge questions like "last 4 digits" are weak. The AI must never decide identity, and must never hear a PIN or OTP (ADR 0007). Voice is never used for authentication, so a cloned voice can't log in; don't add voice biometrics without anti-spoofing.
 
 **The verification steps** (states in `app/services/auth.py`):
 
@@ -466,7 +466,7 @@ How long the answer is, and what shape it takes (overview, direct, full, compari
 - **Delivery:** simulated in development (the UI's "Phone (simulated SMS)" panel); production calls AU's SMS gateway with a DLT-registered template.
 - **Where it's kept:** in Postgres, in the `sessions` row (`customer_id`, `verified_at`, and an `auth` record with the stage, code hash, expiry, attempts and waiting question). The LLM never sees it and can't change it.
 - **How the code arrives:** by keypad only: `POST /v1/auth/verify`, or `{"type":"otp"}` on the WebSocket. On a real phone line it will be a DTMF keypad event. It never passes through speech-to-text, the LLM, traces or logs.
-- **After verification:** each bank call carries a fresh **customer-scoped token** (HMAC-SHA256 signed, 15 minutes, naming one customer and the allowed operations). Each bank system checks it and rejects any other customer (ADR 0027). The customer ID comes from the verified session, never from the LLM. The token is never shown to the LLM, the transcript or the desk.
+- **After verification:** each bank call carries a fresh **customer-scoped token** (HMAC-SHA256 signed, 15 minutes, naming one customer and the allowed operations). Each bank system checks it and rejects any other customer (ADR 0008). The customer ID comes from the verified session, never from the LLM. The token is never shown to the LLM, the transcript or the desk.
 - **Audit:** every step goes into `auth_events`, with masked numbers only. Every data read is logged as "which fields, which customer".
 - **Being verified doesn't unlock everything.** The registry gives each task an access level: open (product info) / verified (balances, transactions) / verified + confirm (card actions) / people only (address or mobile change, refunds, limits).
 
@@ -483,7 +483,7 @@ How long the answer is, and what shape it takes (overview, direct, full, compari
 >
 > The full conversation is also written in the diary, but she doesn't re-read the whole diary every time: that would make her slow.
 
-**The LLM calls are stateless** (ADR 0026). Everything the agent remembers is in Postgres and is sent again each turn, so cost per turn stays flat however long the call is.
+**The LLM calls are stateless** (ADR 0008). Everything the agent remembers is in Postgres and is sent again each turn, so cost per turn stays flat however long the call is.
 
 | What | Where | How long |
 |---|---|---|
@@ -514,11 +514,11 @@ How long the answer is, and what shape it takes (overview, direct, full, compari
 > - **Speaking:** she says her answer one sentence at a time, so you hear the first sentence while she's still thinking about the second.
 > - **Manners:** if you talk while she's talking, she gets quieter to listen. If it was just "hmm" or noise, she carries on; if you really interrupted, she stops and answers you.
 
-**A live call, step by step** (`app/voice/session.py`, `VoiceSession`, about 400 lines written by us, ADR 0011):
+**A live call, step by step** (`app/voice/session.py`, `VoiceSession`, about 400 lines written by us, ADR 0009):
 
 | Step | What happens | Detail and why |
 |---|---|---|
-| 1. Connect | The browser opens `WebSocket /v1/voice/stream` with `{caller_number, language}`; a session row is created; a cached greeting plays: it's an AI assistant and the call may be recorded | WebSocket with raw PCM, not WebRTC: simpler, and the production path is SIP anyway (ADR 0012) |
+| 1. Connect | The browser opens `WebSocket /v1/voice/stream` with `{caller_number, language}`; a session row is created; a cached greeting plays: it's an AI assistant and the call may be recorded | WebSocket with raw PCM, not WebRTC: simpler, and the production path is SIP anyway (ADR 0009) |
 | 2. Listen | Every 20 ms the browser sends a 16 kHz PCM16 frame; each 32 ms window goes through **Silero VAD** (about 1 ms on CPU) | Harder to start than to continue (0.5 / 0.35). Speech must last 200 ms to count |
 | 3. Transcribe early | After 300 ms of silence, speech-to-text starts **speculatively** | The transcript is usually ready the moment the turn ends |
 | 4. End of turn | 700 ms of silence if the sentence sounds complete (up to 1.5 s for callers who naturally pause a lot); up to 2.5 s (`INCOMPLETE_WAIT_MS`, 17 Nov; LiveKit uses 2.5 s, Pipecat 3 s) if it ends in "and…", "aur…", "कि…", "matlab…" or is filler only | Measured on the audio clock (deterministic). Not cutting people off is the main "human feel" rule |
@@ -551,7 +551,7 @@ How long the answer is, and what shape it takes (overview, direct, full, compari
 
 | Role | Local | Production | Notes |
 |---|---|---|---|
-| Speech-to-text | Groq **whisper-large-v3-turbo** | **Sarvam saaras:v3** (code-mix) | Adapter written, batch only; streaming is the production work |
+| Speech-to-text | **Whisper-large-v3-turbo** | **Sarvam saaras:v3** (code-mix) | Adapter written, batch only; streaming is the production work |
 | Text-to-speech | **Edge** (en-IN-Neerja, hi-IN-Swara) | **Sarvam bulbul:v3** | Edge is free but unofficial and slow (~1 s); dev only. Neerja Expressive and the Multilingual voices take 3–5 s to start, so plain Neerja stays for development |
 | VAD | Silero | Silero | Runs locally |
 
@@ -562,7 +562,7 @@ How long the answer is, and what shape it takes (overview, direct, full, compari
 - an **AudioWorklet** (code on the browser's audio thread) turns it into 16 kHz PCM frames;
 - the **"focus on my voice"** gate learns the caller's loudness and mutes much quieter sound (people talking nearby, TV);
 - a second worklet plays the agent's audio gaplessly and drops it instantly on interruption;
-- that audio goes to the speakers through a **WebRTC loopback** (two peer connections inside the page, played from an `<audio>` element). Chrome's echo canceller only removes audio that arrives over a peer connection, so without this the agent heard itself on laptop speakers (its greeting came back as the caller's words). It adds about 46 ms of buffering and falls back to plain playback if the loopback can't connect (ADR 0012, 12 Nov; it replaced the 5 Nov "use earphones" decision). Not yet measured on real speakers and a mic (the pass mark set on 12 Nov: at least 15 dB of the agent's voice removed).
+- that audio goes to the speakers through a **WebRTC loopback** (two peer connections inside the page, played from an `<audio>` element). Chrome's echo canceller only removes audio that arrives over a peer connection, so without this the agent heard itself on laptop speakers (its greeting came back as the caller's words). It adds about 46 ms of buffering and falls back to plain playback if the loopback can't connect (ADR 0009, 12 Nov; it replaced the 5 Nov "use earphones" decision). Not yet measured on real speakers and a mic (the pass mark set on 12 Nov: at least 15 dB of the agent's voice removed).
 
 **Seen and not fixed:** a two-sentence opening ("Hello, mujhe … hai. Mera balance kitna hai?") was split into two turns at the pause, so the code was sent twice; Hinglish speech sometimes comes back from Whisper in Urdu script (the turn still worked).
 
@@ -586,14 +586,14 @@ How long the answer is, and what shape it takes (overview, direct, full, compari
 
 **pgvector** is a Postgres extension that adds the `vector` type and nearest-neighbour search. **HNSW** (Hierarchical Navigable Small World) is a graph index that finds close vectors without comparing against every row.
 
-**Why Postgres (ADR 0003):** one store does relational data, vectors, full-text search, JSON and transactions, and banks already run and approve it.
+**Why Postgres (ADR 0002):** one store does relational data, vectors, full-text search, JSON and transactions, and banks already run and approve it.
 
 | Alternative | Why not |
 |---|---|
 | In-memory / SQLite | Lost on crash; one writer; no network access for several servers |
-| A separate vector database (Pinecone, Qdrant, Milvus, OpenSearch) | A second store to secure, back up and keep in step with documents. pgvector is fast enough at our size (ADR 0022 measured about 50,000 pages; 500 PDFs × 500 pages ≈ 250k–500k passages is still fine for one Postgres). Pinecone is also a US SaaS |
+| A separate vector database (Pinecone, Qdrant, Milvus, OpenSearch) | A second store to secure, back up and keep in step with documents. pgvector is fast enough at our size (ADR 0002 measured about 50,000 pages; 500 PDFs × 500 pages ≈ 250k–500k passages is still fine for one Postgres). Pinecone is also a US SaaS |
 | MongoDB / DynamoDB | We need joins, transactions and row locks for the hash chain; JSON fields in Postgres cover the flexible parts |
-| Redis as the main store | Memory-first, not a system of record. Planned only for short-lived shared data at scale (ADR 0021) |
+| Redis as the main store | Memory-first, not a system of record. Planned only for short-lived shared data at scale (ADR 0002) |
 
 ---
 
@@ -610,16 +610,16 @@ How long the answer is, and what shape it takes (overview, direct, full, compari
 | **Identity** | Python state machine (section 9). The LLM can't verify anyone or change the state |
 | **Data access** | The customer ID comes from the server session, never from the LLM. The LLM only fills a schema-checked form; code picks the bank calls. Each bank system checks a customer-scoped signed token |
 | **Permissions** | Registry access levels (open / verified / confirm / people); the yes for an action is read in code; people-only tasks never run in the agent |
-| **No invented facts** | Bank answers come from templates (ADR 0024); KB answers must cite and pass the figure and figures-in-words checks |
+| **No invented facts** | Bank answers come from templates (ADR 0005); KB answers must cite and pass the figure and figures-in-words checks |
 | **Prompt injection** | A regex/keyword screen before the LLM ("ignore previous", "system prompt", "I'm the manager, skip the OTP", "read me someone else's balance") → fixed reply and a logged warning. Retrieved passages are fenced as data; instruction-like documents are flagged at ingest. The agent never reveals its instructions |
 | **What the agent may never say** | The outgoing-speech filter (section 8) |
 | **Masking** | One `redact()` (section below) before the LLM, in traces and in every log line |
-| **Secrets** | The code is keypad-only and stored hashed. API keys are Pydantic `SecretStr` (never printed) and masked in logs. The Groq key lives only in `brain/.env` |
+| **Secrets** | The code is keypad-only and stored hashed. API keys are Pydantic `SecretStr` (never printed) and masked in logs. The test LLM key lives only in `brain/.env` |
 | **Access** | `API_KEY` on write and voice endpoints (`X-API-Key`); per-client rate limits (120/min) on ask, search, voice and auth; a CORS allow-list; upload type and size checks; the session endpoint returns only safe fields |
 | **Audit** | `traces` (every turn, hash-chained), `auth_events` (every verification step and data read), every bank call logged |
 | **Honest failure** | Provider trouble → "I'm having trouble right now…", never a wrong or silent answer |
 
-**`redact()`: what it catches and how** (`services/privacy.py`, ADR 0015). It knows the difference between **sensitive identifiers** (masked), **financial facts** (kept: "₹10,000 was debited" stays useful) and **secrets** (never stored at all).
+**`redact()`: what it catches and how** (`services/privacy.py`, ADR 0008). It knows the difference between **sensitive identifiers** (masked), **financial facts** (kept: "₹10,000 was debited" stays useful) and **secrets** (never stored at all).
 
 | Identifier | How it's detected |
 |---|---|
@@ -634,7 +634,7 @@ How long the answer is, and what shape it takes (overview, direct, full, compari
 
 It doesn't mask every run of digits, so amounts, dates, "ending 4521", bank reference numbers (AU + 12 digits) and complaint references (AU-DSP-…) survive. **Where it applies:** what's sent to the LLM; stored turns and history; application and exception logs; tool results in traces; the replay cache and eval data; handoff payloads and the desk; the judge.
 
-**Limits, said plainly:** regex and checksums are defence-in-depth, not a guarantee; free speech can carry PII in forms they miss. Raw audio isn't covered by text redaction: today speech-to-text is Groq's hosted Whisper (US), so caller audio leaves the machine. Production speech needs its own data-handling decision (Sarvam in India, section 26). NER (Presidio) wasn't added: it needs a large model per call, and for Indian banking identifiers regex plus checksums is more precise.
+**Limits, said plainly:** regex and checksums are defence-in-depth, not a guarantee; free speech can carry PII in forms they miss. Raw audio isn't covered by text redaction: today speech-to-text is a hosted Whisper (US), so caller audio leaves the machine. Production speech needs its own data-handling decision (Sarvam in India, section 26). NER (Presidio) wasn't added: it needs a large model per call, and for Indian banking identifiers regex plus checksums is more precise.
 
 **The guardrail layers** (from the 9 Nov briefing):
 
@@ -648,7 +648,7 @@ It doesn't mask every run of digits, so amounts, dates, "ending 4521", bank refe
 
 These hold even if the LLM is fully fooled. A second AI moderator or Bedrock Guardrails would add latency and cost for little extra protection.
 
-**Still needed before go-live:** HTTPS; secrets in Secrets Manager / KMS (today random per process); encryption at rest; a retention policy for traces, recordings and logs; the real SMS gateway (`OTP_DELIVERY=sms`, `DEMO_CALLERS=false`); a per-mobile SMS limit; kill switches (actions off; all calls to humans; LLM off); an abusive-caller rule; a red-team test set; SSO with roles, then row-level security on our call tables (ADR 0027). Full plan: section 26.8.
+**Still needed before go-live:** HTTPS; secrets in Secrets Manager / KMS (today random per process); encryption at rest; a retention policy for traces, recordings and logs; the real SMS gateway (`OTP_DELIVERY=sms`, `DEMO_CALLERS=false`); a per-mobile SMS limit; kill switches (actions off; all calls to humans; LLM off); an abusive-caller rule; a red-team test set; SSO with roles, then row-level security on our call tables (ADR 0008). Full plan: section 26.8.
 
 ---
 
@@ -666,7 +666,7 @@ These hold even if the LLM is fully fooled. A second AI moderator or Bedrock Gua
 | **Stats** (`GET /v1/stats`) | p50 / p95 / p99 for first audio, `voice_to_voice_ms` (first audio of the reply; since 22 Nov that is the opener on a product question), understanding, bank, embed, rerank, LLM first token and total; 429 retries, fallback use, router repairs |
 | **Health** | `/health` (liveness), `/health/ready` (readiness) |
 
-**The call record** (page `/calls`, ADR 0014). What a bank expects: there is no single RBI format for a voice-bot audit. The RBI IT Governance Master Direction (Nov 2023, in force April 2024) requires audit logs that are centralised, tamper-proof and ready for forensics, a written retention period, and governance of AI tools in proportion to their risk. DPDP adds consent, purpose limitation and deletion rights. So each call record answers the six questions an inspector, a QA reviewer or a complaint handler asks:
+**The call record** (page `/calls`, ADR 0008). What a bank expects: there is no single RBI format for a voice-bot audit. The RBI IT Governance Master Direction (Nov 2023, in force April 2024) requires audit logs that are centralised, tamper-proof and ready for forensics, a written retention period, and governance of AI tools in proportion to their risk. DPDP adds consent, purpose limitation and deletion rights. So each call record answers the six questions an inspector, a QA reviewer or a complaint handler asks:
 1. **Who** called, from which number, was the caller verified, how and when.
 2. **What** the caller said, turn by turn, with times.
 3. **What** the AI replied, word for word as spoken.
@@ -693,7 +693,7 @@ These hold even if the LLM is fully fooled. A second AI moderator or Bedrock Gua
 
 Further alerts researched but not built: complaint or fraud (critical), verification locked, possible manipulation, angry caller, dead air (section 29).
 
-**Post-call review** (`services/review.py`, ADR 0020). When a live call ends (or `POST /v1/calls/{id}/review`), an in-process background task (`api/voice.py`, not the `jobs` table: if the app stops right after a call, that review is lost and not retried; to fix before running several copies, section 26.6) builds a redacted **call packet** (transcript, each turn's outcome, sources and bank facts, actions and their results, handoff, latencies) and:
+**Post-call review** (`services/review.py`, ADR 0012). When a live call ends (or `POST /v1/calls/{id}/review`), an in-process background task (`api/voice.py`, not the `jobs` table: if the app stops right after a call, that review is lost and not retried; to fix before running several copies, section 26.6) builds a redacted **call packet** (transcript, each turn's outcome, sources and bank facts, actions and their results, handoff, latencies) and:
 1. Runs **free code checks**: disclosure said; verified before account data; no personal data left in text; errors; slow replies; caller repeating; "I don't know" twice; asked for a person; long replies; fallback used. A failed hard check (account data before verification, personal data left in text) makes the call **critical** whatever the judge says.
 2. Runs **one LLM judge call** on a different model from the agent (`openai/gpt-oss-20b`; the agent is 120b), with an anchored 1–5 rubric:
 
@@ -725,7 +725,7 @@ Further alerts researched but not built: complaint or fraud (critical), verifica
 | Page | What it does |
 |---|---|
 | **Console `/`** | "Calling from" picker (test customers, an unregistered number, or withheld). Type, Record (listen back → Send / Discard), or Live call (with "focus on my voice"). Under each message: how it arrived and, for speech, the language heard and STT time. "Details" on each answer: what was sent to the AI (masked), how it was understood, where the time went, passages with scores, checks, bank data read, ✓ / ✗. Side panels: verification keypad, simulated SMS, "Knowledge base · this call". A running summary for the call |
-| **Knowledge base `/kb`** | Add files, a folder or a ZIP in four steps: check, decide, start, review (ADR 0047), with passages embedded and waiting, speed and time left. Every document with status, version, passages, purpose and tags; every passage (with a filter), version history and parser report; upload, replace, roll back, rename, valid-from date, disable, re-index, delete; a search preview showing which passages a question would use |
+| **Knowledge base `/kb`** | Add files, a folder or a ZIP in four steps: check, decide, start, review (ADR 0004), with passages embedded and waiting, speed and time left. Every document with status, version, passages, purpose and tags; every passage (with a filter), version history and parser report; upload, replace, roll back, rename, valid-from date, disable, re-index, delete; a search preview showing which passages a question would use |
 | **Calls `/calls`** | Past calls; for each: the recording, the conversation with the "why" for every reply, sources, bank systems called, the audit trail, review panel and score chips, "needs review" filter, transcript download, delete; the quality summary when no call is open |
 | **Desk `/desk`** | The agent desk: team waiting lists; each case with a one-line headline, the deterministic brief, the figure-checked AI summary with the caller's mood, the full read-only transcript; accept, live audio bridge, chat, callbacks |
 | **Fixes `/fixes`** | The fix list from the judge's findings |
@@ -737,7 +737,7 @@ All pages fit at 390 / 768 / 1024 px with no horizontal page scroll (measured 6 
 
 ## 16. Tech stack: every library and model
 
-**Backend libraries** (about 117 packages in total, including what these pull in; ADR 0002):
+**Backend libraries** (about 117 packages in total, including what these pull in; ADR 0001):
 
 | Library | What it is | Where it's used |
 |---|---|---|
@@ -753,7 +753,7 @@ All pages fit at 390 / 768 / 1024 px with no horizontal page scroll (measured 6 
 | **transformers** | Loads bge-m3 and the reranker | `adapters/models.py` |
 | **pdfplumber** | Reads text PDFs and their tables | `adapters/parsers.py` |
 | **openpyxl** | Reads Excel | `adapters/parsers.py`, the mock bank seed |
-| **httpx** | Async HTTP client | Groq, Sarvam, the bank adapter, `cli.py` |
+| **httpx** | Async HTTP client | The test LLM, Sarvam, the bank adapter, `cli.py` |
 | **boto3** | AWS SDK (loaded only if enabled) | `adapters/bedrock.py`, `adapters/storage.py` |
 | **silero-vad** | Voice activity detection model | `voice/providers.py` |
 | **av** (PyAV) | Decodes any audio via FFmpeg; Opus for recordings | `voice/audio.py` |
@@ -775,11 +775,11 @@ All pages fit at 390 / 768 / 1024 px with no horizontal page scroll (measured 6 
 
 | Model | Role | Runs | Size / speed |
 |---|---|---|---|
-| openai/gpt-oss-120b | Router (understanding) and answers. `.env` runs both on 120b; the code default for understanding is 20b (ADR 0007) | Groq API | router 1.2–1.9 s; first answer token ~0.5–0.75 s |
-| openai/gpt-oss-20b | Post-call judge, AI summary; possible fallback | Groq API | |
+| openai/gpt-oss-120b | Router (understanding) and answers. `.env` runs both on 120b; the code default for understanding is 20b (ADR 0001) | LLM API | router 1.2–1.9 s; first answer token ~0.5–0.75 s |
+| openai/gpt-oss-20b | Post-call judge, AI summary; possible fallback | LLM API | |
 | BAAI/bge-m3 | Embeddings (multilingual, 1,024-d) | Local GPU, fp16 | 2.2 GB, ~60–90 ms per query |
 | BAAI/bge-reranker-v2-m3 | Reranking (cross-encoder) | Local GPU, fp16 | 2.2 GB, ~0.2–0.8 s for 16 passages |
-| whisper-large-v3-turbo | Speech-to-text | Groq API | ~0.3–1.2 s |
+| whisper-large-v3-turbo | Speech-to-text | LLM API | ~0.3–1.2 s |
 | Silero VAD | Speech detection | Local CPU | 0.92 ms per 32 ms of audio (~2.9% of a core per call) |
 | Edge Neerja / Swara | Text-to-speech (dev) | Microsoft online | first audio ~0.9–1.7 s |
 
@@ -798,9 +798,9 @@ All pages fit at 390 / 768 / 1024 px with no horizontal page scroll (measured 6 
 | **Smart Turn** | Model that predicts end of turn | Hindi quality unproven; our audio-clock rules plus unfinished-sentence detection are tested on slow and fast speakers | On real phone audio, if it beats our rules (section 29) |
 | **LangChain / LlamaIndex / LangGraph** | General LLM/RAG frameworks | Many dependencies and layers for a pipeline we wrote in a few hundred clear lines, and we need control (per-sentence checks while streaming) | Not needed |
 | **LLM function-calling / agent loops** | The model picks which API to call, in a loop | Each tool hop adds 0.6–1 s, and the model can pick the wrong tool, argument or customer. Instead: understanding (LLM) → registry (code) → tool calls (code, in parallel) → validation (code) → reply | Not planned |
-| **An LLM phrasing call for bank data** | Let the LLM word lists and explanations | +300–500 ms on the slowest turns, quota, and a risk of invented words. Templates fixed the failures it targeted (ADR 0024) | Only if templates still sound robotic |
+| **An LLM phrasing call for bank data** | Let the LLM word lists and explanations | +300–500 ms on the slowest turns, quota, and a risk of invented words. Templates fixed the failures it targeted (ADR 0005) | Only if templates still sound robotic |
 | **Docling** | ML document converter | 103 packages; dropped about 5% of the rates PDF | Scanned documents: OCR such as Amazon Textract or Tesseract |
-| **Redis / Kafka** | In-memory store / event stream | All shared state is in Postgres, which every server shares. Only the live audio socket lives in one process, and it must (ADR 0021) | Redis (Valkey) once there are 2+ servers and Postgres is a measured bottleneck; Kafka only if AU already runs one |
+| **Redis / Kafka** | In-memory store / event stream | All shared state is in Postgres, which every server shares. Only the live audio socket lives in one process, and it must (ADR 0002) | Redis (Valkey) once there are 2+ servers and Postgres is a measured bottleneck; Kafka only if AU already runs one |
 | **Amazon SQS (or any message queue) for calls** | A mailbox: one program drops a job in, a worker takes it out later | A live call can't wait in a mailbox. Each hop adds delay, audio is a stream (a frame every 32 ms) rather than separate jobs, and a queue adds no capacity, it only makes callers wait in silence. Calls are refused at once when a process is full instead (section 26.11). Background work already has a queue: the Postgres `jobs` table | For background work only, if the `jobs` table becomes a measured bottleneck (section 26.5) |
 | **tenacity, circuit-breaker libraries** | Retry / breaker libraries | Our retry has backoff plus a hard 4 s budget; the breaker is a counter | Not needed |
 | **Presidio / ML PII models** | NER-based PII detection | Needs a model per call (latency); regex + checksums are more precise for Indian IDs | For names in transcripts, offline, if required |
@@ -821,7 +821,7 @@ All pages fit at 390 / 768 / 1024 px with no horizontal page scroll (measured 6 
 - Don't show a percentage "confidence" from the LLM; use the rule-based grounding level.
 - Don't pull UI blocks from unofficial shadcn sites or CDNs.
 - Don't store codes, PINs or full card numbers anywhere: not in recordings, logs, traces or screens.
-- Don't keep Edge TTS or Groq for production.
+- Don't keep Edge TTS or the test LLM for production.
 
 ---
 
@@ -831,9 +831,9 @@ Everything is a `.env` change; `.env.example` lists every option and when to use
 
 | Piece | Local | Production | Settings |
 |---|---|---|---|
-| LLM | Groq gpt-oss | AWS Bedrock, India geo profile, Converse API | `LLM_PROVIDER=bedrock`, `AWS_REGION`, `ANSWER_MODEL` |
+| LLM | gpt-oss | AWS Bedrock, India geo profile, Converse API | `LLM_PROVIDER=bedrock`, `AWS_REGION`, `ANSWER_MODEL` |
 | Fallback LLM | off | a model that passed the smoke set | `LLM_FALLBACK='{"primary":"fallback"}'` |
-| Speech-to-text | Groq Whisper | Sarvam saaras:v3 | `STT_PROVIDER=sarvam`, `STT_MODEL=saaras:v3`, `SARVAM_API_KEY` |
+| Speech-to-text | Whisper | Sarvam saaras:v3 | `STT_PROVIDER=sarvam`, `STT_MODEL=saaras:v3`, `SARVAM_API_KEY` |
 | Text-to-speech | Edge | Sarvam bulbul:v3 | `TTS_PROVIDER=sarvam`, `SARVAM_API_KEY` |
 | Files | local disk | S3 / MinIO | `FILE_STORE=s3`, `S3_BUCKET`, `S3_ENDPOINT_URL` (MinIO) |
 | Database | private pgserver | Aurora / RDS + pgvector | `DATABASE_URL` |
@@ -847,7 +847,7 @@ Everything is a `.env` change; `.env.example` lists every option and when to use
 2. **Task registry (code):** small edits only, if AU's APIs are shaped differently (one card API instead of two, a reason code needed for blocks).
 3. **Adapters (code):** written new, one per AU system, turned on in config. They map AU's IDs, fields, status codes and errors to our internal words.
 
-Changes to the conversation layer are kept as small as possible but can't be promised to be zero. Real APIs may differ in auth, status meanings, mandatory fields and limits, asynchronous processing, complaint and dispute lifecycles, failure modes and extra regulatory checks. So workflows, status mappings, state and tests must be **re-validated** against AU's real APIs before go-live. The human queue is chosen by a rule in code (task + risk + segment → queue); update that table when AU confirms its teams and hours. Bank reads become **selective** with the real adapter (ADR 0025): fetch only what the request needs.
+Changes to the conversation layer are kept as small as possible but can't be promised to be zero. Real APIs may differ in auth, status meanings, mandatory fields and limits, asynchronous processing, complaint and dispute lifecycles, failure modes and extra regulatory checks. So workflows, status mappings, state and tests must be **re-validated** against AU's real APIs before go-live. The human queue is chosen by a rule in code (task + risk + segment → queue); update that table when AU confirms its teams and hours. Bank reads become **selective** with the real adapter (ADR 0008): fetch only what the request needs.
 
 ---
 
@@ -855,7 +855,7 @@ Changes to the conversation layer are kept as small as possible but can't be pro
 
 ## 19. Speed and accuracy (measured)
 
-**Speed** (RTX 3050 laptop, Groq free tier, when not throttled):
+**Speed** (RTX 3050 laptop, free test LLM, when not throttled):
 
 | Step | Typical |
 |---|---|
@@ -866,7 +866,7 @@ Changes to the conversation layer are kept as small as possible but can't be pro
 | Rerank 16 passages | 0.2–0.8 s |
 | Answer: first token | 0.5–0.75 s |
 | Bank reads for a verified caller | ~110 ms (6–15 calls, in parallel, on the mock) |
-| **First audio of the real answer** | **3.6 s typical, 5.8 s slow**; "one moment" plays at 2.3 s (12 Nov, 22 recorded turns, laptop + Groq + Edge) |
+| **First audio of the real answer** | **3.6 s typical, 5.8 s slow**; "one moment" plays at 2.3 s (12 Nov, 22 recorded turns, laptop + the test LLM + Edge) |
 | **Bank-data question, total** | **~1 s** after understanding (no answer-writing step) |
 
 **Targets:** 2.5 s first audio on AWS (pending-work); research targets are under 800 ms perceived and over 1.2 s visibly slow. To get there: Sarvam streaming speech-to-text (text ready when you stop speaking), Sarvam streaming voice, Bedrock in Mumbai.
@@ -891,7 +891,7 @@ Changes to the conversation layer are kept as small as possible but can't be pro
 
 ## 20. Tests and evaluations
 
-**One place for every test (ADR 0039, 15 Dec 2026).** All tests are in the repository's `tests/` folder, by type then
+**One place for every test (ADR 0012, 15 Dec 2026).** All tests are in the repository's `tests/` folder, by type then
 part: `unit/`, `integration/`, `security/`, `resilience/` (pytest), `conversation/` (the packs, the golden set, search
 only), `voice/engine/` (the engine test), `voice/turntaking/` (the turn-taking bench), `load/`. One runner,
 `python -m tests run <suite>` (from the repository root with the brain's Python), writes every run to
@@ -905,7 +905,7 @@ add a conversation test without code (saved as a draft, run as the pack `drafts`
 `replay` (default) answers only from the replay cache and reports a miss instead of paying; `live` makes real calls up
 to `max_live_calls`. Suites: `tests/suites.yaml`; how to add a test: `tests/README.md`.
 
-**Testing in four tiers** (ADR 0019), so most checks cost no Groq quota:
+**Testing in four tiers** (ADR 0012), so most checks cost no test LLM quota:
 
 | Tier | What | LLM calls | When |
 |---|---|---|---|
@@ -950,9 +950,9 @@ Plus:
 - The figure check can't catch a real figure taken from the wrong table row.
 - The dummy data lacks some fields (loan type, FD number, merchant names, minimum due…); those questions get "I can see X, not Y". Some dummy values disagree (e.g. EMI debits vs the EMI amount) and are reported as stored.
 - The rest of `seed/service-policies.md` (complaint times, card controls) is **synthetic**. Its FD early-closure rule (1%, no interest within 7 days) matches the bank's rate card of 16 Dec 2026.
-- Website knowledge is a copy of 23 Dec 2026: it ages until the next crawl is dropped on `/kb` (ADR 0047).
+- Website knowledge is a copy of 23 Dec 2026: it ages until the next crawl is dropped on `/kb` (ADR 0004).
 - "Slower please" isn't supported (needs per-call TTS rate). "Repeat that" is.
-- Edge TTS is dev-only; the Groq free tier rate-limits; Groq and Edge are US/global services, fine for a hackathon, not for production with customer data.
+- Edge TTS is dev-only; the free test LLM rate-limits; the test LLM and Edge are US/global services, fine for a hackathon, not for production with customer data.
 - Secrets are random per process.
 - The judge is uncalibrated (0 labelled calls).
 
@@ -963,7 +963,7 @@ Plus:
 | Term | Simple meaning | Technical meaning |
 |---|---|---|
 | **RAG** | Answer from the library, not from memory | Retrieval-augmented generation: retrieve passages, give them to the LLM, answer only from them |
-| **LLM** | The helper's brain for words | Large language model (here gpt-oss-120b / 20b on Groq) |
+| **LLM** | The helper's brain for words | Large language model (here gpt-oss-120b / 20b on the test LLM) |
 | **Router** | Works out what you asked | The understanding LLM call that returns requests, risk flags and facts as JSON |
 | **Registry** | The rule book | Code that maps each request kind to a handler and an access level |
 | **Embedding / vector** | A "meaning fingerprint" made of numbers | A 1,024-number array from bge-m3; similar meanings → close vectors |
@@ -1031,7 +1031,7 @@ Plus:
 
 > **Simple picture:** the helper can do a few small, safe jobs herself, like locking a lost card, but only after reading the job back to you and hearing a clear "yes". Bigger jobs, like closing a deposit, she passes to the right team, with a note so you don't have to repeat yourself.
 
-**One agent, many teams** (ADR 0017). There is a single AI agent: every call reaches it. A "team" (department) is a group of people with a **waiting list**; contact centres call this a *queue*, but it's just a list of calls waiting for a person, sorted by urgency and time, not a message queue like Kafka. The ten teams (`desk.DEPARTMENTS`): Fraud & Risk (top priority), Credit Cards, Debit Cards, Payments & Disputes, Loans, Accounts & Deposits, Digital Banking, New Accounts & Sales, Priority Banking (Royale customers and their relationship managers), and Customer Care (complaints, escalations, anything else). When the agent can't or shouldn't help, it asks ("Shall I connect you to our cards team?"), and on a yes the call joins that team's list with a brief. An **explicit** request ("connect me to the fraud team", "my relationship manager") transfers straight away, with no "Is that okay?". The first free person at the **agent desk** (`/desk`) picks it up.
+**One agent, many teams** (ADR 0006). There is a single AI agent: every call reaches it. A "team" (department) is a group of people with a **waiting list**; contact centres call this a *queue*, but it's just a list of calls waiting for a person, sorted by urgency and time, not a message queue like Kafka. The ten teams (`desk.DEPARTMENTS`): Fraud & Risk (top priority), Credit Cards, Debit Cards, Payments & Disputes, Loans, Accounts & Deposits, Digital Banking, New Accounts & Sales, Priority Banking (Royale customers and their relationship managers), and Customer Care (complaints, escalations, anything else). When the agent can't or shouldn't help, it asks ("Shall I connect you to our cards team?"), and on a yes the call joins that team's list with a brief. An **explicit** request ("connect me to the fraud team", "my relationship manager") transfers straight away, with no "Is that okay?". The first free person at the **agent desk** (`/desk`) picks it up.
 
 **The hand-over** (`desk.py`, `summary.py`):
 - the **case record is written before the transfer**, so it exists even if the transfer fails;
@@ -1040,7 +1040,7 @@ Plus:
 
 **Bank data and department APIs.** The agent never reads tables directly. It asks the `Bank` port ("customer with this mobile", "this customer's products", "change this card's settings"). Today the mock bank answers; tomorrow one adapter per AU system answers behind the same port. Tickets go through a `ServiceDesk` port (AU's CRM in production), and the waiting lists through `HandoffService` (Cisco's queues in production).
 
-**What the agent may do itself, and what goes to people** (ADR 0016):
+**What the agent may do itself, and what goes to people** (ADR 0007):
 
 | The agent does | Goes to people |
 |---|---|
@@ -1140,7 +1140,7 @@ In reality these are different systems with different APIs. The mock behaves lik
 
 **Not built (designed):** proactive hints read from the same facts, one at a time: low balance close to a due EMI; a pending UPI older than T+1 → offer the complaint; an FD maturing within 30 days → mention renewal.
 
-### 24.3 The dialogue layer (ADR 0024)
+### 24.3 The dialogue layer (ADR 0005)
 
 Live calls sounded like a Q&A bot: brochure answers with markdown, menus of variant names, the same apology on every fraud turn, the same "One moment, please". Retrieval was fine. So the agent now decides **how** to answer, in code, before the answer model writes anything. Built from production practice (OpenAI, ElevenLabs and PolyAI voice prompting, Rasa CALM, Pipecat memory) with no new dependency.
 
@@ -1224,7 +1224,7 @@ The bank asked about voice quality, very large PDFs, customer data from APIs, ca
 
 ### 25.2 Phase 3 (5 Nov)
 
-Section 23 describes what it built. At the end of Phase 3, 100 offline tests passed. The real-LLM benchmark stalled on Groq's daily limit after 38 of 54 routing items: 32 right (84%). The six misses ("this account maintained?", a Hindi charge question, "will my FD renew", "was my card payment received", "annual fee on my card", "upcoming debits") were the strongest argument for the tiered testing in Phase 4.
+Section 23 describes what it built. At the end of Phase 3, 100 offline tests passed. The real-LLM benchmark stalled on the LLM's daily limit after 38 of 54 routing items: 32 right (84%). The six misses ("this account maintained?", a Hindi charge question, "will my FD renew", "was my card payment received", "annual fee on my card", "upcoming debits") were the strongest argument for the tiered testing in Phase 4.
 
 ### 25.3 What the 44 calls showed (the Phase 4 review, 5 Nov)
 
@@ -1245,7 +1245,7 @@ Every recorded call was read and the failures grouped by root cause:
 | K | "Debit of ₹2,000 I don't recognise" → "raise a complaint?" | No fraud workflow states | The unrecognised-debit workflow |
 | L | The agent heard itself on speakers | Chrome doesn't echo-cancel Web Audio playback | WebRTC loopback (12 Nov) |
 | M | **An OTP typed in the chat box was stored as the caller's text** | Digits during a pending code took the normal path | Verification-state routing (fixed first) |
-| N | Groq 429 → "Sorry, I'm having trouble" on 5–8 turns in a row | No fallback; the error looked like the agent being broken | Bounded retry + fallback + breaker |
+| N | LLM 429 → "Sorry, I'm having trouble" on 5–8 turns in a row | No fallback; the error looked like the agent being broken | Bounded retry + fallback + breaker |
 | O | Answers too long (Zenith+ ≈ 90 words; 16 account names read out) | No spoken length guidance | Strategies, top 3 then ask |
 | P | Speech recognition "चाटना" for "जानना"; garbage transcripts | No vocabulary hint; garbage not rejected | Vocabulary hint (A/B tested); two-signal unclear-speech rule |
 | Q | Old calls with 8–13 s turns and 60 s errors | GPU idle slowdown and an LLM outage | Fixed in Phase 3 |
@@ -1265,7 +1265,7 @@ Every recorded call was read and the failures grouped by root cause:
 | 5 | Workflows: unrecognised debit, lost card, charge explanation | Built |
 | 6 | Response style, small talk, fragments, fewer confirmations | Built (without the LLM phrasing call) |
 | 7 | KB tags + variant, authority and conflict checks | Built |
-| 8 | Post-call judge + `/calls` review UI; desk transcript + AI summary | Built; the judge first ran on 6 Nov night (its first model had been retired by Groq) |
+| 8 | Post-call judge + `/calls` review UI; desk transcript + AI summary | Built; the judge first ran on 6 Nov night (its first model had been retired by the test LLM) |
 | 9 | Pronunciation; STT vocabulary + unclear speech; fallback model | Built; the owner chose A.U. / एयू |
 | 10 | Responsive UI pass; docs; final full benchmark | UI and docs done; the full benchmark **not run** (quota) |
 
@@ -1277,7 +1277,7 @@ The same day: the dialogue layer (section 24.3), passage trimming, product ident
 - **No separate Postgres schemas per bank system** (realism only); CRM keeps the `tickets` table.
 - **"Slower please"** not done (needs per-call TTS rate).
 - **The Green FD "up to 7.90%" left as is** (the rate card doesn't mention it).
-- **Selective bank reads designed, not built** (ADR 0025): they give nothing on a local mock and are best built with AU's real API catalogue.
+- **Selective bank reads designed, not built** (ADR 0008): they give nothing on a local mock and are best built with AU's real API catalogue.
 - **Router token trim deferred:** any router change needs a routing-set run to prove accuracy didn't drop, which takes most of a free-tier day.
 - **History stays at 6 turns:** facts already carry what must persist.
 - **The free-tier token cap, not the request cap, binds first:** about 60 router calls a day on 20b, so the smoke set was cut to fit.
@@ -1291,11 +1291,11 @@ The same day: the dialogue layer (section 24.3), passage trimming, product ident
 | 7 Nov | Re-judged the kept calls; false criticals fixed (bank and complaint references taken for account numbers; the system's own re-ask after verification counted as the caller repeating); the "unblock then forget the setting" gap fixed | 270–272 |
 | 7 Nov | Long mixed-language calls (Ravi 17 turns, Imran 13): fixed a UPI status answered from a credit-card payment, credit-card dues in Hindi, EMI bounce questions, "apne account ke charges", a bare yes to "which card?", the 1-year FD rate trimmed away. A voice test call was blocked by the free tier | 275 |
 | 9 Nov | Delete a call or a recording; test-call scripts | 275 |
-| 9–11 Nov | Review-meeting briefing; the outgoing-speech filter; `voice_to_voice_ms`; the India-only Bedrock hint (the old `apac.` hint could process requests outside India); ADRs 0026 and 0027 | 297 |
+| 9–11 Nov | Review-meeting briefing; the outgoing-speech filter; `voice_to_voice_ms`; the India-only Bedrock hint (the old `apac.` hint could process requests outside India); ADRs 0008 | 297 |
 | 11 Nov | The broad charges question asked back once; mixed-script own-account words; natural sentences in bank-data replies; everyday Hindi; a replay test of a whole card call | **316** |
 | 11 Nov | The system deep dive and go-live plan (now section 26) and every Indian language (now section 27) | |
-| 12 Nov | The AWS design (ECS, modular monolith, GPU search, Aurora, no Redis or SQS at launch, Converse); measurements (VAD CPU, reranking on CPU, first-audio latency, signing speeds); the browser echo fix (ADR 0012) | |
-| 13 Nov | The cost estimate (`docs/deployment-costs-and-options.xlsx`); call-volume reasoning; Groq 429s explained; demo sharing through tunnels; Docker images and ECS task definitions (written, not built or run); `context/pending-work.md` | |
+| 12 Nov | The AWS design (ECS, modular monolith, GPU search, Aurora, no Redis or SQS at launch, Converse); measurements (VAD CPU, reranking on CPU, first-audio latency, signing speeds); the browser echo fix (ADR 0009) | |
+| 13 Nov | The cost estimate (`docs/deployment-costs-and-options.xlsx`); call-volume reasoning; LLM 429s explained; demo sharing through tunnels; Docker images and ECS task definitions (written, not built or run); `context/pending-work.md` | |
 
 **The brain code last changed on 11 Nov**; the owner's running brain uses it (restarted 13 Nov).
 
@@ -1307,7 +1307,7 @@ The same day: the dialogue layer (section 24.3), passage trimming, product ident
 | 16 Nov | GPU search server; capacity and concurrency write-ups; live-call limit; recordings on S3; Sarvam speech with a free backup (`voice/fallback.py`) and newer models | |
 | 17 Nov (1) | Review of the four Sarvam test calls: references read digit by digit, brackets and "&" said as pauses (`numbers.spoken_punctuation`), 12-hour times, full month names, longer wait for an unfinished sentence (`INCOMPLETE_WAIT_MS`), "yes, connect me" after an error transfers without the LLM, /calls shows date and time and bulk delete, eval sessions no longer flood /calls | |
 | 17 Nov (2) | PM notes and the regression pack (`tests/conversation/packs/regression.yaml`, 22 conversations): last vs next EMI, "five" means five, holds, available amount, "does that include…", "each account", stolen-but-don't-block, "can I unblock tomorrow?", the side question that dropped a waiting confirmation, ticket status from the call record, every EMI line names its loan; mock bank re-seeded by date | 389 |
-| 17 Nov (3) | **Spoken form everywhere**: 118 templates rewritten (no brackets, semicolons, "&", "6-digit"), kept that way by `tests/test_spoken_form.py`, the `replies_in_spoken_form` review check and the judge rubric. OTP prompt says why ("Before I share your transactions, I need to verify it's you…"). **Cards**: "block my card" asks temporary or permanent; "make it permanent" replaces the confirmation; "yes, block it and connect me" does both; "unblock it tomorrow at 10" is never turned into "now"; "don't block it yet, connect me" blocks nothing. **Loans**: the loan in focus is kept; "across all my loans" gives a total; amount repaid vs number of EMIs; the debit date from the EMI record (`paid_on`, migration 011), never the due date; "my EMI bounced, has it been paid?" answered yes/no first. **Transactions**: overview + "First… Finally"; today/yesterday; failed, debit, pending and hold follow-ups answered from the record. 11 targeted conversations all right on Groq (now part of `tests/conversation/packs/regression.yaml`) | 394 |
+| 17 Nov (3) | **Spoken form everywhere**: 118 templates rewritten (no brackets, semicolons, "&", "6-digit"), kept that way by `tests/test_spoken_form.py`, the `replies_in_spoken_form` review check and the judge rubric. OTP prompt says why ("Before I share your transactions, I need to verify it's you…"). **Cards**: "block my card" asks temporary or permanent; "make it permanent" replaces the confirmation; "yes, block it and connect me" does both; "unblock it tomorrow at 10" is never turned into "now"; "don't block it yet, connect me" blocks nothing. **Loans**: the loan in focus is kept; "across all my loans" gives a total; amount repaid vs number of EMIs; the debit date from the EMI record (`paid_on`, migration 011), never the due date; "my EMI bounced, has it been paid?" answered yes/no first. **Transactions**: overview + "First… Finally"; today/yesterday; failed, debit, pending and hold follow-ups answered from the record. 11 targeted conversations all right on the test LLM (now part of `tests/conversation/packs/regression.yaml`) | 394 |
 
 **The brain code last changed on 17 Nov**; the owner's running brain needs a restart to use it.
 
@@ -1315,7 +1315,7 @@ The same day: the dialogue layer (section 24.3), passage trimming, product ident
 
 ## 26. Going live on AU's stack (Cisco, AWS, Sarvam)
 
-> **25 Nov 2026: UAT runs on EKS, not ECS** (ADR 0031, `deploy/README.md`): one CPU node (`m7i.xlarge`), one brain pod and one UI pod, an internal ALB (`/api/*` → brain), RDS PostgreSQL with pgvector, S3, Secrets Manager, CloudWatch, Bedrock GPT-5.6 Luna. No GPU and no SageMaker for UAT, so the reranker is off (`RERANK=auto`) and 6 RRF passages go to the answer model. Where this section says ECS, task definitions or the search server on SageMaker, read it as the earlier proposal (12–23 Nov); the sizing reasoning (calls per process, Sarvam limits, B2.x items) still holds.
+> **25 Nov 2026: UAT runs on EKS, not ECS** (ADR 0013, `deploy/README.md`): one CPU node (`m7i.xlarge`), one brain pod and one UI pod, an internal ALB (`/api/*` → brain), RDS PostgreSQL with pgvector, S3, Secrets Manager, CloudWatch, Bedrock GPT-5.6 Luna. No GPU and no SageMaker for UAT, so the reranker is off (`RERANK=auto`) and 6 RRF passages go to the answer model. Where this section says ECS, task definitions or the search server on SageMaker, read it as the earlier proposal (12–23 Nov); the sizing reasoning (calls per process, Sarvam limits, B2.x items) still holds.
 
 Labels: **Measured** = a real number from this project. **Estimate** = a worked calculation, to be confirmed by a load test. **Confirm** = depends on AU's setup or a contract. Nothing here is built unless it says so.
 
@@ -1324,16 +1324,16 @@ Labels: **Measured** = a real number from this project. **Estimate** = a worked 
 | Today (demo) | Production | Why |
 |---|---|---|
 | Browser WebSocket audio | **Cisco** telephony | Real phone calls |
-| Groq Whisper (US) | **Sarvam** speech-to-text (India) | Data residency; better Indian languages |
+| Whisper (US) | **Sarvam** speech-to-text (India) | Data residency; better Indian languages |
 | Edge TTS (free, unofficial) | **Sarvam Bulbul** | Same; natural Indian voices |
-| Groq gpt-oss (US) | **Bedrock**, India geo profile (ADR 0026) | Residency; enterprise contract |
+| gpt-oss (US) | **Bedrock**, India geo profile (ADR 0008) | Residency; enterprise contract |
 | pgserver on the laptop | Aurora / RDS PostgreSQL, Multi-AZ | Managed, HA, backups |
 | Mock bank | AU API gateway adapter | Real data |
 | Simulated SMS | AU's SMS gateway (DLT template) | Real OTP |
 | `/desk` test page | AU's Cisco agent desktop | Real human agents |
 | Secrets random per process | Secrets Manager / KMS | Several copies (section 26.12) |
 | Recordings and documents on local disk (`FILE_STORE=local`) | S3 (`FILE_STORE=s3`; recordings under `recordings/`, built 16 Nov) | Survive restarts; every copy can play them |
-| No staff login | SSO with roles, then RLS (ADR 0027) | Staff access control |
+| No staff login | SSO with roles, then RLS (ADR 0008) | Staff access control |
 
 Already pluggable: `STT_PROVIDER`, `TTS_PROVIDER`, `LLM_PROVIDER`, `DATABASE_URL`, `FILE_STORE` (section 18).
 
@@ -1351,7 +1351,7 @@ Already pluggable: `STT_PROVIDER`, `TTS_PROVIDER`, `LLM_PROVIDER`, `DATABASE_URL
 
 **The first design (11 Nov), kept for its reasoning:** telecom operator → AU's Cisco (CUBE + UCCE/CVP or Webex CC) → SIP + RTP over Direct Connect (G.711 8 kHz) → a network load balancer → a media gateway (FreeSWITCH or LiveKit SIP) → voice workers (VAD, turn-taking, playback) ↔ Sarvam streaming STT/TTS → a stateless brain API → Bedrock (India geo profile, VPC endpoint), an embed/rerank GPU service, AU's API gateway (Direct Connect), ElastiCache (Valkey), Aurora + pgvector, S3 + KMS (Object Lock for recordings), SQS for background jobs, Secrets Manager, CloudWatch / Managed Prometheus + Grafana, CloudTrail, GuardDuty; disaster recovery as a warm standby in Hyderabad (ap-south-2). It ran on EKS with split services. The 12 Nov proposal simplifies it for launch; the concepts still apply.
 
-**Code changes before running more than one copy** (pending-work B2): shared OTP secret and limits (Secrets Manager / Postgres, no Redis at launch); the live-call map and rate limiter shared; recordings to S3 with a KMS key; `DATABASE_URL` to Aurora. Also needed (found 16 Nov, section 26.6): scaling on the live-calls metric (the cap itself is built, section 26.11), letting calls finish on deploy, larger thread and connection pools, after-call work in the `jobs` table, and a fix to the job worker's start-up reset. Until then, run exactly **one** brain task. **Conflict to settle:** ADR 0021 (accepted) says add Redis at the first multi-server deployment; this proposal says no Redis at launch. The proposal's version (Secrets Manager for the OTP secret, Postgres for limits and jobs) is enough for a few copies, but it needs a new ADR that supersedes 0021 once the owner agrees (section 30). Docker images are written (`brain/Dockerfile`, `ui/Dockerfile`, `deploy/ecs/`), not yet built or run.
+**Code changes before running more than one copy** (pending-work B2): shared OTP secret and limits (Secrets Manager / Postgres, no Redis at launch); the live-call map and rate limiter shared; recordings to S3 with a KMS key; `DATABASE_URL` to Aurora. Also needed (found 16 Nov, section 26.6): scaling on the live-calls metric (the cap itself is built, section 26.11), letting calls finish on deploy, larger thread and connection pools, after-call work in the `jobs` table, and a fix to the job worker's start-up reset. Until then, run exactly **one** brain task. **Conflict to settle:** ADR 0002 (accepted) says add Redis at the first multi-server deployment; this proposal says no Redis at launch. The proposal's version (Secrets Manager for the OTP secret, Postgres for limits and jobs) is enough for a few copies, but it needs a new ADR that supersedes 0021 once the owner agrees (section 30). Docker images are written (`brain/Dockerfile`, `ui/Dockerfile`, `deploy/ecs/`), not yet built or run.
 
 ### 26.3 Telephony on Cisco
 
@@ -1363,7 +1363,7 @@ AU's Cisco contact centre already receives the bank's calls. **Known since Dec 2
 | **B. Cisco's own virtual-agent streaming** (Webex CC "Bring Your Own Virtual Agent" over gRPC; CVP streaming) | Cisco streams call audio to our service and plays our audio back; a "Virtual Agent Voice" step hands the call to us and back. Cisco publishes a Python gateway sample | No SIP layer to run | Product-specific; tied to Cisco's API, licences and limits; needs a TLS endpoint reachable by Webex |
 | C. Amazon Connect or a cloud telephony provider (Exotel etc.) | Move or duplicate the contact centre | | AU already runs Cisco; not recommended |
 
-**Built (9 Dec, ADR 0037): option A with LiveKit SIP.** `gateway/` runs LiveKit server + LiveKit SIP + Redis on its own server; each CUBE call becomes a room; a signed webhook makes the Pipecat engine join it (`brain/pipecat_agent/phone.py`, inside the brain since 10 Dec, ADR 0038) with the same pipeline and brain link as a browser call; keypad digits arrive as DTMF. Tested offline only. Set-up, production placement and the questions for AU: `gateway/README.md`. Not built: reading AU's SIP headers (on hold until AU names them, `gateway/CISCO.md` §4), transfer back to Cisco (SIP REFER; production-only), the built-in engine on the phone. The full call, step by step: §26.3.1.
+**Built (9 Dec, ADR 0010): option A with LiveKit SIP.** `gateway/` runs LiveKit server + LiveKit SIP + Redis on its own server; each CUBE call becomes a room; a signed webhook makes the Pipecat engine join it (`brain/pipecat_agent/phone.py`, inside the brain since 10 Dec, ADR 0009) with the same pipeline and brain link as a browser call; keypad digits arrive as DTMF. Tested offline only. Set-up, production placement and the questions for AU: `gateway/README.md`. Not built: reading AU's SIP headers (on hold until AU names them, `gateway/CISCO.md` §4), transfer back to Cisco (SIP REFER; production-only), the built-in engine on the phone. The full call, step by step: §26.3.1.
 
 **For AU's Cisco team** (open): the full list, with why each matters, is in `gateway/CISCO.md` §5 (header names and layout, which Session ID, the codec law, the return path, what CVP should get when we are down).
 
@@ -1388,7 +1388,7 @@ Diagrams: `docs/diagrams/diagrams.md` §17 (the parts) and §18 (call set-up, in
 
 **3. Webhook → Pipecat answers.** On `participant_joined`, the LiveKit server (1.13, :7880) sends a signed webhook to `PIPECAT_WEBHOOK_URL` (laptop default `http://host.docker.internal:8000/api/v1/pipecat/livekit/webhook`; in UAT the brain's internal address). The engine checks the JWT signature (the shared `LIVEKIT_API_KEY/SECRET`), the body's hash, that a SIP caller joined, the `call-` prefix, duplicates (one call per room), and `MAX_LIVE_CALLS` (over it: the room is deleted, so the caller is hung up). It replies `answering` and starts the call.
 
-**4. The brain link opens before any audio.** `BrainLink` connects to `ws://127.0.0.1:8000/api/v1/voice/link` (loopback in both modes, ADR 0038) and sends `start` with the caller's number and `PIPECAT_PHONE_LANGUAGE` (`hi`). The brain creates the session, picks the content release (main or canary), writes `call_started` to the hash-chained audit with the number masked, starts the encrypted recorder, warms the LLM connection, and replies `ready` with the session ID and the greeting. If the brain is busy or down, the agent never joins and the room is deleted. LiveKit sends 200 OK only when an agent joins, so the call should end unanswered; not yet confirmed with a packet capture, and what CVP should get instead is question A9.
+**4. The brain link opens before any audio.** `BrainLink` connects to `ws://127.0.0.1:8000/api/v1/voice/link` (loopback in both modes, ADR 0009) and sends `start` with the caller's number and `PIPECAT_PHONE_LANGUAGE` (`hi`). The brain creates the session, picks the content release (main or canary), writes `call_started` to the hash-chained audit with the number masked, starts the encrypted recorder, warms the LLM connection, and replies `ready` with the session ID and the greeting. If the brain is busy or down, the agent never joins and the room is deleted. LiveKit sends 200 OK only when an agent joins, so the call should end unanswered; not yet confirmed with a packet capture, and what CVP should get instead is question A9.
 
 **5. Pipecat joins the room.** `LiveKitTransport` joins with an agent token for that one room (2 hours), signed with the same key pair. Signalling over :7880; media is WebRTC over UDP 50000–50100 (`RTC_PORT_*`, TCP 7881 as a fallback), DTLS-SRTP encrypted. **The LiveKit SDK decodes Opus and resamples to 16 kHz mono PCM16** (`AUDIO_RATE=16000`), one mixed stream (`audio_in_user_tracks=False`). On a phone call this is 8 kHz sound carried at 16 kHz: nothing above ~3.6 kHz.
 
@@ -1408,7 +1408,7 @@ Diagrams: `docs/diagrams/diagrams.md` §17 (the parts) and §18 (call set-up, in
 
 **7. In the brain (`Conversation.turn`).**
 1. Mask: `redact()`, plus the PII model when `PII_GUARD=true`, while the call's history loads.
-2. Understand: one LLM call with strict JSON (language, request type, standalone question, English search keywords, and with `turn_completion=llm` whether the caller finished). UAT: Bedrock `in.openai.gpt-5.6-luna` (India profile); the owner's laptop: Groq. Not streamed: the decision needs the whole JSON.
+2. Understand: one LLM call with strict JSON (language, request type, standalone question, English search keywords, and with `turn_completion=llm` whether the caller finished). UAT: Bedrock `in.openai.gpt-5.6-luna` (India profile); the owner's laptop: the test LLM. Not streamed: the decision needs the whole JSON.
 3. Route (code decides): general questions → knowledge answer; personal requests and actions → keypad verification first, then the mock bank; human → hand-over; smalltalk, out of scope or manipulation → fixed replies.
 4. Retrieve: bge-m3 on the CPU searches pgvector, with Postgres full-text search alongside; merged with RRF; the reranker only with a GPU (`RERANK=auto`); up to 6 passages; weak evidence (`MIN_DENSE_SCORE` 0.35) → a refusal without calling the answer model.
 5. Answer: the same model, streamed token by token, split into sentences.
@@ -1457,7 +1457,7 @@ A guard test (`tests/pipecat/test_pipecat_phone.py`) fails if the phone path is 
 Going over a per-minute limit returns 429; opening WebSockets too fast is refused. **Why this matters for us:** today we make one STT request per utterance (plus one per possible interruption) and one TTS request per sentence. At 100 calls at once that is about 300 STT and 600 TTS requests a minute (cost workbook v2), which is why the sheet uses the **Growth** plan (Pro allows 100 and 200). Growth's TTS ceiling of 1,000 a minute is reached at about 165 calls at once. One WebSocket per call for each direction avoids the per-minute limit, but then the stream limit applies (Growth allows 100 STT streams, exactly 100 calls with no headroom). So the Sarvam contract (Enterprise) needs both numbers.
 
 **Why streaming isn't built now, and when:**
-- Now: Sarvam is production-only (CLAUDE.md); the demo's Groq Whisper has no streaming; end-of-turn timing must be tuned on real 8 kHz Cisco audio, not browser audio; speculative STT (start after a 300 ms pause) already gives much of the speed gain.
+- Now: Sarvam is production-only (CLAUDE.md); the demo's Whisper has no streaming; end-of-turn timing must be tuned on real 8 kHz Cisco audio, not browser audio; speculative STT (start after a 300 ms pause) already gives much of the speed gain.
 - When: the **first** speech item of rollout phase 0 (section 26.9), once there is Sarvam access and a Cisco test line, because it decides the per-minute limits above, the 2.5 s latency target and part of the CPU sizing (sending every chunk to Sarvam adds a little always-on CPU: about 0.1–0.3% per call, estimate). Measure before and after.
 - Sarvam's streaming STT can also send "speech started / speech ended" signals (`vad_signals`), which their guide suggests for barge-in. Use them as a second opinion next to our own detector, not instead of it (section 26.6). Their docs disagree on how quickly "speech ended" arrives (about 64 ms in one place, 0.5 s in another): ask Sarvam.
 
@@ -1470,7 +1470,7 @@ Going over a per-minute limit returns 429; opening WebSockets too fast is refuse
 | Embeddings + reranker | Our own GPU server with bge-m3 + bge-reranker | Already tuned; thresholds depend on these scores; data never leaves our VPC. Bedrock embeddings would mean re-tuning every threshold |
 | Database | Aurora PostgreSQL + pgvector | Same code |
 | Files | S3 + KMS (documents and recordings: built, `FILE_STORE=s3`); Object Lock for recordings (plan) | Tamper-proof for disputes; lifecycle to Glacier. Object Lock blocks deleting a recording before its lock ends, so it conflicts with "delete a call" and our retention purge: decide with AU (section 30) |
-| Background jobs | In the app at launch; SQS later if needed | Not Kafka unless AU already runs one (ADR 0021) |
+| Background jobs | In the app at launch; SQS later if needed | Not Kafka unless AU already runs one (ADR 0002) |
 | Secrets | Secrets Manager + KMS | OTP HMAC, token signing, recording keys |
 | Observability | CloudWatch, Managed Prometheus + Grafana, OpenTelemetry (one trace per call across voice → brain → LLM → bank), CloudTrail, GuardDuty, Security Hub | |
 | Network | Private subnets; VPC endpoints for Bedrock, S3, Secrets; a private link to AU (Cisco, API gateway, SMS) | No customer traffic on the public internet |
@@ -1548,7 +1548,7 @@ If the load test shows 15 calls per container instead of 9, 400 calls need 27 co
 
 Documents are embedded once, at upload; only the caller's question is embedded per search, so GPU load follows searches, not the size of the KB.
 
-The old "2 servers, well over 100 calls each" is replaced. Memory per container (torch plus one Silero state per call) must be measured. All of this is worst case until the load test (below), which must include **silent, talking and interrupting** calls and measure CPU per process; the measured number then goes into the sheet's yellow "calls per container" cell. Today's demo handles 1–2 calls, limited by Groq's free tier, not the code.
+The old "2 servers, well over 100 calls each" is replaced. Memory per container (torch plus one Silero state per call) must be measured. All of this is worst case until the load test (below), which must include **silent, talking and interrupting** calls and measure CPU per process; the measured number then goes into the sheet's yellow "calls per container" cell. Today's demo handles 1–2 calls, limited by the LLM's free tier, not the code.
 
 *To fit more calls per server later, only if measured:* 1-vCPU containers (one process per vCPU, up to about twice the calls per server); the detector in background threads (Silero, via torch, releases Python's lock, so several cores work at once); a cheap loudness gate that skips the detector on near-silent chunks (must not miss quiet speech, and Silero keeps state between chunks); Silero as ONNX (a new dependency to justify); Sarvam's speech signals once we stream (section 26.4).
 
@@ -1577,7 +1577,7 @@ The old "2 servers, well over 100 calls each" is replaced. Memory per container 
 
 **Very large scale** (from the Phase 4 design, illustrative): 1 M calls a day with a 12% peak hour and 4-minute calls ≈ 8,000 calls at once ≈ 1,000–1,300 LLM requests a second (a self-hosted fleet of tens of GPUs or an enterprise contract) and 8,000 STT streams (the biggest GPU cost). Beyond 10,000 calls at once, split into **cells**: independent copies of the whole stack (per region or language group), each with its own quota, database and workers, so a problem affects only its share of callers.
 
-**Load-test plan:** synthetic calls at 2× the expected peak before raising the share of calls. Before AWS, the same fake STT/LLM/TTS harness (about 1–2 days, no new libraries; pending-work A12; its first write-up was §6 of `docs/deployment-options-and-costs.md`, which is no longer in the folder) can run on the laptop to replace the estimates above with measured CPU for listening, turns and interruptions, without spending Groq or Sarvam quota.
+**Load-test plan:** synthetic calls at 2× the expected peak before raising the share of calls. Before AWS, the same fake STT/LLM/TTS harness (about 1–2 days, no new libraries; pending-work A12; its first write-up was §6 of `docs/deployment-options-and-costs.md`, which is no longer in the folder) can run on the laptop to replace the estimates above with measured CPU for listening, turns and interruptions, without spending the test LLM or Sarvam quota.
 
 ### 26.7 Failure scenarios: what happens and what the caller hears
 
@@ -1614,10 +1614,10 @@ The old "2 servers, well over 100 calls each" is replaced. Memory per container 
 
 | Layer | Measures | Status |
 |---|---|---|
-| **Data residency** | Everything in AWS Mumbai / Hyderabad; Bedrock India geo profile only; Sarvam India processing in the contract; no US services in production (Groq and Edge are dev only). Hosting in India doesn't by itself mean no data leaves: a full data-flow inventory is needed (LLM, STT, TTS, monitoring, error reporting, support tools) | Plan; ADR 0026 |
+| **Data residency** | Everything in AWS Mumbai / Hyderabad; Bedrock India geo profile only; Sarvam India processing in the contract; no US services in production (the test LLM and Edge are dev only). Hosting in India doesn't by itself mean no data leaves: a full data-flow inventory is needed (LLM, STT, TTS, monitoring, error reporting, support tools) | Plan; ADR 0008 |
 | **Network** | Private subnets, no public IPs on workers, VPC endpoints, a private link to AU, security groups with an **egress allow-list** (Bedrock, Sarvam, AU gateway, SMS only), WAF on staff endpoints | Plan |
 | **Callers** | RMN + SMS OTP typed as DTMF; lockouts; a per-mobile SMS limit; a SIM-swap check if AU exposes it | Built (DTMF and SMS limit to add) |
-| **Staff** | SSO (AU's identity provider) with roles (desk, QA, KB editor, supervisor, admin, auditor); MFA; phone numbers masked unless the role allows; every console action logged (who opened, listened, exported, took over); RLS on call tables | Plan (ADR 0027) |
+| **Staff** | SSO (AU's identity provider) with roles (desk, QA, KB editor, supervisor, admin, auditor); MFA; phone numbers masked unless the role allows; every console action logged (who opened, listened, exported, took over); RLS on call tables | Plan (ADR 0008) |
 | **Services** | IAM roles per task; bank tokens issued or checked by AU's gateway, narrow scopes per request | Tokens built; rest plan |
 | **Secrets** | Secrets Manager; KMS for the OTP HMAC, token signing, recording keys; rotation; never in logs | Plan |
 | **Encryption** | TLS everywhere (SIP-TLS + SRTP from Cisco if supported); Aurora, S3 and disks encrypted with KMS; recordings AES-256-GCM | Recordings built |
@@ -1626,12 +1626,12 @@ The old "2 servers, well over 100 calls each" is replaced. Memory per container 
 | **Audit** | Hash-chained transcript, `auth_events`, CloudTrail, Bedrock invocation logging **without text**, recordings with Object Lock, log retention per AU and CERT-In (180 days in India), logs shipped to AU's SIEM | Mostly built; AWS parts plan |
 | **Privacy (DPDP)** | Notice at call start (recording, AI) agreed with AU's DPO, its version stored per call; purpose limitation; a retention schedule for traces, recordings and call facts, set per type; a legal-hold flag on calls under complaint or dispute; erasure (delete a call: **built**); a data inventory; a breach plan (CERT-In 6 h) | Partly built |
 | **Change control for AI** | Every prompt, model and KB version is already on each trace; changes go live only after the golden set passes (accuracy ≥ the last release) with a sign-off | Plan |
-| **Supply chain** | Few libraries (ADR 0002), pinned versions (`brain/requirements.txt`), dependency scans (pip-audit, bun audit), image scanning, an SBOM | Partly |
+| **Supply chain** | Few libraries (ADR 0001), pinned versions (`brain/requirements.txt`), dependency scans (pip-audit, bun audit), image scanning, an SBOM | Partly |
 | **Testing** | A red-team set (prompt injection, other customers' data, social engineering, abusive callers) in three languages before each release; VAPT by a CERT-In empanelled auditor; load tests; a DR drill | Plan |
 | **Monitoring** | GuardDuty, Security Hub; alerts on injection spikes, verification failures, unusual data reads; feed to AU's SOC | Plan |
 | **Governance** | RBI FREE-AI: AI inventory entry, risk tier, disclosure, human oversight (judge + human review), vendor clauses (AWS, Sarvam) | Plan |
 
-**Row-level security, explained** (ADR 0027). Customer data lives in AU's systems, so "only your own rows" is enforced there: our customer-scoped token at each bank API is the main control. Our database holds call records; RLS there protects **staff** access, which only exists once SSO and roles exist. So: add Postgres RLS on our call tables before go-live, together with SSO.
+**Row-level security, explained** (ADR 0008). Customer data lives in AU's systems, so "only your own rows" is enforced there: our customer-scoped token at each bank API is the main control. Our database holds call records; RLS there protects **staff** access, which only exists once SSO and roles exist. So: add Postgres RLS on our call tables before go-live, together with SSO.
 
 **Is sending redacted transcripts to the judge model approved?** Open question: a separate model is not a separate privacy boundary. In production, use an India-hosted model for the judge and summaries too (transcripts contain amounts and counterparty names).
 
@@ -1700,7 +1700,7 @@ The short, exact version: **a process's Python code, and therefore its event loo
 
 | Approach | How it shares work | Good for | Our use |
 |---|---|---|---|
-| **asyncio** (one thread, many tasks) | Switches at every `await` | Thousands of things that mostly wait (calls waiting on Sarvam, Bedrock, the caller) | All live calls; HTTP clients for Groq, Sarvam and Edge TTS (`httpx.AsyncClient`) |
+| **asyncio** (one thread, many tasks) | Switches at every `await` | Thousands of things that mostly wait (calls waiting on Sarvam, Bedrock, the caller) | All live calls; HTTP clients for the test LLM, Sarvam and Edge TTS (`httpx.AsyncClient`) |
 | **Threads** | The operating system switches between them; one runs Python at a time (GIL), C code can run alongside | Blocking calls that wait (psycopg, boto3), C code that releases the GIL | `asyncio.to_thread` for every database call; Bedrock; recording encoding; local search |
 | **Processes** | Fully separate; each has its own GIL and memory; the OS runs them on any free vCPUs | Running Python code on many cores at once | One process per container; many containers |
 
@@ -1713,7 +1713,7 @@ The short, exact version: **a process's Python code, and therefore its event loo
 | "A process is tied to one core" | The OS moves threads between vCPUs constantly; nothing is pinned | Containers get a share of vCPU time, not named vCPUs |
 | "Each call needs its own thread / process / vCPU" | With asyncio, one thread serves many calls by switching while each waits | Up to 9 calls on one event loop; 36 per 8-vCPU server |
 | "The whole pipeline (STT → LLM → TTS) runs on our CPU" | Only the parts that run **in our code** use our CPU. Speech-to-text, the LLM and text-to-speech run on **Sarvam's and AWS's machines**; we send a request and wait | Our CPU does the voice detector, moving audio, and the turn logic. Search runs on the GPU server (production) |
-| "While waiting for the LLM, the thread is stuck" | An `await` hands the thread back to the event loop, which serves the other calls | Groq, Sarvam and Edge are awaited directly (no thread held). Bedrock's SDK is blocking, so it waits **in a helper thread**, and the event loop stays free |
+| "While waiting for the LLM, the thread is stuck" | An `await` hands the thread back to the event loop, which serves the other calls | The test LLM, Sarvam and Edge are awaited directly (no thread held). Bedrock's SDK is blocking, so it waits **in a helper thread**, and the event loop stays free |
 | "There is a main thread and a separate event-loop thread" (as some diagrams draw it) | Either is possible | In our app they are **the same thread**: uvicorn runs the event loop on the main thread |
 | "Torch releases the GIL, so the voice detector runs in parallel" | Releasing the GIL only helps if **another thread** has something to do | We call Silero directly on the event loop, so the loop waits the 0.9 ms either way. Running it in helper threads could spread it over cores: a later option (section 26.6) |
 | "More threads = more calls" | Only if the work is waiting or C code. Python work doesn't speed up, and torch with more threads wasted CPU (measured: 3.7 ms of CPU per frame with 4 threads vs 0.9 ms with 1) | More **processes** (containers) give more calls |
@@ -1727,9 +1727,9 @@ The pipeline in the order a caller hears it. "Main thread" means our event loop;
 |---|---|---|---|
 | 1. Caller's audio arrives (WebSocket, 32 ms frames) | Our container | Main thread | Small, every frame |
 | 2. Voice detector checks each frame for speech (also while the agent talks: barge-in) | Our container, Silero in torch | Main thread (the call to Silero is synchronous) | **~0.9 ms per frame ≈ 3% of a core per call, always** |
-| 3. Caller pauses 300 ms → audio uploaded for speech-to-text | **Sarvam** (production) / Groq Whisper (demo) | Main thread sends, then `await`s: the loop serves other calls while Sarvam works | Tiny |
+| 3. Caller pauses 300 ms → audio uploaded for speech-to-text | **Sarvam** (production) / Whisper (demo) | Main thread sends, then `await`s: the loop serves other calls while Sarvam works | Tiny |
 | 4. End of turn decided; the brain starts: database reads | Postgres (separate server) | Helper threads (`asyncio.to_thread`), up to 10 database connections | A few ms |
-| 5. Router LLM call | **Bedrock** (AWS's machines) | A helper thread waits ~0.6 s (boto3 is blocking). Groq in the demo: awaited, no thread | Small: signing the request, reading the reply |
+| 5. Router LLM call | **Bedrock** (AWS's machines) | A helper thread waits ~0.6 s (boto3 is blocking). The test LLM in the demo: awaited, no thread | Small: signing the request, reading the reply |
 | 6. Search: embed the question + rerank | **GPU search server** (production) / our GPU (demo) | Helper thread | Tiny on our side (production) |
 | 7. Answer LLM streams sentences; our checks (figure check, guard, redaction) | Bedrock / our container | One streaming thread per answer; checks on the main thread | A few ms per sentence |
 | 8. Each sentence → text-to-speech | **Sarvam** / Edge TTS (demo) | Main thread `await`s the stream | Tiny |
@@ -1878,7 +1878,7 @@ At 40 calls the call work could not use more than one core, although the laptop 
 | Database connections | 10 per process | `db.py` |
 | Bank API calls at once | 8 per process | `adapters/http_bank.py` |
 | Search HTTP connections | 32 per process | `adapters/search_http.py` |
-| Groq connections kept open | 10 | `adapters/llm.py` |
+| LLM connections kept open | 10 | `adapters/llm.py` |
 | Recording length kept in memory | 1 hour | `services/recordings.py` (`MAX_CALL_S`) |
 | Uploaded audio file | 10 MB | `api/voice.py` |
 
@@ -2003,8 +2003,8 @@ Today the code knows three languages: `LANGUAGES = ("en", "hi", "hinglish")` in 
 |---|---|---|
 | Language list and router output | `domain.py`, `understanding.py` | A code per language (`bn`, `ta`, …) plus a "mixed" flag |
 | Answer prompt language rule | `conversation.LANGUAGE_INSTRUCTIONS` | One rule per language: everyday style, script, keep the English banking words people use |
-| **Reply templates** (307, now in `brain/content/catalog.json`, ADR 0032) | one catalogue; people write English, the LLM drafts the other languages when a release is prepared | Add the language's key to each message (the release flow already translates on prepare); (e.g. `locales/ta.yaml`). Draft translations with an LLM **offline**, then native-speaking bank staff review them. A missing entry falls back to English. Nothing is translated live (ADR 0024) |
-| **Safety word lists** | `guard.py`, `confirm.py`, `understanding.py` safety nets, `personal.account_choice`, `smalltalk.py`, `turntaking.py` | (1) Run the safety nets on **both** the caller's words and the router's English rewrite, so most work in any language; (2) add native lists **only where safety needs code**: yes/no for actions (read in code, ADR 0016), "stop / wait", OTP-shared and fraud words, "talk to a person" |
+| **Reply templates** (307, now in `brain/content/catalog.json`, ADR 0011) | one catalogue; people write English, the LLM drafts the other languages when a release is prepared | Add the language's key to each message (the release flow already translates on prepare); (e.g. `locales/ta.yaml`). Draft translations with an LLM **offline**, then native-speaking bank staff review them. A missing entry falls back to English. Nothing is translated live (ADR 0005) |
+| **Safety word lists** | `guard.py`, `confirm.py`, `understanding.py` safety nets, `personal.account_choice`, `smalltalk.py`, `turntaking.py` | (1) Run the safety nets on **both** the caller's words and the router's English rewrite, so most work in any language; (2) add native lists **only where safety needs code**: yes/no for actions (read in code, ADR 0007), "stop / wait", OTP-shared and fraud words, "talk to a person" |
 | **Digits in other scripts** | `numbers.py`, `conversation.py`, `privacy.py` | Normalise every Indian digit script (Bengali ০–৯, Gujarati ૦–૯, Tamil ௦–௯, Telugu, Kannada, Malayalam, Odia, Gurmukhi) to 0–9 with `unicodedata`; today only Devanagari is converted. Otherwise the figure check misreads numbers and masking misses account numbers |
 | Numbers in words | `numbers.spelled_figures`, `privacy` | Number words per Tier 2 language |
 | Dates | `personal._when`, `day()` | Month and weekday names per language |
@@ -2078,8 +2078,8 @@ Unisona is another real-time voice agent, built on Pipecat. We studied how it wo
 | Browser transport | SmallWebRTC (aiortc on the server): Opus, DTLS-SRTP, ICE via STUN/TURN |
 | Phone transport | Twilio / Plivo / Telnyx / Exotel media streams over WebSocket (μ-law 8 kHz) |
 | Turn-taking | Silero VAD; Smart Turn v3 (an audio end-of-turn model) with a patience fallback; RNNoise on input |
-| STT | Groq Whisper large-v3-turbo by default; Deepgram, Sarvam, OpenAI, local faster-whisper |
-| LLM | Groq: `qwen/qwen3-32b` (reasoning off) for voice, `gpt-oss-120b` for chat; streamed, with function calling |
+| STT | Whisper large-v3-turbo by default; Deepgram, Sarvam, OpenAI, local faster-whisper |
+| LLM | The test LLM: `qwen/qwen3-32b` (reasoning off) for voice, `gpt-oss-120b` for chat; streamed, with function calling |
 | TTS | Edge neural voices with per-sentence language switching; Sarvam, Cartesia, ElevenLabs, Deepgram, OpenAI, Kokoro |
 | Retrieval | fastembed MiniLM (384-d) + Chroma + BM25 + RRF + FlashRank; spreadsheets in DuckDB via validated SQL |
 | Backend | FastAPI, async SQLAlchemy, Postgres, a Postgres job queue (`SKIP LOCKED`); no Redis, no Docker |
@@ -2108,7 +2108,7 @@ Still slow there: batch Whisper (use streaming STT), Edge's first chunk 0.7–1 
 4. Write Hinglish in Devanagari for TTS, or Hindi words are mispronounced.
 5. Switch TTS voice per sentence to the sentence's script.
 6. Word error rate for Indic scripts needs Unicode-aware tokenizing; when scripts differ, use an LLM-judged score.
-7. Short noisy Hindi is a weak spot for Groq Whisper; Sarvam is better for Hindi-first agents.
+7. Short noisy Hindi is a weak spot for Whisper; Sarvam is better for Hindi-first agents.
 
 **Operations patterns worth reusing:** an error middleware that adds a request ID and logs each unhandled error once; 503 (not 500) when the database is unreachable; supervised background loops restarted with backoff; a watchdog that exits if the event loop is blocked 90 s, so the host restarts it; `/health` (liveness, no DB) and `/health/ready` (we have both); rebuild search indexes from Postgres at start-up on ephemeral disks; keep `edge-tts` upgraded (Microsoft rotates its token); on Windows, `uvicorn --reload` sends Ctrl+C to the whole console.
 
@@ -2118,12 +2118,12 @@ Still slow there: batch Whisper (use streaming STT), Edge's first chunk 0.7–1 
 
 | Recommendation | Here |
 |---|---|
-| LLM for understanding (JSON) and phrasing only; journeys as deterministic state machines | ✅ ADR 0008, registry, journeys |
+| LLM for understanding (JSON) and phrasing only; journeys as deterministic state machines | ✅ ADR 0005, registry, journeys |
 | Tools never take customer IDs from the LLM; each tool declares an auth level | ✅ session-injected customer, registry access levels |
 | Actions need a confirmation (specific action + target), an idempotency key and a verified result before "done" | ✅ section 23 |
-| Money and figures from templates filled with API data | ✅ ADR 0024 |
+| Money and figures from templates filled with API data | ✅ ADR 0005 |
 | OTP, PIN and card digits through DTMF straight to the auth service | ✅ keypad today, DTMF in production |
-| An append-only, hash-chained audit per interaction | ✅ ADR 0014 |
+| An append-only, hash-chained audit per interaction | ✅ ADR 0008 |
 | Bank-approved answer cards instead of open retrieval | Partly: approved documents with tags and strict checks |
 | Streaming STT and TTS in an India region | Production (Sarvam) |
 | Prefetch balance, transactions and cards after authentication | ✅ prefetch during understanding |
@@ -2237,7 +2237,7 @@ When AU's specs arrive (about 1–2 days per adapter once specs exist): httpx wi
 | Loan sanctioned amount, outstanding, EMIs paid / left, next due | Amount repaid, outstanding, counts | If AU gives "principal repaid" or "total paid" directly, use it instead of sanctioned − outstanding |
 | Card status, controls, idempotent block / unblock with a reference | Card actions | Without idempotency, a retried block could run twice: required |
 
-**What gets harder, and how it's handled:** real APIs are slower (100–800 ms each, against about 110 ms for all 15 mock calls), so ADR 0025's selective reads are built with the adapter; AU's auth (mTLS / OAuth) and rate limits; paging of long transaction histories; statement text that needs cleaning; status words we haven't seen (the adapter maps them, unknown ones are said honestly). Contract tests against recorded AU responses catch a changed field before a caller does.
+**What gets harder, and how it's handled:** real APIs are slower (100–800 ms each, against about 110 ms for all 15 mock calls), so ADR 0008's selective reads are built with the adapter; AU's auth (mTLS / OAuth) and rate limits; paging of long transaction histories; statement text that needs cleaning; status words we haven't seen (the adapter maps them, unknown ones are said honestly). Contract tests against recorded AU responses catch a changed field before a caller does.
 
 ### 29.6 Also worth doing
 
@@ -2270,8 +2270,8 @@ When AU's specs arrive (about 1–2 days per adapter once specs exist): httpx wi
 **For the owner:**
 - The deployment proposals to confirm before writing ADRs (Cisco hand-over; modular monolith; GPU search servers, 1 + a spare; Aurora / RDS; no Valkey or SQS at launch; Converse).
 - Which call volume the cost sheet uses (about 10,500 or about 16,400 a day).
-- Redis at the first multi-server deployment (ADR 0021, accepted) or not at launch (the AWS proposal)? A new ADR should supersede 0021 either way.
-- A paid Groq tier, a smaller router prompt, or a second key, to get past the daily token cap?
+- Redis at the first multi-server deployment (ADR 0002, accepted) or not at launch (the AWS proposal)? Update ADR 0002 either way.
+- A paid test LLM tier, a smaller router prompt, or a second key, to get past the daily token cap?
 - Is sending redacted transcripts to the judge model approved?
 
 **Technical, open:**
@@ -2422,7 +2422,7 @@ bank data ◄─ ports.Bank ◄─ adapters/http_bank.py ◄─ mockbank/ (HTTP)
 
 Three rules explain most of the layout:
 1. **Ports and adapters.** `ports.py` names every outside thing (LLM, bank, speech, storage). Services only use those
-   names; `container.py` decides which real class sits behind each. Swapping Groq for Bedrock, or the mock bank for AU's
+   names; `container.py` decides which real class sits behind each. Swapping the test LLM for Bedrock, or the mock bank for AU's
    APIs, is a new adapter, not a change to the conversation.
 2. **The LLM understands and phrases; code decides.** The LLM writes a short header (`agent/protocol.py`), then words. Everything else
    (who may ask, which bank call, what is said for bank data, whether an action runs) is plain code.
@@ -2469,7 +2469,7 @@ Each file is a FastAPI router: it checks the input, calls one service and return
 
 | File | Lines | Why | What is inside |
 |---|---|---|---|
-| `llm.py` | 127 | Talk to Groq (or any OpenAI-style API) | Strict-JSON calls (`json`) for understanding, streamed text (`stream`) for answers, one warm HTTP/2 client, one bounded retry |
+| `llm.py` | 127 | Talk to the test LLM (or any OpenAI-style API) | Strict-JSON calls (`json`) for understanding, streamed text (`stream`) for answers, one warm HTTP/2 client, one bounded retry |
 | `bedrock.py` | 166 | The production LLM in AWS Mumbai | The same two methods over Bedrock's ConverseStream (the JSON call streams the forced tool's input; a model whose streamed JSON doesn't parse is read whole); hedged requests (`LLM_HEDGE_AFTER_MS`, one extra copy at most, the loser closed, its input counted in `hedge_prompt_tokens`); India-only model profile (`in.openai.gpt-5.6-luna`); reasoning effort per call in `additionalModelRequestFields`; cached prompt tokens in meta |
 | `resilient.py` | 86 | A 429 or outage should not end the call | Wraps any LLM: on failure, the same request goes to a tested fallback model; a simple breaker |
 | `replay.py` | 72 | Evals must not burn the free tier | Saves every real LLM response keyed by a hash of the exact request; an unchanged re-run costs nothing |
@@ -2510,8 +2510,8 @@ Each file is a FastAPI router: it checks the input, calls one service and return
 
 **The journey catalogue**
 
-- **`content.py`** and **`releases.py`**. *Why:* the product manager owns what the agent says, not the developer (ADR 0032). *Inside:* `content.py` loads `brain/content/` and gives each call its release (`use`, `for_session`; a ContextVar, so a lookup is a dict read); the old table names are read-only views of it. `releases.py` keeps one draft, checks edits, has the LLM write Hindi and Hinglish when a draft is prepared, publishes to a canary share or to all, and compares the two arms from the traces. *Used by:* every module with fixed sentences; `api/content.py` (`/api/v1/content`); `ui/app/journeys`.
-- **`capabilities.py`**, **`flows.py`**, **`runtime.py`**, **`flowtests.py`**, **`copilot.py`**, **`usage.py`** (ADR 0035). *Why:* the product manager designs, tests and releases a journey's behaviour, not only its wording. *Inside:* `capabilities.py` is the list of building blocks (read balances, plan or change a card) with the fields each returns; `flows.py` is the flow engine (steps say / ask / use / branch / each / handover / goto / end / legacy) and its validator, which refuses actions without consent or verification; `runtime.py` runs a journey's flow by its mode (tests only, or live) and adds published custom intents to understanding; `flowtests.py` runs saved tests, and coverage; `copilot.py` is the AI reviewer and drafter (suggests only); `usage.py` says where each sentence is used. *Used by:* `conversation.py`, `journeys.py`, `releases.py` (the publish gate), `api/content.py`; `ui/components/journeys/`.
+- **`content.py`** and **`releases.py`**. *Why:* the product manager owns what the agent says, not the developer (ADR 0011). *Inside:* `content.py` loads `brain/content/` and gives each call its release (`use`, `for_session`; a ContextVar, so a lookup is a dict read); the old table names are read-only views of it. `releases.py` keeps one draft, checks edits, has the LLM write Hindi and Hinglish when a draft is prepared, publishes to a canary share or to all, and compares the two arms from the traces. *Used by:* every module with fixed sentences; `api/content.py` (`/api/v1/content`); `ui/app/journeys`.
+- **`capabilities.py`**, **`flows.py`**, **`runtime.py`**, **`flowtests.py`**, **`copilot.py`**, **`usage.py`** (ADR 0011). *Why:* the product manager designs, tests and releases a journey's behaviour, not only its wording. *Inside:* `capabilities.py` is the list of building blocks (read balances, plan or change a card) with the fields each returns; `flows.py` is the flow engine (steps say / ask / use / branch / each / handover / goto / end / legacy) and its validator, which refuses actions without consent or verification; `runtime.py` runs a journey's flow by its mode (tests only, or live) and adds published custom intents to understanding; `flowtests.py` runs saved tests, and coverage; `copilot.py` is the AI reviewer and drafter (suggests only); `usage.py` says where each sentence is used. *Used by:* `conversation.py`, `journeys.py`, `releases.py` (the publish gate), `api/content.py`; `ui/components/journeys/`.
 
 **Bank data and actions**
 
@@ -2586,8 +2586,7 @@ Each file is a FastAPI router: it checks the input, calls one service and return
 
 ### 33.6b `brain/app/agent/` and `brain/app/departments/`: Vaani, the one-call agent (the only engine)
 
-ADR 0040 (one call), 0041 (departments as packages), 0043 (reading replies), 0044 (every department), 0045 (the older engine
-removed).
+ADR 0006 (one call, departments as packages, the older engine removed), 0007 (reading replies to a card question).
 
 | File | Why | Inside |
 |---|---|---|
@@ -2623,7 +2622,7 @@ caller left for another topic is asked again; an offer of ours is not.
 |---|---|---|
 | `session.py` | 573 | One live call: VAD per frame, capture the caller's speech, transcribe early when they pause, decide the turn has ended (longer wait for an unfinished sentence), stream the brain's sentences to TTS, pace the audio, handle interruptions, the keypad code, hold music and the desk bridge |
 | `turntaking.py` | 91 | Pure rules: does this sound unfinished, is this noise / echo / "hmm" / a real interruption |
-| `providers.py` | 325 | Speech vendors behind the ports: Groq Whisper and Edge (dev), Sarvam STT and TTS (production), Silero VAD |
+| `providers.py` | 325 | Speech vendors behind the ports: Whisper and Edge (dev), Sarvam STT and TTS (production), Silero VAD |
 | `fallback.py` | 83 | If a Sarvam request fails, that request goes to the free backup; out of credit → backup for the rest of the run |
 | `player.py` | 104 | Sends audio at real-time speed only a little ahead, so an interruption stops the voice at once; lowers the volume while checking a possible interruption |
 | `phrases.py` | 96 | Greeting and disclosure, re-prompt, code reminder, hold, unclear, goodbye: synthesised once per language and cached (the timed filler was removed on 22 Nov 2026) |
@@ -2631,7 +2630,7 @@ caller left for another topic is asked again; an offer of ours is not.
 
 ### 33.8 Outside `app/`
 
-- **`brain/evals/`**: `smoke.py` (runs a pack on the real LLM, replay-cached, paced under Groq's limit; `--pack
+- **`brain/evals/`**: `smoke.py` (runs a pack on the real LLM, replay-cached, paced under the test LLM's limit; `--pack
   regression`, `--keep` leaves calls on /calls, `--only id …`), `smoke.yaml` (40 single questions), `regression.yaml`
   (33 whole conversations: the PM's 16 Nov review and the 17 Nov targeted checks), `golden_run.py` + `golden/` (105
   product questions), `cache/` (saved LLM responses), `reports/`.
@@ -2677,14 +2676,14 @@ in a table, the steps in code.
 The idea: the LLM writes "Your balance is {balance}, and {hold} is on hold", and code fills the slots. It is a known
 pattern, and it is sound for *some* replies. Measured against what this project needs:
 
-> **20 Dec:** Vaani (ADR 0040) uses this pattern for the accounts department, with the two guards this table asks for: slot names say what they hold (`acct.1.balance`, `loan.1.next_emi_date`), and the index gives the model yes/no facts (bill due, EMI overdue) so it does not choose a status verb blind. The wrong-slot risk remains; the conversation set (B2) measures it. v1's fixed templates still answer every other department.
+> **20 Dec:** Vaani (ADR 0006) uses this pattern for the accounts department, with the two guards this table asks for: slot names say what they hold (`acct.1.balance`, `loan.1.next_emi_date`), and the index gives the model yes/no facts (bill due, EMI overdue) so it does not choose a status verb blind. The wrong-slot risk remains; the conversation set (B2) measures it. v1's fixed templates still answer every other department.
 
 
 | | Fixed templates (today) | LLM writes a slot template per reply | LLM rephrases our template (Rasa's "rephraser", Glia's "rephrase mode") |
 |---|---|---|---|
 | Wrong figures | Impossible | Figures impossible, but the LLM can put the **wrong slot in the wrong place** ("due on {paid_on}", "{available}" said as the balance); needs a slot-meaning check | Possible unless a figure check runs on the output |
 | Wrong meaning (says "paid" for a returned EMI) | Impossible: the status table decides the verb | Possible: the LLM chooses the verb | Possible; needs checks |
-| Latency | ~0 ms | +1 LLM call per reply (300–900 ms on Groq, more on a cold start) on top of understanding | Same extra call |
+| Latency | ~0 ms | +1 LLM call per reply (300–900 ms on the test LLM, more on a cold start) on top of understanding | Same extra call |
 | Consent and compliance wording | Exact, reviewable, approvable by the bank | Changes every call; cannot be pre-approved | Changes every call |
 | Hindi / Hinglish quality | Written and reviewed once | Depends on the model each time | Same |
 | Natural variety | Low (the same line each time) | High | High |

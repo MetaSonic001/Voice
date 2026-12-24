@@ -1,4 +1,4 @@
-"""Where each sentence is used, for the editor's "Used by" and impact views (ADR 0035).
+"""Where each sentence is used, for the editor's "Used by" and impact views (ADR 0011).
 
 Three sources:
 - authored flows: every step that says it (and whether that step has its own local wording);

@@ -34,6 +34,11 @@ bun install      # first time only
 bun run dev      # http://localhost:3000 (the brain must be running: python app.py)
 ```
 
+- **Red lines in VS Code when the UI only runs in Docker:** its packages are inside a Docker volume, so the editor can't see
+  them. Copy them out once (repository root), then "TypeScript: Restart TS Server" in VS Code. Docker keeps using its own:
+  `docker compose exec ui sh -c "cd /ui && tar -chf nm.tar --exclude=.bin --exclude=.cache --exclude=@next/swc-* --exclude=@img node_modules"`,
+  then `tar -xf ui\nm.tar -C ui`, then `Remove-Item ui\nm.tar`. Python: `pyrightconfig.json` tells the editor where the
+  code is; pick the Python that has the brain's packages ("Python: Select Interpreter").
 - **API address:** `NEXT_PUBLIC_API_URL` = the brain's address, default `http://127.0.0.1:8000`. The client adds `/api`
   (every brain route is under `/api/v1/...`). `/` = the brain is on the same address (AWS: the load balancer sends
   `/api/*` to the brain). See `.env.example`.
@@ -59,7 +64,7 @@ bun run dev      # http://localhost:3000 (the brain must be running: python app.
 | `lib/worklets.ts` | Two audio worklets, loaded from in-memory Blob URLs: **capture** (microphone → 16 kHz PCM frames, with the "focus on my voice" gate) and **playback** (gapless agent audio, dropped instantly when the caller interrupts) |
 
 Live calls need a microphone. The agent's voice plays through a WebRTC loopback inside the page (`lib/echo-safe-output.ts`,
-ADR 0012) so the browser's echo canceller removes it from the mic; speakers are fine. Chrome and Edge work best.
+ADR 0009) so the browser's echo canceller removes it from the mic; speakers are fine. Chrome and Edge work best.
 Check a laptop with `docs/echo-self-test.md`.
 
 ## Share the demo over the internet (two tunnels)
@@ -75,13 +80,13 @@ reachable, and the brain must accept the UI's address. One ngrok tunnel + one Cl
 5. Open the ngrok address (click through ngrok's one-time warning page).
 
 Put the brain behind ngrok instead and its free warning page breaks the API calls. `next.config.ts` already allows
-tunnel hostnames in dev (`allowedDevOrigins`). Anyone with the brain address can use the mock bank and your Groq quota:
+tunnel hostnames in dev (`allowedDevOrigins`). Anyone with the brain address can use the mock bank and spend your LLM credit:
 stop both tunnels when done. The brain's CORS and WebSocket origin checks should allow only the intended UI origin.
 
 
 ## Phase 4 additions (6 Nov 2026)
 
-For Docker development without host Node/Next.js, see [the office Docker guide](../docs/docker-development.md).
+For Docker development without host Node/Next.js, see [the office Docker guide](../brain/README.md).
 `compose.dev.yaml` uses the `dev` Dockerfile target, source mounts and separate Linux dependency/build-cache volumes.
 
 25 Nov security update: session capabilities are kept in memory by `lib/api.ts`; reloading starts a new session.

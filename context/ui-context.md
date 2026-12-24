@@ -29,7 +29,7 @@ the shadcn CLI; do not edit them by hand. App-level pieces: `app-shell.tsx`, `ca
 
 ## Pages
 
-`/` console (text and voice test), `/kb` knowledge base, `/calls` recorded calls and reviews, `/desk` human agent desk, `/fixes` the fix list from post-call reviews, `/journeys` the journey workspace (per journey: overview, flow, wording, tests, changes; libraries of intents, responses, phrases, capabilities, patterns, requests; languages, prompts, settings, releases), `/testing` every test suite (ADR 0039): overview with the last result and trend per suite, runs (results, numbers, log, and for the voice engine test the engine view: verdict, stages, every turn, calls with recordings), catalogue of every test, compare two runs, add a conversation test. `/voicetest` redirects there.
+`/` console (text and voice test), `/kb` knowledge base, `/calls` recorded calls and reviews, `/desk` human agent desk, `/fixes` the fix list from post-call reviews, `/journeys` the journey workspace (per journey: overview, flow, wording, tests, changes; libraries of intents, responses, phrases, capabilities, patterns, requests; languages, prompts, settings, releases), `/testing` every test suite (ADR 0012): overview with the last result and trend per suite, runs (results, numbers, log, and for the voice engine test the engine view: verdict, stages, every turn, calls with recordings), catalogue of every test, compare two runs, add a conversation test. `/voicetest` redirects there.
 
 ## Layout rules
 

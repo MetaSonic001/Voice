@@ -1,4 +1,4 @@
-"""The KB page: uploads of many files (receive, check, decide, start, review), progress, and the documents list (ADR 0047).
+"""The KB page: uploads of many files (receive, check, decide, start, review), progress, and the documents list (ADR 0004).
 Single documents are in api/documents.py."""
 
 import asyncio

@@ -1,6 +1,6 @@
 """Speech providers behind the STT / TTS / VAD ports.
 
-Local testing : GroqSTT (Whisper API, fast, uses the same Groq key) + EdgeTTS (free, unofficial - dev only)
+Local testing : WhisperSTT (any OpenAI-compatible transcription API) + EdgeTTS (free, unofficial - dev only)
 Sarvam        : SarvamSTT + SarvamTTS (REST per utterance / HTTP streaming)
 Sarvam, live  : SarvamRealtimeSTT + SarvamWebSocketTTS (WebSockets, one per call; the same APIs as the Pipecat engine)
 Every adapter keeps one warm HTTP connection pool for low latency. Another vendor = one more class with the same
@@ -66,13 +66,13 @@ class TTSError(SpeechError):
     pass
 
 
-class GroqSTT:
-    name = "groq-whisper"
+class WhisperSTT:
+    name = "whisper"
 
-    def __init__(self, api_key: str, base_url: str = "https://api.groq.com/openai/v1",
+    def __init__(self, api_key: str, base_url: str,
                  model: str = "whisper-large-v3-turbo", timeout_s: float = 15.0, vocabulary: str = "base"):
-        if not api_key:
-            raise STTError("GROQ_API_KEY is required for STT_PROVIDER=groq")
+        if not api_key or not base_url:
+            raise STTError("STT_PROVIDER=whisper needs LLM_BASE_URL and LLM_API_KEY")
         self.model, self.hint = model, hint_for(vocabulary)
         self._client = httpx.AsyncClient(base_url=base_url, headers={"Authorization": f"Bearer {api_key}"},
                                          timeout=httpx.Timeout(timeout_s, connect=5.0), limits=KEEP_ALIVE)
@@ -91,7 +91,7 @@ class GroqSTT:
                 await asyncio.sleep(0.3 * (attempt + 1))
                 continue
             if r.status_code >= 400:
-                raise STTError(f"Groq STT HTTP {r.status_code}: {r.text[:200]}")
+                raise STTError(f"Whisper STT HTTP {r.status_code}: {r.text[:200]}")
             break
         body = r.json()
         segments = body.get("segments") or []

@@ -197,7 +197,7 @@ Number: 9000000103
 **Corrected 16 Nov:** the first version asked for a 60 s silent wait, which the no-input timer turns into a hang-up.
 
 Goal: check Sarvam speech-to-text (saaras:v4, Hinglish mode) and voice (bulbul:v4-flash, Ishita) on real calls,
-inside the free Groq limits and the Sarvam trial credit. The questions are taken from calls that already worked
+inside the free test LLM limits and the Sarvam trial credit. The questions are taken from calls that already worked
 (A2, A6, A7), so a failure points at Sarvam, not at a new question.
 
 **Budget.** About 17 turns in all: about 80,000 tokens of gpt-oss-120b (40% of its 200,000 a day; your other testing
@@ -209,10 +209,10 @@ shares it) and about ₹12 of Sarvam (₹4 once for the fixed phrases on the fir
 2. Restart the brain. After it starts, `brain/data/tts-cache/` should fill with `.pcm` files (the fixed phrases).
 3. Test console (`/`), voice call, headphones on (no speaker echo).
 
-**Pacing (Groq allows 8,000 tokens a minute; a normal turn uses about 3,500-4,500, a product question about 8,000)**
+**Pacing (the test LLM allows 8,000 tokens a minute; a normal turn uses about 3,500-4,500, a product question about 8,000)**
 - After the agent finishes, wait about **15 s** before the next line (count slowly to 15). Never more than about
   20 s: with `NO_INPUT_S=25` the agent asks "are you still there?" at 25 s and **hangs up at 50 s**.
-- The one **rate / product question** (marked ⏱) uses a whole minute of Groq tokens, so it is the **last** line of
+- The one **rate / product question** (marked ⏱) uses a whole minute of LLM tokens, so it is the **last** line of
   its call: hang up after the answer.
 - Say each line in **one breath**: a pause between two sentences can split it into two turns (seen on 7 Nov).
 - When asked for a code, type the 6 digits from the simulated SMS on the keypad. Never say it.
@@ -256,9 +256,9 @@ Listen for: "एयू", the date and amounts in Hindi, the rate, "प्रत�
 
 ### After each call
 - `/calls`: the transcript (what Sarvam heard), per-turn speech-to-text time and first audio, the review.
-- The brain's log: a line "speech-to-text: sarvam-stt failed; this request uses groq-whisper" (or text-to-speech /
+- The brain's log: a line "speech-to-text: sarvam-stt failed; this request uses whisper" (or text-to-speech /
   edge-tts) means the fallback was used. "out of credit or the key is wrong" means it switched for good.
-- If the agent says it is having trouble, Groq's per-minute limit was hit: wait a minute and go on more slowly.
+- If the agent says it is having trouble, the LLM's per-minute limit was hit: wait a minute and go on more slowly.
 
 ---
 

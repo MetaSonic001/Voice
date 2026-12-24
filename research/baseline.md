@@ -24,7 +24,7 @@ What it tells us:
   here today: Bedrock and search spikes), and shorter answers. Our plan target (P50 ≤ 1.5 s, P90 ≤ 2.5 s) beats them
   clearly.
 - **Not judged yet:** correctness, tone, language switching, how they verify. That needs the words. Optional test **R1**
-  in `office-tests.md` transcribes them with Sarvam (about ₹5).
+  in `office-tests.md` (removed, in git) transcribes them with Sarvam (about ₹5).
 
 ## 2. L1: hedged requests (office laptop, 19 Dec, 8 product questions on the running brain)
 
@@ -73,7 +73,7 @@ waiting ~3 s (embedding too slow) + the PII model ~1.5 s, all in series.**
 
 | Result | Number |
 |---|---|
-| Pass | **22 / 24 (91.7%)** (was 19/24 on Groq, 17 Nov) |
+| Pass | **22 / 24 (91.7%)** (was 19/24 on the test LLM, 17 Nov) |
 | Failed | `A1-balance-and-deduction` (two requests in one turn), `D1-fd-rule-then-offer` (figure check refused an FD answer, then handed to deposits) |
 | Turn time | P50 3.5 s, P95 11.7 s (includes the slow embeddings) |
 | Understanding | P50 1.55 s, P95 2.72 s |

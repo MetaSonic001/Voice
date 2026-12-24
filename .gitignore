@@ -64,7 +64,7 @@ brain/pipecat_bench/results/*
 
 
 utils/
-# Tests (tests/, ADR 0039): replay caches, old reports, generated audio and bench results stay local
+# Tests (tests/, ADR 0012): replay caches, old reports, generated audio and bench results stay local
 tests/conversation/cache/
 tests/conversation/reports/
 tests/voice/turntaking/audio/

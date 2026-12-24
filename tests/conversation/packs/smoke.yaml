@@ -1,4 +1,4 @@
-# T2 smoke set (PHASE-4-PLAN §10): 24 items (4 added 6 Nov for ADR 0024), one or more per failure class in the call review, in English, Hindi and Hinglish.
+# T2 smoke set (PHASE-4-PLAN §10): 24 items (4 added 6 Nov for ADR 0005), one or more per failure class in the call review, in English, Hindi and Hinglish.
 # Every check is deterministic (no LLM judge). Keys per turn:
 #   say        what the caller says (a caller is verified automatically when the agent asks for a code)
 #   outcome    one of these outcomes          has / lacks   substrings that must / must not appear (case-insensitive)

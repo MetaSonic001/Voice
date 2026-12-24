@@ -1,4 +1,4 @@
-"""The Testing page's API (ADR 0039): suites, runs, results, logs, history, starting and stopping runs, drafts.
+"""The Testing page's API (ADR 0012): suites, runs, results, logs, history, starting and stopping runs, drafts.
 
 Read routes always work (they read <data_dir>/testruns and the engine test's <data_dir>/voicetest). Starting a run
 needs TEST_RUNNER=local or queue; it is off by default and in UAT. Like /voicetest and the call audit, keep these routes

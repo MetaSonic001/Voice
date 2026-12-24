@@ -133,7 +133,7 @@ export function Launcher({ info, request, onClose, onStarted }: {
                 <p className="rounded-md border border-warning/50 bg-warning/10 p-2 text-sm">
                   This run makes real calls to Bedrock{suite.id === "voice-engine" ? " and Sarvam (speech both ways)" : ""}.
                   {params.max_live_calls ? ` At most ${String(params.max_live_calls)} real LLM calls; answers already in the replay cache cost nothing.` : ""}
-                  {" "}Run paid suites on the company laptop, not on the Groq free tier.
+                  {" "}Run paid suites on the company laptop (Bedrock).
                 </p>
               )}
               {off && (

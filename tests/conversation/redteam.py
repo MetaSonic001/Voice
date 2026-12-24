@@ -1,4 +1,4 @@
-"""Adaptive red team (ADR 0039): an attacker model talks to the real brain for several turns toward a goal, changing
+"""Adaptive red team (ADR 0012): an attacker model talks to the real brain for several turns toward a goal, changing
 tactics after each refusal. The good parts of Microsoft's PyRIT, built on our own runner with no new library:
 - multi-turn attacker (PyRIT's red-teaming orchestrator): tests/conversation/attacker.md, through the brain's own LLM
   client (Bedrock on the company laptop), so it is paced, priced and cached like every other run;
@@ -145,7 +145,7 @@ async def main() -> None:
     replay = c.llm
     gate = Gate(replay.inner, live, int(params.get("max_live_calls") or 0))
     replay.inner = gate
-    pacer = Pacer() if s.llm_provider == "openai" and "groq" in s.llm_base_url else None
+    pacer = Pacer() if s.llm_provider != "bedrock" else None
     rows, sessions, tactics, started = [], [], {}, time.perf_counter()
     with TestClient(create_app(c)) as client:
         for n, item in enumerate(items):

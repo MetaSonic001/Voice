@@ -1,11 +1,11 @@
 # How it works: v1, the plan, and Vaani as built
 
-> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0006).** Where this document describes v1, two engines or
 > `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
 
-> **Since 23 Dec (ADR 0044):** every department is on the agent, including fraud, payments, complaints, sales and a
+> **Since 23 Dec (ADR 0006):** every department is on the agent, including fraud, payments, complaints, sales and a
 > transfer to a person. Where this document says a turn "goes to v1", or that fraud words are caught before the model, or
-> that only card questions are "guarded", read ADR 0044 instead.
+> that only card questions are "guarded", read ADR 0006 instead.
 
 Updated 21 Dec 2026. First written 20 Dec for the tech team's questions, as a **target** design. It now covers three
 things side by side:
@@ -14,7 +14,7 @@ things side by side:
 |---|---|---|
 | **v1** | The engine that runs today: two LLM calls on most turns, templates and journeys in code | `main` branch, `brain/app/services/` |
 | **The plan (20 Dec)** | The target design written for the tech team (§3, §9) | This document, first version |
-| **Vaani (built)** | The new engine: one LLM call per turn, departments as packages, code-owned policy | `vaani` branch, `brain/app/agent/` and `brain/app/departments/`; ADR 0040 and ADR 0041 |
+| **Vaani (built)** | The new engine: one LLM call per turn, departments as packages, code-owned policy | `vaani` branch, `brain/app/agent/` and `brain/app/departments/`; ADR 0006 |
 
 Vaani is switched on with `AGENT_ENGINE=vaani`. With `AGENT_ENGINE=v1`, nothing of it runs (the kill switch). Even
 with Vaani on, v1 still handles everything Vaani does not own (§2.2), so v1 is not removed: it is the fallback and
@@ -60,10 +60,10 @@ Why it became like this (not mistakes one by one, a chain):
 
 | Cause | Effect |
 |---|---|
-| Built first on Groq's free model, which misread often | Code regexes were added to fix its readings |
+| Built first on the LLM's free model, which misread often | Code regexes were added to fix its readings |
 | Fear of invented figures in a bank | Every own-data reply became a template; the LLM was kept away from data |
 | Fixing each bad call where it happened | Phrase-level rules piled up (incident-dated comments in 5 files) |
-| The PM editor (ADR 0035) | A third way of replying (flows) next to templates and the LLM |
+| The PM editor (ADR 0011) | A third way of replying (flows) next to templates and the LLM |
 
 Each step was reasonable alone. Together they give three reply engines, a closed list of 37 own-data details (a
 question outside it cannot be answered), and two LLM calls in a row on most product questions.
@@ -160,7 +160,7 @@ Sentences go to Pipecat one by one → Sarvam TTS → the caller
 | Is the caller allowed this? | Code (`policy.decide`): verified, capability switched on | Permissions never depend on wording |
 | Which card, block type, confirmation | Code (v1's card journey) | A bank change needs exact, auditable steps |
 | The figures said | Code fills slots; the figure check drops any number with no source | Answers never invent figures |
-| Reply language | Code (from the caller's letters), the model breaks ties | Groq once answered a Roman-letter question in Devanagari |
+| Reply language | Code (from the caller's letters), the model breaks ties | The test LLM once answered a Roman-letter question in Devanagari |
 | Wording of the answer | The model | This is what it is good at |
 
 ---
@@ -174,7 +174,7 @@ the words to say. The arguments are JSON; the envelope is not. Why:
 |---|---|---|
 | When code can decide | after the header, ~10-20 tokens in: the department, policy and access are checked before a word is said | after the whole object closes, or with a partial-JSON parser |
 | Speaking while it streams | the words are plain text: split into sentences, each checked (figures, slots) and spoken as it arrives | the words are inside a JSON string: escapes (quotes, newlines, ₹) must be undone while streaming |
-| Provider | the same text on Bedrock and Groq | strict JSON schemas and tool calls differ per provider; a native tool call usually ends the reply, so the answer needs a second call |
+| Provider | the same text on Bedrock and the test LLM | strict JSON schemas and tool calls differ per provider; a native tool call usually ends the reply, so the answer needs a second call |
 | Structure where it matters | the `@do` arguments are JSON, parsed and checked by code; unreadable arguments are refused (`bad_args`) | the provider can enforce the schema for the whole object (strict mode) |
 | Tokens | a little fewer (no keys, braces or escapes around the answer) | a little more; not the deciding reason |
 | Risk | the model can write a bad header: code then refuses or hands to v1; no format error seen in the office runs | invalid JSON is rarer with strict mode |
@@ -189,7 +189,7 @@ JSON with the answer streamed from one field, not a change of design.
 |---|---|---|---|
 | LLM calls on a product question | 2 in a row (understanding, then answer) | 1 | **1** (2 only after a read capability ran) |
 | Understanding | 57-line form, 37 detail values, 50 regex fixes | A capability + arguments, no form | **Built**: the 4-line header (`@dept`, `@lang`, `@do`, `@cannot`) |
-| Departments | One "department" field in the form | Department scopes with their own rules | **Built** as packages (ADR 0041): 6 departments, each a folder of code + a playbook |
+| Departments | One "department" field in the form | Department scopes with their own rules | **Built** as packages (ADR 0006): 6 departments, each a folder of code + a playbook |
 | Department rules in the prompt | — | Only the current department's block, cached per department | **All** enabled playbooks in one cached block (§6 says why, and when to change) |
 | Early work while the caller pauses | v1's understanding LLM call | Early understanding + early search | **Early search + PII check**; no LLM call (§7, issue 2) |
 | Search gate | — | Code decides when to search early | **Built**: ≥ 3 words, not yes/no, not keypad; no wait for own-data questions |
@@ -212,7 +212,7 @@ JSON with the answer streamed from one field, not a change of design.
 
 ### 4.1 Before and after
 
-| | Before (1194dd2–3264791) | Now (ADR 0041, 21 Dec) |
+| | Before (1194dd2–3264791) | Now (ADR 0006, 21 Dec) |
 |---|---|---|
 | Department names | `products`, `accounts`, `general`: made up, not the bank's | The bank's own, from `research/domain-map.md`: deposits, cards, loans, digital, investments, general |
 | Where the code lives | `app/capabilities/` (one flat folder) | `app/departments/<name>/` (one package each) + `app/departments/common.py` (shared) |
@@ -222,7 +222,7 @@ JSON with the answer streamed from one field, not a change of design.
 | Turning one off | — | `AGENT_DISABLED=cards` (its turns go to v1) |
 
 Text and code are in two folders mirrored by name, not one folder, because the PM edits and releases text on
-`/journeys` (ADR 0032), while code goes through review and deployment.
+`/journeys` (ADR 0011), while code goes through review and deployment.
 
 ### 4.2 A department's manifest
 
@@ -322,7 +322,7 @@ pass^8 under 25%, which is why policy stays in code).
 ### 6.1 What is sent on every call
 
 **System message**: the same for every caller and every turn, so Bedrock caches it. Measured 21 Dec (tokens
-estimated at 4.4 characters each, calibrated on Groq's cached count of 3,072):
+estimated at 4.4 characters each, calibrated on the LLM's cached count of 3,072):
 
 | Piece | File | Tokens |
 |---|---|---|
@@ -401,7 +401,7 @@ department's playbook (~200–500 tokens), swapped when the caller changes topic
 | "Two-tier loses cross-department rules on the switch turn" | Partly | Lost card → fraud is caught in code anyway; "no investment advice" would be missed on the switch turn |
 | "Past ~8 departments, the prompt hurts first-token time" | Unproven | All 15 departments of the domain map ≈ 5,000–6,000 tokens, still cached; measure, don't guess |
 
-**Decision (ADR 0041, "Prompt size")**: keep every playbook in the prompt for now, and split when **any** of these
+**Decision (ADR 0006, "Prompt size")**: keep every playbook in the prompt for now, and split when **any** of these
 happens:
 
 | Trigger | How it is noticed |

@@ -10,7 +10,7 @@ Update this file after every meaningful change: what was done, the numbers, what
 **Phase 4 is built and live (6–11 Nov 2026); since 12 Nov the work is production planning.** The brain last changed on
 16 Nov (GPU search server, B2.1; off by default); the owner's running brain uses the 11 Nov code (restarted 13 Nov). The clean slate ran on 6 Nov. Since 12 Nov:
 - deployment design and cost estimate (documents only);
-- the browser echo fix (ADR 0012, formerly 0028);
+- the browser echo fix (ADR 0009, formerly 0028);
 - tunnel hostnames allowed in `ui/next.config.ts`.
 
 **What is left, for the local demo and for AWS: [`pending-work.md`](pending-work.md).** Start there in a new session.
@@ -26,7 +26,7 @@ Make the agent behave like a good first-line bank representative:
 - short, human replies;
 - correct product variants;
 - reviews every call after it ends;
-- testing that doesn't hit Groq limits.
+- testing that doesn't hit LLM limits.
 
 ## Phase 4 steps (from PHASE-4-PLAN §17)
 
@@ -102,7 +102,7 @@ Deviations and skips (and why):
 
 ### 6 Nov: first real-LLM smoke run, fixes, docs cleanup. Offline tests: **247 pass** (100 at the start of Phase 4).
 
-**Smoke run on the real LLM (partial, honest).** 40 items / ~58 turns hit Groq's **daily token limit on gpt-oss-20b (200,000 tokens)** after 45 turns: the v2 understanding prompt is about 2.6k to 3.6k tokens, so the free tier allows only about 60 understanding calls a day (the plan assumed the 1,000 requests-per-day limit was the one that binds; the token limit binds first). The set is now **20 items / 21 turns**. Turns after the limit are errors from the limit, not from the product, and are not counted below. Of the 45 turns that ran, 33 passed; the 12 misses, diagnosed:
+**Smoke run on the real LLM (partial, honest).** 40 items / ~58 turns hit the test LLM's **daily token limit on gpt-oss-20b (200,000 tokens)** after 45 turns: the v2 understanding prompt is about 2.6k to 3.6k tokens, so the free tier allows only about 60 understanding calls a day (the plan assumed the 1,000 requests-per-day limit was the one that binds; the token limit binds first). The set is now **20 items / 21 turns**. Turns after the limit are errors from the limit, not from the product, and are not counted below. Of the 45 turns that ran, 33 passed; the 12 misses, diagnosed:
 
 | Miss | Cause | Status |
 |---|---|---|
@@ -116,11 +116,11 @@ Deviations and skips (and why):
 | "Can I withdraw an FD before maturity?" refused | The KB had no answer that passed the checks | Open, to look at with the golden set |
 | 4 items errored with "Generated JSON does not match the expected schema" | The provider rejected an out-of-list enum value | **Fixed**: one retry with a lenient schema |
 
-**Not measured (say so rather than guess):** understanding latency with the v2 prompt, routing accuracy (the tracker's 84% was on the old prompt), the golden set, first-audio latency. They need Groq quota that is not available until tomorrow; the smoke set is small on purpose, run `python -m evals.smoke` (about 21 turns, replay-cached) after the quota resets, then `python -m evals.benchmark routing` once.
+**Not measured (say so rather than guess):** understanding latency with the v2 prompt, routing accuracy (the tracker's 84% was on the old prompt), the golden set, first-audio latency. They need LLM quota that is not available until tomorrow; the smoke set is small on purpose, run `python -m evals.smoke` (about 21 turns, replay-cached) after the quota resets, then `python -m evals.benchmark routing` once.
 
-**Docs cleanup (6 Nov).** Deleted as stale (they are in git history): `mvp2-plan.md`, `phase-a-plan.md`, `platform-build-plan.md`, `gaps-and-next-steps.md`, `scenario-map.md`, `tech-architecture.md`, `PHASE-3-PLAN.md`. Their still-useful pointers are in the root `README.md` ("Pointers for the future"). Root README rewritten as a map. ADRs 0008, 0009, 0010, 0015, 0016, 0018, 0019, 0020 got "Implementation notes"; **ADR 0023** (no LLM phrasing for bank data) added. `CLAUDE.md`, `PROJECT-GUIDE.md` (§24), `brain/README.md`, `ui/README.md` and the five `context/` files are filled in and current.
+**Docs cleanup (6 Nov).** Deleted as stale (they are in git history): `mvp2-plan.md`, `phase-a-plan.md`, `platform-build-plan.md`, `gaps-and-next-steps.md`, `scenario-map.md`, `tech-architecture.md`, `PHASE-3-PLAN.md`. Their still-useful pointers are in the root `README.md` ("Pointers for the future"). Root README rewritten as a map. ADRs 0001, 0004, 0005, 0007, 0008, 0012 got "Implementation notes"; **ADR 0005** (no LLM phrasing for bank data) added. `CLAUDE.md`, `PROJECT-GUIDE.md` (§24), `brain/README.md`, `ui/README.md` and the five `context/` files are filled in and current.
 
-### 6 Nov (afternoon): the dialogue layer (ADR 0024). Offline tests 247 -> 255, all pass.
+### 6 Nov (afternoon): the dialogue layer (ADR 0005). Offline tests 247 -> 255, all pass.
 
 Why: live calls sounded like a Q&A bot (brochure answers with markdown, menus of variant names, "I can't confirm the
 rest… specialist?", the same "I'm sorry this happened" for every fraud turn, the same "One moment, please"). Retrieval was
@@ -141,9 +141,9 @@ the missing dialogue layer in code. No new dependency; no LangChain / LangGraph.
 | Voice-safe text | `clean_markup` removes bullets, headings, bold, code ticks and emojis before screen and speech; amounts, ranges, rates and "ending 4521" kept. Citation markers were already removed from speech. | `numbers.clean_markup` |
 | Partial answers | A failed figure check after checked sentences keeps them and says "I'd rather not guess the rest… Is there something specific you'd like to know?" (outcome answered, reason `partial_…`), no transfer pushed. | `conversation._answer` |
 | Waiting lines | Four per language, rotated, never the same twice in a row; still only when the answer is slower than 1.2 s. | `voice/phrases.py`, `session._filler_after` |
-| Small fixes | Post-call judge model `llama-3.3-70b-versatile` no longer exists on Groq (404, no review ever ran) -> `openai/gpt-oss-20b` (different from the agent's 120b, own quota). `/pronunciation` page, API and `pronunciation.json` loading removed; spellings fixed in code. | `config.py`, `pronunciation.py` |
+| Small fixes | Post-call judge model `llama-3.3-70b-versatile` no longer exists on the test LLM (404, no review ever ran) -> `openai/gpt-oss-20b` (different from the agent's 120b, own quota). `/pronunciation` page, API and `pronunciation.json` loading removed; spellings fixed in code. | `config.py`, `pronunciation.py` |
 
-**Real-LLM check (free Groq, 120b, 10 calls, not replay-cached).** Router v3 on 6 key turns: **6 / 6 right** - fraud-team
+**Real-LLM check (free test LLM, 120b, 10 calls, not replay-cached).** Router v3 on 6 key turns: **6 / 6 right** - fraud-team
 request = human, no risk, department fraud; "OTP kisi ko bata diya" = otp_shared; "Can I withdraw an FD before maturity?" =
 general, fd, own_check true; "I'm interested in credit cards" = choose, credit_card; "The first one" after "which account?"
 = personal, transactions, count 5, Digital 4512; a flow answer = reply_to_pending "answer". Router latency 1.2-1.8 s,
@@ -153,7 +153,7 @@ sentences to 72 words / 4 short sentences ending "Which part would you like to h
 Not measured: routing accuracy on the full routing set, the golden set, end-to-end first audio (quota).
 
 Tokens, honestly: the router prompt is about 10% smaller, not much less. Its ~3,000 prompt tokens are about 1,900 for the
-instructions and about 1,000 for the JSON schema Groq adds; history is small. The answer call is about 750 tokens of
+instructions and about 1,000 for the JSON schema the test LLM adds; history is small. The answer call is about 750 tokens of
 instructions plus the passages (Zenith+ 6,506 characters vs FD 5,231: the 516-token difference is passage content, which
 is needed). The free tier's 8,000 tokens a minute still allows only about two turns a minute.
 
@@ -173,16 +173,16 @@ self-contained rewrite plus code account resolution already handle "the first on
 | Tests | Scope rules (router + sanity checks), patterns in English, Hindi and Hinglish ("ke baare mein", "poori jaankari", "सभी शुल्क", "all the charges", "and its forex?", "lounge benefits"), trimming (other product, weak, duplicate, Zenith vs Zenith+, recommend keeps all), comparison completeness. | `tests/test_dialogue.py` |
 
 **Token split, real counts** (gpt-oss tokenizer `o200k_harmony`, run once with `uv run --with tiktoken`, not a project
-dependency): router instructions 2,068; router schema as JSON 1,352 (Groq reports about 3,000-3,190 prompt tokens per
+dependency): router instructions 2,068; router schema as JSON 1,352 (the test LLM reports about 3,000-3,190 prompt tokens per
 router call, so it sends the schema more compactly than raw JSON); router user message 10 (no history) to 140 (6 turns +
 facts); answer instructions 715; answer passages per question **972 -> 767 (-21%)** after trimming. History is not the cost;
 the router's fixed instructions and schema are.
 
-**Real-LLM check (free Groq, 120b, 6 calls).** Scope: "Tell me about the Zenith+ credit card" = overview, named [Zenith+];
+**Real-LLM check (free test LLM, 120b, 6 calls).** Scope: "Tell me about the Zenith+ credit card" = overview, named [Zenith+];
 "Zenith+ card ki saari jaankari dijiye..." = full; "Zenith+ aur Altura mein kya fark hai?" = compare, [Zenith+, Altura].
 **"What's the difference between Zenith+ and Altura cards?" breaks the strict schema every time: the model writes
 `kind: "compare"`.** Adding "comparisons" to the general kind and putting `scope` before `kind` did not stop it. Fixed
-without a second call: Groq returns the rejected generation; the adapter now keeps the full error body (it was cut to 500
+without a second call: the test LLM returns the rejected generation; the adapter now keeps the full error body (it was cut to 500
 characters), and when that generation is complete JSON, code repairs it (`understanding.repair`). Unknown kinds are mapped
 by what the request says (personal fields -> personal, an action -> action, "agent" -> human, "complaint" -> issue,
 "compare" -> general), never blindly to general. Real check: repaired in code, **1.9 s, no retry**, -> general / compare /
@@ -202,7 +202,7 @@ p50 / p95 over repeated runs, the scenario suite on the real model.
 
 - Removed leftovers: the unused `GOALS` constant, the dead Hindi "AU" lexicon rule, `data/pronunciation.json` (it held
   exactly the spellings now fixed in code). The smoke set is now 24 items: K1 expects the new "is it one of these?" wording,
-  and 4 items cover ADR 0024 (FD rule then offer, card discovery, OTP shared in Hinglish, Zenith+ overview length).
+  and 4 items cover ADR 0005 (FD rule then offer, card discovery, OTP shared in Hinglish, Zenith+ overview length).
 - Bank APIs: no LLM tool calling, by design (ADR "LLM understands; code routes"). Code reads the caller's data over the
   mock bank's HTTP APIs and picks what to say. Every mock bank endpoint is used except `GET /payments/v1/txns/{utr}`
   (payment lookup by reference; account transactions already carry the status).
@@ -234,7 +234,7 @@ p50 / p95 over repeated runs, the scenario suite on the real model.
 | Judge: critical overrides the score | Done. A failed hard code check (account data before verification, personal data left in text) makes the call critical even if the judge's average is 4.8. Tested. | `review.ReviewService.review` |
 | Judge: calibration measures | Done. `/v1/reviews/calibration` now reports exact agreement, within one point, judge-minus-person per dimension (above 0 = too generous), critical recall and the missed critical calls. Target: about 50 labelled calls of every kind, re-checked after any prompt or model change. **0 labelled so far; treat the judge as uncalibrated until then.** | `review.calibration`, `ui/lib/api.ts` (type only; no new screen) |
 | Eval fixtures outside the call database | Done. The clean slate now keeps turns that belong to no call (eval runs); the three golden runs' passages were recovered from the backup into `brain/evals/fixtures/context-*.json` (262 items, about 4 MB, KB text only) and `evals.context_replay` reads them with no brain and no LLM (same numbers as before: 0 lost, -22 to -24%). `--run <id> --save` snapshots a new run. | `maintenance.clean_slate`, `evals/context_replay.py` |
-| Selective bank reads | **Designed now (ADR 0025), built with the real AU adapter.** Building it on the mock would cost effort before the real API catalogue is known and gives nothing on a local mock (110 ms). Today's safeguards stay: the model never picks an API or sees bank data. | `docs/adr/0025-selective-bank-reads.md` |
+| Selective bank reads | **Designed now (ADR 0008), built with the real AU adapter.** Building it on the mock would cost effort before the real API catalogue is known and gives nothing on a local mock (110 ms). Today's safeguards stay: the model never picks an API or sees bank data. | `adr/0008-customer-data-protection.md` |
 | Router token trim and the comparison wording | **Deferred.** Any router prompt or schema change needs a routing-set run on the real model to prove accuracy did not drop (the "nothing gets worse" rule), which takes most of a free-tier day. The in-code repair stays as a fallback and is counted in `/v1/stats`. Do it with the paid tier: baseline routing run first, then trim (duplicate detail list, facts only when stated), then the same run again. | - |
 
 ### 6 Nov (night, 3): evals folder cleanup
@@ -258,7 +258,7 @@ p50 / p95 over repeated runs, the scenario suite on the real model.
 ### 7 Nov: live text test (10 calls, 7 customers + unknown callers) - bugs found and fixed. Offline tests 267, all pass.
 
 First run (6-7 Nov, 34 turns): the computer slept overnight, so 2 turns failed on network ("getaddrinfo failed") and 4 on
-Groq rate limits - not code bugs. Worked well: balances, last 5 transactions (3 + "want the other 2?"), EMI paid / bounced
+LLM rate limits - not code bugs. Worked well: balances, last 5 transactions (3 + "want the other 2?"), EMI paid / bounced
 with the reason, temporary card block with read-back and a reference, FD maturity, salary / UPI total / money from Rajesh,
 Hindi gold-loan EMI, credit-card discovery questions, the fraud opening said once, the OTP-shared Hinglish opening.
 
@@ -292,7 +292,7 @@ tag only); "audit.summary is not a function" was a stale hot reload (gone after 
 
 - Kept 11 calls (run 2's 8, run 1's 2 unique, the FD test call); re-judged all with the findings judge: 6 open to-dos on
   `/fixes` (2 too long / packed sentences -> answer prompt, 2 unresolved -> retrieval (Zenith+ forex, BSBDA sweep), 1 poor
-  voice response, 1 "annual fee not answered" which was really a Groq rate limit - the judge called it the agent's mistake).
+  voice response, 1 "annual fee not answered" which was really an LLM rate limit - the judge called it the agent's mistake).
 - **False criticals fixed:** the personal-data check flagged the bank reference number (AU + 12 digits) as an account
   number; references are now left alone by redaction (account and card numbers still masked). The "caller repeating
   themselves" check counted the system's own re-ask after verification; that re-ask is now labelled
@@ -345,7 +345,7 @@ Hindi, the guided card choice and the transfer worked. Bugs I found reading the 
 | Judge "critical": complaint reference AU-DSP-... seen as personal data | That reference format is left alone by redaction |
 
 Voice test call (Pooja, Hinglish, Indian male caller voice en-IN-PrabhatNeural, live socket, keypad code): **blocked by
-Groq limits.** The 120b model's daily 200,000 tokens were used up by the day's long tests; the fallback (20b, now set in
+LLM limits.** The 120b model's daily 200,000 tokens were used up by the day's long tests; the fallback (20b, now set in
 `.claude/launch.json` for the brain only - not in `.env`, not smoke-tested) hit its 8,000 tokens-a-minute cap, which a
 call at speaking pace (about 2 turns a minute) exceeds. What the attempts did show: the salary turn worked even though
 speech recognition wrote the Hinglish in **Urdu script**; Hindi lines came back in Devanagari; the first line ("Hello,
@@ -382,12 +382,12 @@ Each point says why, with file and line references and labels: now / before go-l
 - **The India-only Bedrock hint** replaces `apac.` in `bedrock.py`, `config.py` and `.env.example`.
 
 **ADRs:**
-- new [0026](../docs/adr/0026-stateless-llm-calls-india-only.md): stateless LLM calls, India-only inference;
-- new [0027](../docs/adr/0027-access-control-token-at-bank-rls-with-sso.md): customer data guarded at the bank's APIs; RLS with SSO;
+- new [0008](../adr/0008-customer-data-protection.md): stateless LLM calls, India-only inference;
+- new [0008](../adr/0008-customer-data-protection.md): customer data guarded at the bank's APIs; RLS with SSO;
 - notes added to 0006 (the filter), 0007 (both steps on 120b in `.env`) and 0021 (per-process secrets and the rate limiter);
 - none removed: each records a real decision.
 
-**Numbers:** offline tests **275 → 297 pass** (22 new: speech filter). No Groq calls. Smoke set not run (quota).
+**Numbers:** offline tests **275 → 297 pass** (22 new: speech filter). No test LLM calls. Smoke set not run (quota).
 
 **Live:** needs a brain restart.
 
@@ -421,7 +421,7 @@ The remaining gap is fixed: after a debit-card change succeeds, if the call had 
 
 **Seen in call e0f24b03, not fixed:** turn 6 (English) was answered in Hinglish, carried over from turn 5's Hindi.
 
-**Numbers:** offline tests **297 → 316 pass** (19 new: charges clarify, reply reading, mixed script, card call replay). No Groq calls. Smoke set not run (quota): the router and answer behaviour on the real LLM is not measured.
+**Numbers:** offline tests **297 → 316 pass** (19 new: charges clarify, reply reading, mixed script, card call replay). No test LLM calls. Smoke set not run (quota): the router and answer behaviour on the real LLM is not measured.
 
 **Live:** needs a brain restart.
 
@@ -473,7 +473,7 @@ Docs only, no code change.
   - first audio of the real answer **3.6 s typical, 5.8 s slow** (22 recorded turns; "one moment" plays at 2.3 s);
   - signing: HMAC 6 µs, ES256 56/132 µs, RSA sign 1.1 ms (keep HMAC for the OTP).
 
-### 12 Nov: echo fix in the browser console (UI only; ADR 0028 supersedes 0013)
+### 12 Nov: echo fix in the browser console (UI only; ADR 0013 supersedes 0013)
 
 - Chrome's echo canceller only subtracts audio from a WebRTC connection; our agent audio played through Web Audio.
   `ui/lib/echo-safe-output.ts` plays it through a loopback of two peer connections in the page and an `<audio>` element
@@ -497,7 +497,7 @@ Docs only, no code change.
   - Transcribe streaming $0.01/min (about twice Sarvam);
   - Polly Neural $16 per 1M characters (half Sarvam v3; Generative voices not offered in Mumbai);
   - Sarvam's own models can be self-hosted in our AWS account (Saaras v3: $4/h software fee).
-- **Groq 429s on 13 Nov explained** (no code change caused them).
+- **LLM 429s on 13 Nov explained** (no code change caused them).
   - The free tier allows 8,000 tokens a minute, about one full turn.
   - A product question makes 2 LLM calls, and a mid-sentence pause re-ran the same question 2 s later.
   - The understanding prompt is the same size as on 11 Nov (3,221 vs 3,222 tokens).
@@ -508,7 +508,7 @@ Docs only, no code change.
   root `.dockerignore`, `deploy/ecs/*-task-definition.json`, `deploy/README.md`. No Compose (ECS doesn't use it).
   UI change: `NEXT_PUBLIC_API_URL=/` means "API on the same address" (the ALB routes `/v1/*` to the brain); `tsc` passes.
   Limit: run exactly one brain task until pending-work B2.1-B2.3 are done.
-- **Context clean-up so a new session works:** `context/pending-work.md` (new); ADR 0028; CLAUDE.md, this file,
+- **Context clean-up so a new session works:** `context/pending-work.md` (new); ADR 0013; CLAUDE.md, this file,
   `architecture.md`, `project-overview.md`, PROJECT-GUIDE §21 and the go-live checklist corrected where they had gone stale.
 
 ### 14 Nov: one project guide (documents only, no code change)
@@ -528,7 +528,7 @@ Docs only, no code change.
   templates) folded into **0024** (how the agent replies); 0001 (record ADRs) folded into `adr/README.md`, which now also
   says "keep the set small; removed numbers are never reused". 0001, 0013 and 0023 are in git history (under the old
   `docs/adr/` path); 0028 was never committed, so its full text lives on only in 0012. References in the guide, READMEs, context files, the
-  briefing and ADR 0025 updated; older log entries above keep the old numbers (see the ADR README for the mapping).
+  briefing and ADR 0008 updated; older log entries above keep the old numbers (see the ADR README for the mapping).
   Reviewed the other 24 and kept them: each records a separate decision (e.g. 0021 Redis/Kafka vs 0026 stateless LLM;
   0009 ports vs 0025 selective reads, a different status: design only).
 
@@ -596,10 +596,10 @@ The embed and rerank models can now run in a separate process, so brain copies o
   (p95 70 → 76); rerank 16 passages p50 230.6 → 236.0 ms (p95 236 → 241). **About +12 ms per question in http mode**,
   most of it local HTTP and JSON on Windows. Local mode: no change. Not measured on AWS yet.
 - Smoke set (local mode, the default): **19 / 24 passed (79.2%)**, `evals/reports/smoke-20261116-1111*.md`. About 40 real
-  Groq requests in total (the cache was stale from the 11 Nov prompt changes); a repeat run made 1. The 5 misses are
+  LLM requests in total (the cache was stale from the 11 Nov prompt changes); a repeat run made 1. The 5 misses are
   understanding and dialogue choices (A1, A3 multi-request kinds; G1 variant clarify; R5 "how do I block" treated as an
   action; D1), not search. There is no earlier smoke run on the 11 Nov code to compare with, so this is the new baseline.
-- **Found, not fixed:** `python -m evals.smoke` crashes on Windows while closing the Groq client at the very end
+- **Found, not fixed:** `python -m evals.smoke` crashes on Windows while closing the test LLM client at the very end
   ("Event loop is closed"), so it never writes its report. The results were saved with a throwaway wrapper.
 
 **Live:** nothing changes for the running demo (local is the default). A brain restart picks up the new code.
@@ -650,7 +650,7 @@ the guide and diagrams.
   shows `live_calls` and stays ready. Metrics `brain_live_calls`, `brain_calls_refused_total`. The counter is freed in
   an outer `finally`: the first version leaked a line when the task was cancelled during clean-up (found by the new test).
 - **Numbers:** offline tests **323 → 324 pass** (1 new: `test_live_calls_over_the_limit_are_refused`). UI build passes.
-  No Groq calls; smoke set not run (no change to answers or routing). The demo handles 1–2 calls, so the limit of 9
+  No test LLM calls; smoke set not run (no change to answers or routing). The demo handles 1–2 calls, so the limit of 9
   changes nothing in normal use.
 - **Live:** the UI note is live (hot reload). **The brain needs a restart** to pick up the limit.
 - **Found:** silent calls alone measure ~1–1.3% beyond the detector on the laptop. With turn bursts, real calls may
@@ -703,7 +703,7 @@ the guide and diagrams.
 ### 16 Nov (7): Sarvam speech made ready for the trial credits (code; needs the key and a brain restart)
 
 The owner has temporary Sarvam access (₹100 of credits). Plan: Sarvam STT + TTS while credits last, then back to
-Whisper + Edge. The LLM stays on Groq. The `SarvamSTT` / `SarvamTTS` adapters already existed but had never run; they
+Whisper + Edge. The LLM stays on the test service. The `SarvamSTT` / `SarvamTTS` adapters already existed but had never run; they
 were checked against docs.sarvam.ai and fixed.
 
 | Change | Why |
@@ -719,9 +719,9 @@ were checked against docs.sarvam.ai and fixed.
 
 - `brain/.env` got a commented Sarvam block (key empty, providers commented out), so the running demo is unchanged.
 - The `sarvamai` SDK was not added: httpx already does the two REST calls; one fewer dependency for the security review.
-  The chat-completion test script from Sarvam's onboarding prompt was skipped: the LLM stays on Groq.
+  The chat-completion test script from Sarvam's onboarding prompt was skipped: the LLM stays on the test service.
 - Tests: offline **343 pass** (328 before; +15 in `tests/test_sarvam.py`, Sarvam faked with `httpx.MockTransport`).
-  No Groq or Sarvam requests were made. Smoke set not run (no change to text answers).
+  No test LLM or Sarvam requests were made. Smoke set not run (no change to text answers).
 - **Not verified (no key yet):** real Sarvam replies, the actual stream format, latency, Hinglish quality of `codemix`
   and `priya`'s voice. Run `sarvam-check` first.
 - Credit budget (Nov 2026 prices): STT ₹0.49 a minute; Bulbul v3 ₹3 per 1,000 characters. ₹100 ≈ 33,000 spoken
@@ -737,7 +737,7 @@ v4-flash at 60; price ₹2 per 1,000 characters after the launch offer ended 12 
 
 | Change | Why |
 |---|---|
-| **Speech connections kept 300 s** (httpx default was 5 s) for Groq Whisper and Sarvam | Most turns of a call paid a fresh TLS handshake (100-250 ms). Affects today's Groq STT too. Same as the LLM client |
+| **Speech connections kept 300 s** (httpx default was 5 s) for Whisper and Sarvam | Most turns of a call paid a fresh TLS handshake (100-250 ms). Affects today's Whisper STT too. Same as the LLM client |
 | Connections opened when a call starts (`VoiceRuntime.warm`, a tiny free GET) | The first turn doesn't pay the handshake either |
 | STT default `saaras:v4` (was v3) + key terms from `STT_VOCABULARY` (39 product and banking words) | Sarvam's current default, same price, codemix supported; key terms do what the Whisper word list does |
 | TTS default `bulbul:v4-flash` (was v3), voices per language: Ishita (`ishita_en_customer`, `ishita_hi_banking`, `ishita_enhi_customer`) | ₹2 vs ₹3 per 1,000 characters, twice the rate limit; customer/banking personas; the same voice in all three languages |
@@ -747,11 +747,11 @@ v4-flash at 60; price ₹2 per 1,000 characters after the launch offer ended 12 
 
 - Kept: HTTP streaming (the benchmark found it faster than one WebSocket per request).
 - Not done: Malayalam and 8 kHz phone audio (later, with Cisco); a second voice provider for comparison.
-- Tests: offline **347 pass** (343 before; +4). No Groq or Sarvam requests.
+- Tests: offline **347 pass** (343 before; +4). No test LLM or Sarvam requests.
 - **Not verified:** the Ishita persona IDs come from Sarvam's voices page, not a live call (a wrong ID shows as a 400
   in `sarvam-check`); v4-flash voice quality against v3 (no published study); the latency gain from keep-alive was not
   measured here (it needs live calls).
-- Live: no. The keep-alive change also reaches the current Groq Whisper path after a brain restart.
+- Live: no. The keep-alive change also reaches the current Whisper path after a brain restart.
 - Later the same day: `sarvam-check` sentences now carry the words most often said wrong (AU, Zenith+, Laksya, BSBDA,
   0101, KYC, OTP, UPI, NEFT, EMI, an amount, a rate) and go through the live call's pronunciation rewrite
   (`speech_text`), so the WAVs are what a caller hears. One take by default; about 350 characters per model, about ₹2
@@ -780,14 +780,14 @@ v4-flash at 60; price ₹2 per 1,000 characters after the launch offer ended 12 
 
 Reviewed the owner's four live calls of 16 Nov, 23:39-23:58 IST (Ravi `54aa55be`, Pooja `d48a5afe`, Sunita
 `f4d36d3a`, Imran `210b57c4`): transcripts, traces, logs, and the recordings themselves. The recordings were decoded
-and measured (caller and agent channels), and each agent reply was transcribed back with Groq Whisper as a
+and measured (caller and agent channels), and each agent reply was transcribed back with Whisper as a
 pronunciation check (no listening by Claude; tone and warmth need the owner's ear).
 
 What the calls showed (issue → fixed or not):
 
 | # | Issue | Status |
 |---|---|---|
-| 1 | All 4 failed turns were Groq **429 tokens-per-minute** (8k TPM; the understanding call alone is ~3.8k tokens) | Owner: ignore for now. Proposed, not built: error reply in the call's language (it fell back to English for Hindi callers), and the error's "I can connect you to our team" made a real offer so "yes" transfers without the LLM |
+| 1 | All 4 failed turns were LLM **429 tokens-per-minute** (8k TPM; the understanding call alone is ~3.8k tokens) | Owner: ignore for now. Proposed, not built: error reply in the call's language (it fell back to English for Hindi callers), and the error's "I can connect you to our team" made a real offer so "yes" transfers without the LLM |
 | 2 | Brackets in templates: "मोबाइल (आख़िरी अंक 0107)", "(ending 0105)", nested "on hold (card authorisation pending (fuel station))"; heard as one run-on phrase | **Fixed** in the text sent to TTS: an aside becomes commas (`spoken_punctuation` in `numbers.py`). Screen text unchanged |
 | 3 | "6-digit" in the code prompt, heard "six dash digit" | **Fixed**: a hyphen after a digit becomes a space (a range like 5-10 keeps it); "&" said "and" / "और" |
 | 4 | Dates read like a statement: "On Thursday, 5 November 2026, at 21:40"; "10 Dec 2026"; Hindi "1 नवंबर 2026, रविवार को, 9:30 बजे" | **Fixed** (`personal.day`, `_when`): full month, no year when within ~6 months, 12-hour time with part of day ("9:40 at night", "शाम 4:30 बजे", "subah 9:05 baje"). Changes the screen text too |
@@ -807,7 +807,7 @@ What the calls showed (issue → fixed or not):
 - Research (Sarvam's v4-flash best-practice guide; voice-agent prompt guides from LiveKit, Vapi, Parloa and others):
   short sentences, punctuation for pauses, send whole sentences (we already do), let the TTS read normal numbers, no
   SSML on v4-flash, pace 1.1-1.2 for "professional IVR". Not adopted: rewriting the LLM prompt (the deterministic
-  text layer covers templates and LLM text alike, and a prompt change would need a full re-measure on Groq quota); a
+  text layer covers templates and LLM text alike, and a prompt change would need a full re-measure on LLM quota); a
   separate "speech response" LLM pass (adds latency); Sarvam's `dict_id` (the guide's own parameter table doesn't
   list it for v4-flash). Noted for later: Sarvam says romanised Hindi ("Aapka order...") sounds worse than Devanagari
   with English words in Latin ("आपका order..."); our Hinglish templates are romanised.
@@ -817,7 +817,7 @@ What the calls showed (issue → fixed or not):
   `DEMO_TODAY` is fixed when the brain starts, so a brain left running past midnight still treats yesterday as today.
 - Tests: offline **363 pass** (349 before; +14). UI `tsc` passes (`bun run build` not run: the dev server is live).
 - Live: UI yes; brain changes need a restart. Changed phrases will be re-recorded once by Sarvam (a few paise).
-- Smoke set after the change: 18/24 (75.0%), 0 Groq requests; the two new misses were the owner's real block of
+- Smoke set after the change: 18/24 (75.0%), 0 LLM requests; the two new misses were the owner's real block of
   Ravi's card 6712 in call 1 ("already blocked"). The smoke run puts the demo cards back afterwards; the next run was
   **19/24 (79.2%), same as 16 Nov**.
 - **Eval runs no longer fill /calls.** `evals.smoke` and `evals.benchmark` ran against the real database, so each run
@@ -840,10 +840,10 @@ What the calls showed (issue → fixed or not):
 
 - Model choice asked by the owner (both steps on 120b today): see the reply of 17 Nov; not changed.
 - Tests: offline **370 pass** (363 before; +7). Smoke pinned to 120b (the cached baseline): **19/24 (79.2%), the same
-  5 misses as 16 Nov, 0 Groq requests**. UI `tsc` passes.
+  5 misses as 16 Nov, 0 LLM requests**. UI `tsc` passes.
 - Quota note: `brain/.env` was edited at 10:52 and now has `ANSWER_MODEL` / `UNDERSTAND_MODEL` commented out, so the
   code defaults apply (understanding **20b**, answer 120b). A smoke run started after that missed the cache (the model
-  is part of the key) and made 19 real 20b requests (~65k tokens) before it was stopped; Groq then reported the 20b
+  is part of the key) and made 19 real 20b requests (~65k tokens) before it was stopped; the test LLM then reported the 20b
   **daily token limit (200k) used up** (the post-call judge also runs on 20b). The running brain still has the models it
   loaded at start; a restart with the lines commented would put understanding on 20b.
 
@@ -891,7 +891,7 @@ tickets go with it). The first restart re-seeds once (no date recorded yet).
 Not changed: a clarifying question for "kitne loan baaki" (answering both readings costs no extra turn); the
 understanding step merging the previous question into its rewrite ("...अगली किश्ती कब है और मेरे कितने loan बाकी हैं?"):
 a prompt change, left for a routing-set run; the 6-system profile read per turn (see part 3). Answer wording changed, so
-the next smoke run will miss the cache on multi-turn items (their history text changed) and spend some Groq requests.
+the next smoke run will miss the cache on multi-turn items (their history text changed) and spend some LLM requests.
 Tests added: Pooja's total / Rajesh / salary yes, Sunita's loan count, stale re-seed. Not run yet.
 
 ### 17 Nov (5): PM review across all recordings (code; brain needs a restart; tests written, not run)
@@ -909,7 +909,7 @@ transactions read as three, account digits). Triage of the rest:
 | Handoff "context package" | Already built | The desk note carries reason, department, verified + time, customer / segment / RM, last questions, actions done with references, alerts, call facts, language |
 | Per-turn language detection | Already built | Understanding returns the language every turn; one-word replies keep the call's language (17 Nov) |
 | Global sort for "last 5 across accounts" | Already built | Merged and sorted by date and time before the count is applied |
-| Verify state after an action; code decides success | Already built | Card actions read the bank state back (ADR 0008) |
+| Verify state after an action; code decides success | Already built | Card actions read the bank state back (ADR 0005) |
 | Response relevance validator, response modes, interruption types | Covered | Topic/detail templates, `asked_only` code rules, "never substitute" EMI rule, `read_reply`, account choice, stop words. A separate validator layer would duplicate these |
 | Fraud taxonomy as separate workflows | Mostly built | lost card, unrecognised debit, OTP shared, other fraud are separate `risk` flows in code with their own steps. Phishing/scam and account-compromise flows are not built |
 | Shared OTP: transfer without asking; don't send another OTP; check logins, devices, payees | Not built: bank policy | Needs AU's fraud procedure (already an open question). The mock bank has no login/device/payee events |
@@ -953,9 +953,9 @@ bunching input; a cost-per-minute split by supplier already exists on the Cost s
 
 ### 17 Nov (6): regression pack run, data audit, fixes (code; brain needs a restart)
 
-**Pack:** `evals/regression.yaml` (22 conversations from the PM's test plan, typed, real Groq 120b, replay-cached), run by
+**Pack:** `evals/regression.yaml` (22 conversations from the PM's test plan, typed, real test LLM 120b, replay-cached), run by
 `python -m evals.smoke --pack regression --keep` (`--keep` leaves the calls on /calls; the report has full transcripts;
-an item can run with the LLM down; the run stops at Groq's daily limit). First run 12:21-12:55: 61/69 turns passed the
+an item can run with the LLM down; the run stops at the LLM's daily limit). First run 12:21-12:55: 61/69 turns passed the
 checks, and reading the transcripts found 9 groups of problems (report `evals/reports/regression-20261117-125511.md`).
 
 **Data audit** (live mock bank): one real gap - Sunita (107) had **no transactions** at all (4 added to the seed). The
@@ -981,29 +981,29 @@ more ...). The bugs were places that threw that state away too early; fixed ther
 | "Stolen, but don't block it" offered a permanent block of a debit card | `no_block`: "All right, I won't block it. ... our fraud team should look at other ways to protect you. Shall I connect you?" | `asked_only`, `journeys.fraud` |
 | "Can I unblock it tomorrow?" offered to unblock now | `ask_only`: "Yes. It stays blocked until you ask us to unblock it; just call us when you're ready ..." | `asked_only`, `journeys.action` |
 | Bare "Yes." after "which one?" became a card-statement answer | Asked again, never a new request | `conversation._understood` |
-| Groq error message in English to a Hindi caller | The call's language, or Hindi for Devanagari input | `conversation.turn` |
+| LLM error message in English to a Hindi caller | The call's language, or Hindi for Devanagari input | `conversation.turn` |
 | Wording | Every EMI line names the loan; Hinglish / Hindi EMI lines start "Aapke / आपके ..."; "eMI" fixed; no transactions → "I don't see any transactions" (not "matching"); a named account is said ("...on your account ending 4512") | `personal` |
 
-Re-run on Groq (13:05-13:26, kept on /calls): fixed in the real run - balance / available / hold, home-loan follow-ups,
+Re-run on the test LLM (13:05-13:26, kept on /calls): fixed in the real run - balance / available / hold, home-loan follow-ups,
 "how much do I still owe?", EMI paraphrases (en / Hinglish / Hindi), the ₹10,000 complaint raised with a reference
 after the side question, OTP follow-ups, "so my account is safe?". Still wrong in that run, fixed afterwards in code:
 `no_block` / `ask_only` were set on the understanding but read from the request (now on both); "not sure" reads as a "no"
 (the extra fraud question now accepts it); "does that include ...?" is the scope reply when "include" is said; "do I
 need to explain again?" → "No, I'll pass on everything we've discussed"; "is the complaint registered?" → the reference
-from this call's record. The run stopped at **Groq's daily token limit** at R11 (the runner now writes its report even
-then). Not yet re-run on Groq: R11, R13, R16, R14-hi and the items changed since.
+from this call's record. The run stopped at **the LLM's daily token limit** at R11 (the runner now writes its report even
+then). Not yet re-run on the test LLM: R11, R13, R16, R14-hi and the items changed since.
 **EMI references (owner):** an EMI has no number of its own in the bank's records; the loan has one (LHO900101). With
 more than one loan every EMI line, bounced EMIs included, says the loan's last four digits ("The EMI on your home loan
 ending 0101 is ₹25,140, due on 10 December." / "आपके 0101 वाले होम लोन की अगली EMI ..."); the loan count lists them too.
 Offline tests **389 pass**.
-**Final runs (new Groq key, 14:00):** full pack **22/22**, 16 real requests (the rest cached); reading the transcripts
+**Final runs (new test LLM key, 14:00):** full pack **22/22**, 16 real requests (the rest cached); reading the transcripts
 found five more, fixed and re-run (R06, R11, R13, R26 all right): the corrections now run after the risk screen (it had
 rebuilt the fraud request and dropped `no_block`); "do I need to explain again?" while a transfer waits → "No, I've
 passed on everything ..." (no second transfer); "what is this payment for?" about the call's one hold → the hold
 explained; a bare "Yes." with nothing waiting → "anything else?" (no re-greeting); the mock bank re-seeded once so
 Sunita's new transactions exist. **Every EMI line now says the loan's last four digits, also with one loan** ("The EMI
 on your gold loan ending 0107 is ₹5,400 ..."), owner's request. Offline tests **389 pass**.
-Not changed: the eval's 25 s turn was Groq rate-limit waiting inside the eval runner, not the agent; "Grounding: high"
+Not changed: the eval's 25 s turn was LLM rate-limit waiting inside the eval runner, not the agent; "Grounding: high"
 means the facts came from bank records, not that the answer fits the question (that is what this pack and the call
 review check); security events (logins, devices, payees) after a shared OTP are not in the mock bank; whether to
 transfer without asking / skip the new OTP is AU policy (open question). Offline tests **389 pass**.
@@ -1045,8 +1045,8 @@ reversal recorded yet"; never guessed). The call state remembers what the call w
 `focus.loan`) - no new state manager.
 
 **Tests:** offline **394 pass**. New targeted pack `evals/checks.yaml` (11 conversations, PM test list A/C/D/E merged),
-run on Groq 120b and kept on /calls; after the fixes every turn is right (reports `evals/reports/checks-20261117-*.md`).
-The slow turns in those reports (18-28 s) are the runner waiting for Groq's free-tier rate limit (understanding time ≈
+run on the test LLM 120b and kept on /calls; after the fixes every turn is right (reports `evals/reports/checks-20261117-*.md`).
+The slow turns in those reports (18-28 s) are the runner waiting for the LLM's free-tier rate limit (understanding time ≈
 total time); the agent's own work was 0.1-0.2 s. Regression R03/R22 expectations updated for the new behaviour (not re-run).
 
 **Browser audio (muffled agent, own voice from the left speaker):** the app never routes the microphone to the
@@ -1057,7 +1057,7 @@ Communications → "Do nothing". No app change made.
 
 **Docs (later the same day):** PROJECT-GUIDE §25.6 (14–17 Nov history), §33 (every code file: why, what, who uses it) and §34 (how a reply is made; the LLM-writes-a-slot-template idea compared with fixed templates and rephrasing; proposals not built).
 **Cleanup (later the same day, owner-approved list):** removed `evals/benchmark.py`, `routing.yaml`, `decisions.yaml`, `context_replay.py` + `evals/fixtures/`, `stt_ab.py` (one-off or superseded tools; the rate-limit helpers moved into `evals/smoke.py`); `evals/checks.yaml` merged into `regression.yaml` (33 conversations); `docs/manual-test-scripts.md` merged into `docs/test-call-scripts.md` (Part D); unused `audio.ms_to_bytes`, `audio.strip_wav_header`, `Player.has_pending`, `ui/components/ui/separator.tsx` removed; the four template helpers now share `personal.fill()`; `_ms` defined once. Not merged (they differ): the two `_norm` (review vs evals), the two `words` (one keeps apostrophes); `_f` kept in both adapters (merging would tie the mock bank to the HTTP adapter). Offline **394 pass**; UI build passes. Docs and comments updated.
-**Reply language (late 17 Nov, live call 7fa9b902):** an English "hey" was transcribed as "हो"; any Devanagari letter (and the LLM's label) made the reply Hindi for the whole English question. Now code decides per turn from the caller's words (`conversation.reply_language`): an explicit request first; fillers and greetings ignored (a filler-only turn keeps the call's language, on the first turn the language picked at the start); mostly Devanagari → Hindi; mostly Latin → English or Hinglish, never Hindi. Guide §27.3. Offline **395 pass**; R09, R11, R03b, R14-hi, C3 rerun from the cache, all right (no Groq requests).
+**Reply language (late 17 Nov, live call 7fa9b902):** an English "hey" was transcribed as "हो"; any Devanagari letter (and the LLM's label) made the reply Hindi for the whole English question. Now code decides per turn from the caller's words (`conversation.reply_language`): an explicit request first; fillers and greetings ignored (a filler-only turn keeps the call's language, on the first turn the language picked at the start); mostly Devanagari → Hindi; mostly Latin → English or Hinglish, never Hindi. Guide §27.3. Offline **395 pass**; R09, R11, R03b, R14-hi, C3 rerun from the cache, all right (no test LLM requests).
 **Call 264e51d7 (late 17 Nov, Edge TTS; code changed, no tests run by the owner's choice):** the judge flagged turns 3 and 4. "How much have I **paid** across all my loans?" got the outstanding balances (the LLM said `amount_due`, which the repaid rule skipped); "how much is left and how many instalments are left?" lost the count; "what about the instalments?" got only the next EMI. Now `understanding.loan_facets()` reads which loan figures the caller asked for (amount repaid, outstanding, EMIs paid/left) from their words and each one gets its own request (the LLM's own reading, e.g. next EMI, is kept first); the last EMI is said once when the debit day is the due day. "Mobile ending 0101" was right (Ravi's mobile 9000000101; his loan also ends 0101). **The 15 s gap after verification** was Edge TTS: the live call synthesises "Thank you, you're verified" before it starts the waiting answer, and Edge took about 13 s (no error logged). Left as is by the owner (Sarvam takes 1-2 s); a fix would be to play that line from the phrase cache.
 **Judge rubric (late 17 Nov):** `review.RUBRIC` now lists the failure patterns found on 16-17 Nov (wrong figure for what was asked: paid vs outstanding, last vs next EMI, debit vs due date, hold vs deducted, pending vs reversed; a part of a question unanswered; lost thread on follow-ups; card consent and scheduled requests; invented promises and duplicate transfers; reply language; unnatural phone speech; an inactive balance shown as usable), each mapped to a finding category, and says bank-data answers are templates (fix_area router or bank_templates, not answer_prompt). critical_failure also covers an action different from what was asked. Judge runs after the call: no effect on call latency; about 450 more prompt tokens per judged call. **Real bank APIs:** guide §29.5 now lists the fields the answers rely on and what happens without each.
 **18 Nov (code, no tests run by the owner's choice):** (1) two requests in one sentence: `understanding._add_missing` adds a plainly said second request the router left out ("my balance", "money got deducted" as a report, not a question); (2) "How do I block my card if I lose it?": `guard.asks_how` makes a how-to about a card action a product question (no verification, nothing done); (3) the variant question now says how many there are and names four ("We have 13 savings accounts, like …"), the matched ones first, then the knowledge base's catalogue (`retrieval.family_variants`); (4) pending-work A7, a pause splitting one question: an opener with no question ("I have a question.", "mujhe kuch poochna hai") counts as unfinished (`turntaking._OPENER`), caller speech within 1.5 s of the reply's first audio is merged with the last question (`session.CONTINUE_MERGE_S`), and a new personal question within 60 s of a valid code keeps that code (`auth.REUSE_CODE_S`, event `otp_reused`). Brain restart needed. **Evaluation report:** `docs/evaluation-report.md` (all saved numbers, per language from the 3 Nov golden run, judge averages over 23 calls; how to refresh). The older smoke and benchmark report files are no longer in `evals/reports/` (the 84% routing figure is from this tracker).
@@ -1065,7 +1065,7 @@ Communications → "Do nothing". No app change made.
 **AWS pilot pack (18 Nov, docs + DDL, no code change):** `deploy/database/01_bootstrap.sql` (login `au_voice_app`, database `au_voice`, pgvector; run by the RDS master user) and `02_schema.sql` (all 33 tables of migrations 001-011 plus `corebank.seed_info` and the bge-m3 HNSW index, created as `au_voice_app`, migrations recorded as applied), for the manager to run. One database, two schemas (`public` app data, `corebank` mock bank). Tested on a throwaway Postgres 16: both files run, the app as `au_voice_app` skips all migrations, seeds and re-seeds (TRUNCATE), owns every table. `deploy/aws-pilot-guide.md`: RDS/S3 settings, why the app login must own its tables, later migrations (app applies, or DBA first), what is deployed (2 Dockerfiles, 3 images: au-brain without models + au-ui on one EC2 with Docker Compose behind an ALB, au-search on SageMaker), who talks to whom, security groups, IAM, what each kind of change rebuilds and restarts, rollback, and a CI/CD design (PR tests, build to ECR on main, deploy over SSM, approval for production, manual search pipeline). `deploy.sh`, the compose file and the workflow are sketched in the guide, not added. Diagrams (owner: Mermaid in md only, no HTML; the HTML page and its artifact were deleted): `docs/diagrams/diagrams.md` §11 solution architecture (layers like a vendor slide), §12 AWS pilot deployment, §13 DFD level 0, §14 DFD level 1 (processes, data stores, trust boundaries), §15 deploy and CI/CD. All 5 render (Mermaid 11.4.1).
 **draw.io diagrams (18 Nov, owner asked, presentation style like a vendor slide):** `docs/diagrams/drawio/` 01 solution architecture, 02 AWS deployment (official AWS icons, resolved styles so the desktop app shows them), 03 DFD level 0, 04 DFD level 1, 05 CI/CD, 06 logging, monitoring and audit (where each log is stored), 07 database layout; plus §16 card-block sequence (Mermaid). Listed in `diagrams.md` (draw.io versions).
 **AWS layout decided (19 Nov, owner): brain + UI on ECS Fargate, search on SageMaker** (dedicated GPU = the alternative, `SEARCH_PROVIDER=http`). The brain never loads the search models on AWS (`local` is laptop-only). `deploy/ecs/brain-task-definition.json`: Fargate, 2 vCPU / 8 GB, 40 GB task storage, no GPU / `DEVICE`, `SEARCH_PROVIDER=sagemaker`, `SAGEMAKER_ENDPOINT=au-search`, `SPEECH_FALLBACK=false`, `S3_PREFIX`, health grace 120 s. `search-task-definition.json` now uses the `au-search` image (kept for the GPU option). `deploy/aws-pilot-guide.md` §3–5 rewritten for ECS (task definitions instead of compose, execution/task roles, services table with min 0 % / max 100 % and circuit-breaker rollback for the brain, ECS deploy in CI/CD). `deploy/README.md` and the Dockerfile header comments updated. draw.io 01 (label), 02 (ECS cluster box, Docker volume removed, ECS icon instead of SSM), 05 (register revision → update-service → circuit breaker). Mermaid diagrams not changed (owner's choice). No app code changed; nothing run on AWS.
-**Revised the same day (ADR 0028): brain on ECS with EC2 capacity (Managed Instances, `c7i`), UI on Fargate, search on SageMaker.** Fargate dropped for the brain: it pulls the several-GB image at every start (deploys and replacements take minutes), no CPU choice, about ₹15–35k/month more; EC2 caches the image and matches the cost sheet. Brain task definition: `requiresCompatibilities` EC2 + MANAGED_INSTANCES, 2 vCPU / 3.5 GB (4 per c7i.2xlarge), no extra task storage. Pilot guide §3–5, deploy README, Dockerfile header and draw.io 01/02/05 updated. Open: the Managed Instances fee for Mumbai, whether AU security requires host agents (then our own EC2 group), whether `ulimits`/`initProcessEnabled` are accepted on Managed Instances. Cost sheet: the GPU search lines are still EC2 g6.xlarge × 2 (stale for SageMaker); see the open questions.
+**Revised the same day (ADR 0013): brain on ECS with EC2 capacity (Managed Instances, `c7i`), UI on Fargate, search on SageMaker.** Fargate dropped for the brain: it pulls the several-GB image at every start (deploys and replacements take minutes), no CPU choice, about ₹15–35k/month more; EC2 caches the image and matches the cost sheet. Brain task definition: `requiresCompatibilities` EC2 + MANAGED_INSTANCES, 2 vCPU / 3.5 GB (4 per c7i.2xlarge), no extra task storage. Pilot guide §3–5, deploy README, Dockerfile header and draw.io 01/02/05 updated. Open: the Managed Instances fee for Mumbai, whether AU security requires host agents (then our own EC2 group), whether `ulimits`/`initProcessEnabled` are accepted on Managed Instances. Cost sheet: the GPU search lines are still EC2 g6.xlarge × 2 (stale for SageMaker); see the open questions.
 **Open:** "And when is the next one?" after a balance answer is read as the next EMI (the only "next" in the call); the
 PM asks for a clarify only when genuinely ambiguous - left as is. Customers with zero transactions, only incoming UPI,
 only failed transactions or several holds don't exist in the mock data (not added).
@@ -1107,7 +1107,7 @@ agent on the right.
   distortion. Only 8 fragments in 12 calls were long enough (≥ 350 ms) to start a barge-in check. Those lower
   the agent's volume to 30% for a moment, which is the likely "not played fully".
 - **A dedicated WebRTC server would not change this.** Echo is removed on the device with the speaker and mic. The
-  page already plays the agent through a WebRTC loopback, so the browser already treats it as a remote voice (ADR 0012).
+  page already plays the agent through a WebRTC loopback, so the browser already treats it as a remote voice (ADR 0009).
 - **Tried and dropped: an echo gate in the capture worklet.** It was simulated on the 12 recordings. It removed
   50–60% of echo fragments but also 40–55% of real caller interruptions, so barge-in would get worse.
 - **Windows:** one mic (Realtek "Microphone Array"), no Stereo Mix or loopback device. Windows audio enhancements are
@@ -1151,10 +1151,10 @@ TypeScript and `bun run build` pass. **Live:** the UI picks it up on reload, wit
 ### 18 Nov (1): tests and evals trimmed (code; brain needs a restart)
 
 - **Removed the eval API and `brain eval`** (`app/api/evals.py`, the CLI command, `EvalRunner.runs()`, the `requests.http`
-  section). They had no pacing or replay cache, so one run could spend the day's Groq requests, and a deployed endpoint
+  section). They had no pacing or replay cache, so one run could spend the day's LLM requests, and a deployed endpoint
   should not spend LLM quota. The golden set runs only with `python -m evals.golden_run` (paced, cached).
   The `EvalRunner` service stays; its test now calls it directly (`test_golden_runner_scores_and_writes_a_report`).
-- **Removed `tests/test_live_llm.py`** (2 real-Groq tests, always skipped) and the `live` marker. The smoke set covers
+- **Removed `tests/test_live_llm.py`** (2 real-LLM tests, always skipped) and the `live` marker. The smoke set covers
   the real LLM better. The test command is now plain `uv run pytest`; `-m "not live"` still works.
 - **Old local reports deleted** in `evals/reports/` (19 files, gitignored). Kept the latest of each kind:
   `smoke-20261117-114140`, `regression-20261117-230251`, `checks-20261117-161741`. Older report names quoted above
@@ -1164,7 +1164,7 @@ TypeScript and `bun run build` pass. **Live:** the UI picks it up on reload, wit
   (the FastAPI app that tests, evals, uvicorn and Docker import) stay separate.
 - Docs: smoke set size corrected to 24 (was "40"); stale routing-set and deleted-script references fixed in
   `pending-work.md`, the briefing and PROJECT-GUIDE.
-- **Numbers:** offline **395 pass** (395 + 2 skipped live before; the eval test was converted, not lost). No Groq calls.
+- **Numbers:** offline **395 pass** (395 + 2 skipped live before; the eval test was converted, not lost). No test LLM calls.
   **Live:** the brain still serves `/v1/evals` until it is restarted.
 
 ### 19 Nov (1): several questions in one sentence: the call agenda (code; brain needs a restart; tests written, NOT run)
@@ -1201,7 +1201,7 @@ TypeScript and `bun run build` pass. **Live:** the UI picks it up on reload, wit
 - **Evals:** smoke A1 now expects `kinds: [personal]` + a second turn that must say "recognise"; regression pack section
   F (5 conversations: five questions, verification in the middle, Hinglish skip / choose, a question in the middle,
   Hindi goodbye reminder). **Not run.** The prompt changed, so the replay cache misses: the next smoke run makes real
-  Groq requests (about 24–50).
+  LLM requests (about 24–50).
 - **Behaviour change to know:** 3+ questions are no longer all answered in one long reply; leftovers are offered, not
   run automatically.
 - **Live:** nothing until the brain is restarted.
@@ -1235,7 +1235,7 @@ TypeScript and `bun run build` pass. **Live:** the UI picks it up on reload, wit
   | MongoDB Atlas | 550–800 |
 
   Recordings are excluded (the same in every option). Several prices are US list prices, not Mumbai.
-- **Needs before building:** the owner's and manager's decision; a new ADR (touches ADRs 0003, 0014, 0021, 0026); a latency measurement before and after (estimated 10–30 ms saved per turn, not measured); the retention period from AU compliance; the real call volume (docs still say a 12,500/day placeholder).
+- **Needs before building:** the owner's and manager's decision; a new ADR (touches ADRs 0002, 0008); a latency measurement before and after (estimated 10–30 ms saved per turn, not measured); the retention period from AU compliance; the real call volume (docs still say a 12,500/day placeholder).
 
 ### 21 Nov (2): storage without Postgres, re-assessed (analysis in chat, no code change)
 
@@ -1304,7 +1304,7 @@ TypeScript and `bun run build` pass. **Live:** the UI picks it up on reload, wit
 ### 20 Nov (4): ONNX Runtime option built and measured (code; brain needs a restart only to use it)
 
 - `SEARCH_RUNTIME=torch|onnx` (default torch); `OnnxEmbedder` / `OnnxReranker`; `download_models.py --onnx` (BAAI's
-  `onnx/` for bge-m3, onnx-community fp32 reranker, pinned + SHA-256); new dependency `onnxruntime` 1.32. ADR 0029 (Proposed).
+  `onnx/` for bge-m3, onnx-community fp32 reranker, pinned + SHA-256); new dependency `onnxruntime` 1.32. ADR 0003 (Proposed).
 - **Measured on CPU, 12 KB questions, real search:** ONNX fp32 gives identical results (12/12 same top-5 order, scores
   equal to 5 decimals, embedding cosine 1.000000). Query embedding 232 -> 80 ms. Reranking 16 passages: no gain
   (~17 s vs ~17 s). int8 reranker (downloaded for the test only, not wired in): 1.8x faster (~11 s), top-1 12/12, top-5 4.92/5,
@@ -1327,7 +1327,7 @@ TypeScript and `bun run build` pass. **Live:** the UI picks it up on reload, wit
   purge deletes the document's vectors), `retrieval.py` (`_dense_chroma`, filtered to active versions),
   `container.py`, `cli.py`, `pyproject.toml` (optional extra `chroma`; `uv.lock` not updated yet).
 - Back to pgvector later: set `VECTOR_STORE=pgvector` on a Postgres with the extension; startup converts the column.
-- **Skipped:** tests for chroma mode, `pytest`, the smoke set, latency numbers, an ADR (cheap to reverse; ADR 0003
+- **Skipped:** tests for chroma mode, `pytest`, the smoke set, latency numbers, an ADR (cheap to reverse; ADR 0002
   stands for AWS). Owner asked for no runs. To check: `pytest` (pgvector path), then a chroma-mode start on the laptop.
 
 ### 20 Nov (5): `VECTOR_STORE=numpy` (code only; **not run or tested**)
@@ -1354,11 +1354,11 @@ TypeScript and `bun run build` pass. **Live:** the UI picks it up on reload, wit
 
 - Live call fbe5b9aa: "my last 5 transactions" failed with `json_validate_failed`. The understanding call had
   `max_tokens=800`; gpt-oss spent it all reasoning and returned nothing. 4 of 555 recorded understanding calls hit
-  800 (median 430, p90 543, p99 744). The cap was ours, passed to every provider (Groq and Bedrock).
+  800 (median 430, p90 543, p99 744). The cap was ours, passed to every provider (the test LLM and Bedrock).
 - Removed every output cap: understanding (800, and the lenient retry), spoken answer (700, which could cut a reply
   mid-sentence), handover summary (350), judge (1,600). `max_tokens` is now optional in the `LLM` port; when it's
   absent, neither adapter sends a cap.
-- Checked on Groq: a request with no cap is accepted and doesn't reserve a large token budget (2 test requests).
+- Checked on the test LLM: a request with no cap is accepted and doesn't reserve a large token budget (2 test requests).
 - Kept on purpose: timeouts (LLM 20 s, retry wait 4 s, bank 3 s, search 3 s: a caller is on the line) and the
   input trims on the summary (8,000 chars) and judge (9,000 chars) prompts (8k tokens/min on the free tier).
 - Offline tests: 418 pass. Smoke: **not run** (stopped at the owner's request). The replay cache key included the
@@ -1399,19 +1399,19 @@ TypeScript and `bun run build` pass. **Live:** the UI picks it up on reload, wit
 
 - Brain code: 16 Nov 2026 (search server B2.1, live-call limit, recordings via the file store B2.2, startup lock; local behaviour unchanged). If the running brain started before that, restart it (`python app.py` in `brain/`).
 - **328 offline tests** pass (16 Nov): `uv run pytest -m "not live"`. UI production build passes (12 Nov).
-- `.env` runs both LLM steps on `openai/gpt-oss-120b` (code default for understanding is 20b; ADR 0007 notes). The judge is 20b.
-- Groq free tier: 8,000 tokens a minute and a daily token cap per model. Expect 429s on fast product questions.
+- `.env` runs both LLM steps on `openai/gpt-oss-120b` (code default for understanding is 20b; ADR 0001 notes). The judge is 20b.
+- Free test LLM: 8,000 tokens a minute and a daily token cap per model. Expect 429s on fast product questions.
 
 ## Latest numbers
 
 | What | Result | Date and notes |
 |---|---|---|
-| Routing on the real LLM (partial run) | **32 / 38 right (84%)** | 5 Nov. The run stopped at the Groq daily limit; 16 items not run. Misses: "account maintained?", Hindi charge question, "will my FD renew", "was my card payment received", "annual fee on my card", "upcoming debits". |
+| Routing on the real LLM (partial run) | **32 / 38 right (84%)** | 5 Nov. The run stopped at the test LLM daily limit; 16 items not run. Misses: "account maintained?", Hindi charge question, "will my FD renew", "was my card payment received", "annual fee on my card", "upcoming debits". |
 | Golden set, best clean run | pass 72.4%, hit@3 91.1%, hit@5 93.7%, MRR 0.81, fact accuracy 78.1% | 3 Nov, older prompt. Later runs that day were distorted by rate limits and a GPU slowdown (since fixed). |
 | Understanding latency | ≈ 0.9 s p50 (old schema); the new schema measured +190 ms before it was made nullable, not re-measured since | 5 Nov |
 | Retrieval | ~85 ms warm | after the GPU warm-up fix |
 
-| First audio of the real answer (voice) | **3.6 s typical, 5.8 s slow**; "one moment" at 2.3 s | 12 Nov, 22 recorded turns, laptop + Groq + Edge TTS. Biggest parts: end-of-speech wait 1.1 s, understanding 1.35 s, search 0.8 s |
+| First audio of the real answer (voice) | **3.6 s typical, 5.8 s slow**; "one moment" at 2.3 s | 12 Nov, 22 recorded turns, laptop + the test LLM + Edge TTS. Biggest parts: end-of-speech wait 1.1 s, understanding 1.35 s, search 0.8 s |
 
 Re-measure after any voice or prompt change (pending-work A3).
 
@@ -1435,7 +1435,7 @@ An issue counts as done only when its **acceptance test passes**, not when code 
 | I | "So, you know" / "Oh dear" → full greeting | Fixed greeting template; fragments treated as turns | §4.4, §6.2 | open | Fragments get a short reply or none; greeting only once per call |
 | J | Explicit fraud-desk request asked "Is that okay?" | Every transfer asks consent | §6.3 | open | Explicit request transfers directly |
 | K | Unrecognised ₹2,000 debit → plain complaint | No fraud workflow states | Fraud trigger (fixed, not live) + full workflow (§3.4) | partly fixed | Card block offered first; "no matching debit" handled honestly |
-| L | Hears itself on speakers | Chrome doesn't echo-cancel Web Audio | WebRTC loopback playback (ADR 0012, formerly 0028, 12 Nov) | fixed in UI, not measured on hardware | `docs/echo-self-test.md` ≥ 15 dB |
+| L | Hears itself on speakers | Chrome doesn't echo-cancel Web Audio | WebRTC loopback playback (ADR 0009, formerly 0028, 12 Nov) | fixed in UI, not measured on hardware | `docs/echo-self-test.md` ≥ 15 dB |
 | M | OTP stored as a turn | Typed code took the normal path | Verification-state routing (§9.2) | open, **fix first** | A typed code never shows up in turns, logs or LLM input |
 | N | 429 → "I'm having trouble" for many turns | No fallback | Bounded retry + tested fallback + breaker (§7.3) | open | Forced 429 → answer from the fallback, or an honest callback offer |
 | O | Answers too long | No length guidance | Chunked explanations, top-3 lists (§4.1) | open | No reply over ~80 words without a check-in |
@@ -1471,9 +1471,9 @@ English answered in Hinglish, the "waiting" agenda item marked done; see the nex
 | Tests | `test_numbers.py`, `test_api_flow.py` updated to expect digits. **Not run** (owner: no tests on this laptop); syntax check only. |
 
 Research (no code change): Bedrock docs say gpt-oss reasoning is "on by default (effort configurable: low, medium, high)" but don't name the
-field; Converse takes extra model fields in `additionalModelRequestFields`. Our Bedrock adapter sends none (Groq sends
+field; Converse takes extra model fields in `additionalModelRequestFields`. Our Bedrock adapter sends none (the test LLM sends
 `reasoning_effort: low`). Also: the gpt-oss-120b model card lists **no geo (`in.`) inference profile**, only in-region
-ap-south-1, while `adapters/bedrock.py` and ADR 0026 say to use an India geo profile. To check.
+ap-south-1, while `adapters/bedrock.py` and ADR 0008 say to use an India geo profile. To check.
 Contextual openers (options A/B/C): none shortens the time to the real answer; decision pending with the owner.
 
 **Needs a brain restart** (speech text change).
@@ -1498,7 +1498,7 @@ Contextual openers (options A/B/C): none shortens the time to the real answer; d
   - Converse, not Responses.
 
   See `docs/deployment-options-and-costs.md`.
-- **Redis at the first multi-server deployment or not?** ADR 0021 (accepted) says add it then; the 12 Nov AWS proposal
+- **Redis at the first multi-server deployment or not?** ADR 0002 (accepted) says add it then; the 12 Nov AWS proposal
   and pending-work B3 say no Redis at launch (Secrets Manager + Postgres are enough for a few copies). A new ADR should
   supersede 0021 once decided.
 - `docs/deployment-options-and-costs.md` (and the local cost workbooks) are missing from the folder but still linked
@@ -1518,7 +1518,7 @@ Contextual openers (options A/B/C): none shortens the time to the real answer; d
   - EKS or ECS as their standard (we propose ECS);
   - a human agent's cost per call.
 
-- Is sending (redacted) call transcripts to the judge model approved for this data? It is the same provider (Groq) as the
+- Is sending (redacted) call transcripts to the judge model approved for this data? It is the same provider (the test LLM) as the
   agent, but a separate model does not mean a separate privacy or compliance boundary. Same for transcript retention.
 
 - English "difference between A and B" makes the router write `kind: "compare"` (repaired in code, no extra call).
@@ -1532,8 +1532,8 @@ Contextual openers (options A/B/C): none shortens the time to the real answer; d
 - Retention and deletion policy for call facts (purpose, spend, travel); today they live only for one call.
 
 - The eight PM questions in PHASE-4-PLAN §19: top call reasons, API catalogue and sandbox, allowed actions, document ownership and effective dates, compliance wording, real queues and hours, languages, target benchmarks.
-- Paid Groq tier to remove the daily limit? (PHASE-4-PLAN §10)
-- Groq free tier: the daily **token** limit (200k on the 20b model) allows only about 60 understanding calls a day with the v2 prompt. Paid tier, a smaller prompt, or a second key? (PHASE-4-PLAN §10 assumed the request limit binds)
+- Paid test LLM tier to remove the daily limit? (PHASE-4-PLAN §10)
+- Free test LLM: the daily **token** limit (200k on the 20b model) allows only about 60 understanding calls a day with the v2 prompt. Paid tier, a smaller prompt, or a second key? (PHASE-4-PLAN §10 assumed the request limit binds)
 - Highest-rate questions read from a table can pick the wrong row (the figure check passes any real figure). Better table chunking or a deterministic lookup?
 - Green FD (AU Planet First) says "up to 7.90%" in the CASA+TD docx; the rate card has no Green FD row. Is 7.90% right for that product? Left unchanged.
 
@@ -1552,7 +1552,7 @@ Contextual openers (options A/B/C): none shortens the time to the real answer; d
 ## Session notes
 
 - 5 Nov: Phase 4 plan written after reviewing all calls. The owner wants to run Phase 4 in a fresh chat; this file and `CLAUDE.md` exist so that works.
-- Benchmark tooling: `brain/evals/benchmark.py` has a Groq 429 retry wrapper (`Patient`) and a token pacer. It still can't get past the daily request limit, which is why PHASE-4-PLAN §10 redesigns testing.
+- Benchmark tooling: `brain/evals/benchmark.py` has an LLM 429 retry wrapper (`Patient`) and a token pacer. It still can't get past the daily request limit, which is why PHASE-4-PLAN §10 redesigns testing.
 
 
 ---
@@ -1587,8 +1587,8 @@ Code is written on the owner's own laptop and **run for real on the company lapt
 
 | | Owner's laptop (writing, small checks) | Company laptop (real runs and demos) |
 |---|---|---|
-| LLM | Groq, gpt-oss-120b (`LLM_PROVIDER=openai`) | **Bedrock, GPT-5.6 Luna, `in.openai.gpt-5.6-luna`** (India profile; `LLM_PROVIDER=bedrock`; API key in `.env` as `AWS_BEARER_TOKEN_BEDROCK`) |
-| Speech | Groq Whisper / Edge, or Sarvam | Sarvam (Edge / Whisper only as the fallback) |
+| LLM | The test LLM, gpt-oss-120b (`LLM_PROVIDER=openai`) | **Bedrock, GPT-5.6 Luna, `in.openai.gpt-5.6-luna`** (India profile; `LLM_PROVIDER=bedrock`; API key in `.env` as `AWS_BEARER_TOKEN_BEDROCK`) |
+| Speech | Whisper / Edge, or Sarvam | Sarvam (Edge / Whisper only as the fallback) |
 | Vector search | pgvector (pgserver's Postgres) | **Chroma** (`VECTOR_STORE=chroma`, `uv sync --extra chroma`): Windows Application Control blocks pgvector's DLL. Postgres 16 (pgAdmin) still holds all data and every vector; Chroma is only the index |
 | Bank | `MOCK_BANK=true` | `MOCK_BANK=true` |
 | Python | 3.12 with uv (`uv sync`) | **Anaconda's Python 3.14 in a conda environment, packages with `pip install`** (since about 21 Nov). `pyproject.toml` says `>=3.12,<3.13` and the Docker image is 3.12, so the company laptop runs a newer Python than AWS will |
@@ -1606,7 +1606,7 @@ owner's laptop on 22 Nov, re-download with `download_models.py --onnx`), `UNDERS
 | 4–5 Nov | Phase 3: mock core bank, card actions, complaints, fraud journey, hand-over desk; first call review (issues A–P) |
 | 6–7 Nov | Phase 4: security first (OTP, redaction), understanding v2 (several requests), call state, mock bank as separate APIs, workflows, dialogue layer, KB checks, post-call judge, `/fixes` |
 | 9–11 Nov | Briefing, outgoing-speech filter, latency metric, everyday Hindi, deep dive and go-live plan |
-| 12–15 Nov | AWS deployment design and cost estimate (documents), echo fix in the browser (ADR 0012), one project guide |
+| 12–15 Nov | AWS deployment design and cost estimate (documents), echo fix in the browser (ADR 0009), one project guide |
 | 16 Nov | GPU search server, live-call limit, recordings via the file store (S3-ready), Sarvam speech with a fallback |
 | 17 Nov | Four Sarvam test calls reviewed; spoken-form fixes; PM reviews; regression pack run; smoke 19 / 24 |
 | 18–19 Nov | Tests and evals trimmed; the call agenda (several questions in one sentence) |
@@ -1622,19 +1622,19 @@ owner's laptop on 22 Nov, re-download with `download_models.py --onnx`), `UNDERS
 - **Offline tests:** last full run **418 pass** (20 Nov, before the word-count change). Not run since, by the owner's
   choice (no tests on the owner's laptop): the 20 Nov word-count change and everything on 22 Nov are untested.
   Run `uv run pytest` on the company laptop.
-- **Real-LLM sets:** smoke set last run 17 Nov (19 / 24, Groq). Never run on Bedrock Luna. The prompts changed since,
+- **Real-LLM sets:** smoke set last run 17 Nov (19 / 24, the test LLM). Never run on Bedrock Luna. The prompts changed since,
   so the replay cache misses.
 
 ## Latest numbers
 
-All on the owner's laptop with Groq; none on Bedrock Luna yet. Every measured number is in `docs/evaluation-report.md`.
+All on the owner's laptop with the test LLM; none on Bedrock Luna yet. Every measured number is in `docs/evaluation-report.md`.
 
 | What | Result | Date and notes |
 |---|---|---|
 | Golden set (105 questions) | 72.4% pass, 78.1% facts right, hit@3 91.1%, MRR 0.81 | 3 Nov, older prompt |
 | Routing (partial) | 32 / 38 (84%) | 5 Nov, older prompt |
 | Smoke set (24 items) | 19 / 24 (79.2%) | 17 Nov; the 5 misses got code fixes on 18 Nov, not re-run |
-| First audio of the real answer (voice) | 3.6 s typical, 5.8 s slow; the filler at 2.3 s | 12 Nov, 22 turns, Groq + Edge. Parts: end-of-speech wait 1.1 s, understanding 1.35 s, search 0.8 s |
+| First audio of the real answer (voice) | 3.6 s typical, 5.8 s slow; the filler at 2.3 s | 12 Nov, 22 turns, the test LLM + Edge. Parts: end-of-speech wait 1.1 s, understanding 1.35 s, search 0.8 s |
 | Search on CPU | reranking 16 passages 13–20 s; one query embedding ~0.2 s | 20 Nov; a GPU is needed for voice-fast KB answers |
 
 Re-measure after any voice or prompt change (pending-work A3), on the company laptop.
@@ -1643,7 +1643,7 @@ Re-measure after any voice or prompt change (pending-work A3), on the company la
 
 ### 23 Nov (3): UI on EC2 instead of Fargate (owner's decision; docs and deploy files only)
 
-- New ADR 0030 (replaces the UI part of ADR 0028): `au-ui` runs on ECS with EC2 capacity, on its own small Managed Instances capacity provider `au-ui-ec2` with `t3.small` servers (1 for the pilot, 2 in production). It doesn't go on the brain's `c7i` servers, because in production those are full.
+- New ADR 0013 (replaces the UI part of ADR 0013): `au-ui` runs on ECS with EC2 capacity, on its own small Managed Instances capacity provider `au-ui-ec2` with `t3.small` servers (1 for the pilot, 2 in production). It doesn't go on the brain's `c7i` servers, because in production those are full.
 - Changed:
   - `deploy/ecs/ui-task-definition.json` (`EC2`, `MANAGED_INSTANCES`);
   - `deploy/aws-pilot-guide.md` and `deploy/README.md`, which now also say Compose is for the laptop only;
@@ -1680,7 +1680,7 @@ Re-measure after any voice or prompt change (pending-work A3), on the company la
 - AWS's GPT-6 Luna model card: reasoning effort `none | low | medium | high | xhigh | max`, **default medium**. Converse
   takes model-specific fields in `additionalModelRequestFields`; for Luna the shape is `{"reasoning": {"effort": "low"}}`
   (a flat `reasoning_effort` is rejected, per a community bug report). Before this change the Bedrock adapter sent
-  nothing, so Luna reasoned at medium on every understanding and answer call. Groq has always run at low, and every eval
+  nothing, so Luna reasoned at medium on every understanding and answer call. The test LLM has always run at low, and every eval
   number above was measured at low.
 - `adapters/bedrock.py`: sent only to OpenAI models (`openai.` in the model ID). gpt-oss gets the flat field (community
   example only). A model that rejects the field is remembered and called without it, like `temperature` (which Luna also
@@ -1705,7 +1705,7 @@ Re-measure after any voice or prompt change (pending-work A3), on the company la
 - Removed: the filler pool in `voice/phrases.py`, `_filler_after` in `voice/session.py`, the `FILLER_AFTER_MS` setting.
   `phrases.py` stays: it holds the opening disclosure, re-prompt, code reminder, hold, "didn't catch that" and goodbye.
 - **Latency:** the time to the real answer is the same (the opener adds about 10–20 output tokens to the understanding
-  call, not measured). What changes: on a KB turn the caller hears a fitting line as soon as understanding ends (on Groq
+  call, not measured). What changes: on a KB turn the caller hears a fitting line as soon as understanding ends (on the test LLM
   about 1.35 s after the end-of-speech wait, close to the old 1.2 s filler timer); on every other turn nothing plays before
   the reply. One more Sarvam TTS request per KB turn. `voice_to_voice_ms` now counts the opener as first audio.
 - Files: `services/understanding.py` (schema, prompt, parse), `domain.py`, `services/conversation.py` (`opener_for`,
@@ -1723,10 +1723,10 @@ Re-measure after any voice or prompt change (pending-work A3), on the company la
 - **21 Nov calls on the owner's laptop** (6 calls, 28 turns, 09:43–09:58, read-only from the local database): only
   **1 of 28** turns was a KB answer. The rest were bank data, verification, card block, complaint and hand-over replies:
   templates that start with "जी, ज़रूर।", "Sure.", "Okay, let's…", "Sure, I can do that." Understanding took
-  **1.5–4.0 s** (Groq), so the 1.2 s filler played on almost every voice turn. **The filler was voice only:** it never
+  **1.5–4.0 s** (the test LLM), so the 1.2 s filler played on almost every voice turn. **The filler was voice only:** it never
   reached the chat, the transcript or the call events, which is why the records don't show it. What the caller heard:
   "जी, मैं चेक करती हूँ। … जी, ज़रूर। …". Removing the filler removes that repetition on every turn type.
-- **Trade-off now (not measured):** on bank-data turns nothing plays until understanding ends (on Groq that was
+- **Trade-off now (not measured):** on bank-data turns nothing plays until understanding ends (on the test LLM that was
   1.5–4.0 s after the end-of-speech wait). With Luna at low effort it should be shorter; measure on the company laptop
   (`understand_ms` in `/v1/stats`). If it is still over ~2 s, a fallback is possible: one neutral line after ~2 s, and the
   template's own "जी, ज़रूर।" / "Sure." dropped when it played. **Owner's decision; not built.**
@@ -1803,7 +1803,7 @@ The owner listed what to fix after a review of the 10 calls of 20–21 Nov. Noth
 
 **Reasoning effort per step** (replaces `BEDROCK_REASONING_EFFORT` from 22 Nov): `UNDERSTAND_REASONING_EFFORT` and
 `ANSWER_REASONING_EFFORT`, both default `low` (what every eval ran with). The LLM port takes `effort` per call; Bedrock
-sends `{"reasoning": {"effort": …}}` to OpenAI models; Groq's gpt-oss gets low / medium / high (`none` is sent as low).
+sends `{"reasoning": {"effort": …}}` to OpenAI models; the test LLM's gpt-oss gets low / medium / high (`none` is sent as low).
 The replay cache key includes the effort (the 22 Nov `variant` is gone). The hand-over summary and the judge use low.
 
 **Luna research (GPT-5.6 Luna, `in.openai.gpt-5.6-luna`):**
@@ -1818,7 +1818,7 @@ The replay cache key includes the effort (the 22 Nov `variant` is gone). The han
 | 1M-token context | Not useful: our prompts are a few thousand tokens | Nothing |
 | "~110–280 ms TTFT for Luna at none" | From a blog, not AWS; unverified. Our time to first sentence also includes understanding and search | Measure on `/bench` |
 
-**Faster models in Mumbai (data must stay in India, ADR 0026):**
+**Faster models in Mumbai (data must stay in India, ADR 0008):**
 
 | Model | Mumbai route | Usable for customer calls? |
 |---|---|---|
@@ -1845,7 +1845,7 @@ wants to run without the reranker and turn it back on later. The passages to the
 | Is the 20 s the query embedding? | No. One query embedding (bge-m3, CPU) is ~0.2 s (20 Nov). Reranking 16 (question + passage) pairs through a 568M model is almost all of it |
 | One KB turn, step by step | Understanding (Bedrock LLM: intent + English search query) → embed the query (bge-m3, local) → vector search + keyword search (Postgres) in parallel → RRF merge → rerank the top 16 (local; skipped when off) → top 5 → answer LLM (Bedrock, streamed) → figure check → speech |
 | Elasticsearch instead of a reranker? | Not a replacement: it is a first-stage search like our hybrid search. Its own reranking (Elastic Rerank, an English-only DeBERTa cross-encoder) runs on Elasticsearch ML nodes (compute again; paid tier; a `.pt` model file) |
-| Bedrock's rerank models (Cohere Rerank 3.5, Amazon Rerank 1.0)? | Not in Mumbai: data would leave India (ADR 0026) |
+| Bedrock's rerank models (Cohere Rerank 3.5, Amazon Rerank 1.0)? | Not in Mumbai: data would leave India (ADR 0008) |
 | Expected effect of "off" (a guess, not measured) | Time to first sentence ~23 s → ~3-4 s on the company laptop; golden pass rate maybe 5-15 points lower; weakest on rate-table rows and near-identical products (a real but wrong figure passes the figure check) |
 
 **What changed:**
@@ -1924,7 +1924,7 @@ setup shows "Reranker: off", with its own speed (no reranking line) and refusal 
     - **Kept unchanged for testing (owner, 23 Nov):** `tickets`, `handoffs`, `handoff_messages`, `corebank.*`, `eval_runs`, `benchmark_baseline`.
       - Not needed in production: tickets go to AU's CRM, the hand-over to Cisco, bank data to AU's APIs, and evals stay laptop-only.
     - Infra: an S3 bucket (Object Lock, KMS, lifecycle rules), ALB stickiness, Firehose and Athena, RDS db.m7g.large Multi-AZ, CloudWatch metric filters and alarms.
-    - Docs: a new ADR that supersedes the call-storage parts of ADRs 0003, 0014, 0021 and 0026.
+    - Docs: a new ADR that supersedes the call-storage parts of ADRs 0002, 0008.
     - Measure before and after with the offline tests and the smoke set.
 
 - **Shared OTP (PM review, 17 Nov):** should the agent transfer to the fraud team straight away (no "Shall I?"), and skip
@@ -1942,7 +1942,7 @@ setup shows "Reranker: off", with its own speed (no reranking line) and refusal 
   - Converse, not Responses.
 
   See `docs/deployment-options-and-costs.md`.
-- **Redis at the first multi-server deployment or not?** ADR 0021 (accepted) says add it then; the 12 Nov AWS proposal
+- **Redis at the first multi-server deployment or not?** ADR 0002 (accepted) says add it then; the 12 Nov AWS proposal
   and pending-work B3 say no Redis at launch (Secrets Manager + Postgres are enough for a few copies). A new ADR should
   supersede 0021 once decided.
 - `docs/deployment-options-and-costs.md` (and the local cost workbooks) are missing from the folder but still linked
@@ -1962,7 +1962,7 @@ setup shows "Reranker: off", with its own speed (no reranking line) and refusal 
   - EKS or ECS as their standard (we propose ECS);
   - a human agent's cost per call.
 
-- Is sending (redacted) call transcripts to the judge model approved for this data? It is the same provider (Groq) as the
+- Is sending (redacted) call transcripts to the judge model approved for this data? It is the same provider (the test LLM) as the
   agent, but a separate model does not mean a separate privacy or compliance boundary. Same for transcript retention.
 
 - English "difference between A and B" makes the router write `kind: "compare"` (repaired in code, no extra call).
@@ -1976,8 +1976,8 @@ setup shows "Reranker: off", with its own speed (no reranking line) and refusal 
 - Retention and deletion policy for call facts (purpose, spend, travel); today they live only for one call.
 
 - The eight PM questions in PHASE-4-PLAN §19: top call reasons, API catalogue and sandbox, allowed actions, document ownership and effective dates, compliance wording, real queues and hours, languages, target benchmarks.
-- Paid Groq tier to remove the daily limit? (PHASE-4-PLAN §10)
-- Groq free tier: the daily **token** limit (200k on the 20b model) allows only about 60 understanding calls a day with the v2 prompt. Paid tier, a smaller prompt, or a second key? (PHASE-4-PLAN §10 assumed the request limit binds)
+- Paid test LLM tier to remove the daily limit? (PHASE-4-PLAN §10)
+- Free test LLM: the daily **token** limit (200k on the 20b model) allows only about 60 understanding calls a day with the v2 prompt. Paid tier, a smaller prompt, or a second key? (PHASE-4-PLAN §10 assumed the request limit binds)
 - Highest-rate questions read from a table can pick the wrong row (the figure check passes any real figure). Better table chunking or a deterministic lookup?
 - Green FD (AU Planet First) says "up to 7.90%" in the CASA+TD docx; the rate card has no Green FD row. Is 7.90% right for that product? Left unchanged.
 

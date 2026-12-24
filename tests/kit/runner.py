@@ -1,5 +1,5 @@
 """Runs one suite as a child process, keeps its output in log.txt, and makes sure the run record ends in a final
-state (ADR 0039). Also the worker that runs what the Testing page queued.
+state (ADR 0012). Also the worker that runs what the Testing page queued.
 
 Each suite is a module started as `python -m <module> --run-dir <dir> --params '<json>'`; the module writes its own
 items and gates through tests.kit.runrecord. pytest suites go through tests.kit.pytest_suite. A `cancel` file next

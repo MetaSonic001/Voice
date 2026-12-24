@@ -1,4 +1,4 @@
-# Search questions on the AU website part of the knowledge base (ADR 0046): what callers ask in the departments the
+# Search questions on the AU website part of the knowledge base (ADR 0003): what callers ask in the departments the
 # bank's first documents did not cover, in the three languages. Used by the `retrieval` suite (search only, free).
 # sources: a found passage must contain one of these strings (title, section or text; lower case is ignored).
 # Every answer was read on au.bank.in, crawl of 23 Dec 2026. Rates carry the date they apply from.

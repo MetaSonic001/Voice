@@ -1,6 +1,6 @@
 # The bank, organised for calls (draft)
 
-**Status:** used by the agent since ADR 0044. Drafted from what is already in the repo (the KB documents, the mock bank, `catalog.json` departments).
+**Status:** used by the agent since ADR 0006. Drafted from what is already in the repo (the KB documents, the mock bank, `catalog.json` departments).
 Not yet checked against AU's full product list. Items marked **(confirm)** need AU's material or AU's people.
 
 A website menu is organised for browsing and selling. This map is organised around **what callers ask** and **what the

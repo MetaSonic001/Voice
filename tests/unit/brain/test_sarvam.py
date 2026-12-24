@@ -256,11 +256,11 @@ async def test_tts_failure_mid_sentence_is_not_repeated_in_another_voice():
 
 async def test_stt_falls_back_and_switches_on_bad_key():
     sarvam = _Listener("sarvam-stt", fail_with=STTError("bad key", 403, "invalid_api_key_error"))
-    groq = _Listener("groq-whisper")
-    stt = FallbackSTT(sarvam, groq)
-    assert (await stt.transcribe(PCM, 16000)).text == "groq-whisper"
+    whisper = _Listener("whisper")
+    stt = FallbackSTT(sarvam, whisper)
+    assert (await stt.transcribe(PCM, 16000)).text == "whisper"
     await stt.transcribe(PCM, 16000)
-    assert stt.switched and sarvam.calls == 1 and groq.calls == 2
+    assert stt.switched and sarvam.calls == 1 and whisper.calls == 2
 
 
 # ── phrase cache on disk (paid voices only) ──

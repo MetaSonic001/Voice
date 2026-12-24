@@ -3,7 +3,7 @@
 *Note (13 Nov 2026): this describes the first AWS design (EKS, Valkey/Redis, SQS, split services). The 12 Nov proposals simplify it: ECS, one app image + a GPU search server, Aurora, no Valkey/SQS at launch (`docs/deployment-options-and-costs.md`, `context/pending-work.md`). The concepts below still apply.*
 
 
-**What this is:** everything you should understand about AWS before deploying the voice agent. Each concept is explained from scratch, then tied to where it appears in our plan (the circled numbers refer to diagram 2 in [architecture-diagrams.md](architecture-diagrams.md)).
+**What this is:** everything you should understand about AWS before deploying the voice agent. Each concept is explained from scratch, then tied to where it appears in our plan (the circled numbers refer to diagram 2 in [architecture-diagrams.md](../docs/diagrams/diagrams.md)).
 
 **How to use it:** read Parts 1–3 first. They are the foundations everything else sits on. Then read the rest in any order. The self-check questions at the end tell you whether it has sunk in.
 
@@ -313,7 +313,7 @@ Kubernetes (K8s) runs containers across a fleet of machines and keeps them in th
 ### ElastiCache (Valkey / Redis)
 An **in-memory key-value store**, extremely fast (sub-millisecond) but not the system of record. **Valkey** is the open-source continuation of Redis that AWS now offers.
 - **Multi-AZ with automatic failover:** a replica in another AZ takes over.
-- **Use for short-lived shared data** (ADR 0021): which call is on which pod, OTP and SMS counters with expiry, rate limits, live updates to the desk.
+- **Use for short-lived shared data** (ADR 0002): which call is on which pod, OTP and SMS counters with expiry, rate limits, live updates to the desk.
 - **Don't** put anything there you can't afford to lose.
 
 ### S3 (Simple Storage Service)
@@ -341,7 +341,7 @@ For us: after a call ends, a message triggers the post-call review, the recordin
 
 ### Others you'll hear about
 - **EventBridge:** routes events ("a call ended") to several consumers, and runs scheduled jobs (nightly evals, retention purge).
-- **DynamoDB:** a NoSQL key-value database. Not needed: Aurora covers us (ADR 0003).
+- **DynamoDB:** a NoSQL key-value database. Not needed: Aurora covers us (ADR 0002).
 - **EFS:** a shared network file system. Not needed.
 
 ---
@@ -373,13 +373,13 @@ Bedrock gives you **foundation models** (Anthropic Claude, OpenAI open-weight an
 | Concept | Meaning | For us |
 |---|---|---|
 | **Model access** | Some models must be enabled per account and region before use | Enable the chosen router, answer and judge models in Mumbai |
-| **InvokeModel / Converse / ConverseStream** | The APIs. Converse is one format for all models, with streaming and tool definitions. | Our `adapters/bedrock.py` uses Converse (ADR 0026) |
+| **InvokeModel / Converse / ConverseStream** | The APIs. Converse is one format for all models, with streaming and tool definitions. | Our `adapters/bedrock.py` uses Converse (ADR 0008) |
 | **Inference profiles** | How requests are routed across regions. **In-region**: only that region. **Geographic** (e.g. India): only regions in that geography. **Global**: anywhere. | **India geo profile only**; never `apac.` or global for customer data |
 | **Quotas** | Limits on tokens per minute and requests per minute, per model per region | The biggest scaling limit (Part 14). Request increases early. |
 | **On-demand / provisioned throughput / batch** | Pay per token / reserve guaranteed capacity per hour / cheaper delayed processing | On-demand to start; provisioned if quotas can't meet peak; batch for offline evals |
 | **Prompt caching** | Repeated prompt beginnings are billed much cheaper and run faster | Our router's fixed 3,000 tokens |
 | **Guardrails** | Optional managed content filters and grounding checks | Not needed (briefing §4); our code guards cover it |
-| **Invocation logging** | Log prompts and responses to S3 or CloudWatch; off by default | On, **without text** (ADR 0026) |
+| **Invocation logging** | Log prompts and responses to S3 or CloudWatch; off by default | On, **without text** (ADR 0008) |
 | **Data use** | AWS states Bedrock doesn't use your prompts to train models or share them with model providers | Confirm in the contract and AWS's data-protection page |
 | **VPC endpoint** | Reach Bedrock privately | Box ③ |
 

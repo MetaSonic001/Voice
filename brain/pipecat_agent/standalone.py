@@ -1,4 +1,4 @@
-"""The Pipecat engine on its own: a second container in the brain's pod (ADR 0038, deploy/eks-pipecat-sidecar/).
+"""The Pipecat engine on its own: a second container in the brain's pod (ADR 0009, deploy/eks-pipecat-sidecar/).
 
 Same image, same routes as inside the brain (/api/v1/pipecat/...), so the UI and the media gateway need no change:
 only the load balancer sends /api/v1/pipecat/* to this port. The brain runs with PIPECAT_IN_BRAIN=false, and the
@@ -20,7 +20,7 @@ from pipecat_agent.config import load
 
 def create_app() -> FastAPI:
     settings = load()
-    if settings.use_system_certs:  # before any HTTPS / WSS client exists (Sarvam, Groq): the office proxy's certificates
+    if settings.use_system_certs:  # before any HTTPS / WSS client exists (Sarvam): the office proxy's certificates
         import truststore
 
         truststore.inject_into_ssl()

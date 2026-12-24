@@ -106,7 +106,7 @@ def dbfs(level: float) -> float | None:
 
 
 def _metrics(result) -> tuple[float, float | None, float]:
-    """no_speech, confidence, compression from a Whisper verbose result (Groq). Others: unknown."""
+    """no_speech, confidence, compression from a Whisper verbose result. Others: unknown."""
     segments = getattr(result, "segments", None) or (result.get("segments") if isinstance(result, dict) else None)
     if not segments:
         return 0.0, None, 0.0

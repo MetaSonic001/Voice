@@ -118,7 +118,7 @@ async def connect_person(ctx: Context, args: dict) -> Result:
 
 
 async def run_journey(ctx: Context, args: dict) -> Result:
-    """A journey the product manager built on /journeys (ADR 0035): code runs it and says its sentences."""
+    """A journey the product manager built on /journeys (ADR 0011): code runs it and says its sentences."""
     found = journey_of(current(), str(args.get("intent") or ""))
     if found is None or ctx.journeys is None or not ctx.session_id:
         return Result(status="unavailable", note={"why": "no such journey"})

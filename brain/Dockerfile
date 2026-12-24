@@ -6,7 +6,7 @@
 # Build from the repository root (the dummy-data workbook lives outside brain/).
 #
 # SEARCH_MODELS picks which search models go inside the image (they load from /app/models):
-#   embed  the UAT image for EKS (no GPU, ADR 0031): bge-m3 only; the reranker is off on a CPU (RERANK=auto)
+#   embed  the UAT image for EKS (no GPU, ADR 0013): bge-m3 only; the reranker is off on a CPU (RERANK=auto)
 #       docker build --platform linux/amd64 --build-arg SEARCH_MODELS=embed -f brain/Dockerfile -t au-voice:brain-<version> .
 #   1      both models (default): a GPU machine with SEARCH_PROVIDER=local, or the GPU search server
 #          (`python -m app search`, or SageMaker's `serve` on port 8080) for later
@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 COPY brain/requirements.txt ./
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r requirements.txt
-# TEST_TOOLS=1: also pytest, for the test-runner service in compose.yaml (ADR 0039). Never in the UAT image.
+# TEST_TOOLS=1: also pytest, for the test-runner service in compose.yaml (ADR 0012). Never in the UAT image.
 ARG TEST_TOOLS=0
 RUN --mount=type=cache,target=/root/.cache/pip \
     if [ "$TEST_TOOLS" = "1" ]; then pip install pytest==9.2.0 pytest-asyncio==1.4.1.post1; fi
@@ -54,11 +54,11 @@ RUN case "$SEARCH_MODELS" in \
 
 # Then the code, used in place (PYTHONPATH=/app; app/config.py finds models/, seed/ and testpacks/ next to app/).
 COPY brain/app ./app
-# The Pipecat voice engine, served by the brain (ADR 0038)
+# The Pipecat voice engine, served by the brain (ADR 0009)
 COPY brain/pipecat_agent ./pipecat_agent
 COPY brain/content ./content
 COPY brain/seed ./seed
-# The conversation packs /journeys lists (tests/conversation/packs, ADR 0039); no other test files go in the image
+# The conversation packs /journeys lists (tests/conversation/packs, ADR 0012); no other test files go in the image
 COPY tests/conversation/packs ./testpacks
 COPY ["Sample Questions/Inbound_Voice_Agent_Dummy_Data.xlsx", "./seed/Inbound_Voice_Agent_Dummy_Data.xlsx"]
 

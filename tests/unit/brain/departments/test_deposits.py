@@ -7,7 +7,7 @@ from app.agent import departments
 pytestmark = [pytest.mark.unit, pytest.mark.brain]
 
 
-# ── tenure rows: code picks the rate-card row (Groq, 21 Dec: "2 years" read from the 24-months-1-day row) ──
+# ── tenure rows: code picks the rate-card row (21 Dec: "2 years" read from the 24-months-1-day row) ──
 
 CARD = ("Rate of Interest › Interest Rate Tenure: 12 Months 1 Day to 15 Months | Regular: 7.10% | Senior citizen: 7.60% "
         "Tenure: 15 Months 1 Day to 18 Months | Regular: 7.00% | Senior citizen: 7.50% "

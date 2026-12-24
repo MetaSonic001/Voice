@@ -11,7 +11,7 @@ The model writes a few header lines, each starting with "@", then the words to s
 - `@lang`: en | hi | hinglish (how the reply is written).
 - `@reply`: only when one of code's own questions is open ("which card?"): what the caller's words mean for it
   (yes | no | choose {...} | other), or `unfinished` on any turn when they stopped mid-sentence. A reading, never a
-  permission: code decides what follows (ADR 0043).
+  permission: code decides what follows (ADR 0007).
 - `@also`: another thing the caller asked in the same breath, kept on the call's one list of open requests.
 - `@covers`: numbers of open requests this reply answers.
 - `@cannot`: the model has no answer (no passage or result answers it); code says the bank's own line.
@@ -19,7 +19,7 @@ The model writes a few header lines, each starting with "@", then the words to s
   runs. Without `@do`, the words are the answer.
 - Customer facts are never written as values: the model writes a slot (`{acct.1.balance}`) and code fills it.
 
-A plain text format, not the provider's tool calling: the same on Groq and Bedrock, cheap in tokens, and it streams
+A plain text format, not the provider's tool calling: the same on every provider, cheap in tokens, and it streams
 (the header is known after a few tokens, so the bridge line can be spoken while the rest is still arriving).
 """
 
@@ -94,7 +94,7 @@ class OutputReader:
         return out
 
     def _read_line(self, line: str) -> str:
-        """Reads one header line into the header; returns any words written after it on the same line (Groq, 20 Dec:
+        """Reads one header line into the header; returns any words written after it on the same line (20 Dec:
         `@do transactions {...} Let me check.`), which are the start of what to say."""
         h = self._h
         key, _, value = line[1:].partition(" ")

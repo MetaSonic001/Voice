@@ -1,4 +1,4 @@
-"""Where the Pipecat engine runs (ADR 0038). Inside the brain (default): the brain serves its routes and the engine's
+"""Where the Pipecat engine runs (ADR 0009). Inside the brain (default): the brain serves its routes and the engine's
 own link client reaches the conversation over the brain link on the same server. As a second container in the pod
 (PIPECAT_IN_BRAIN=false + `python -m pipecat_agent`): the brain leaves the routes out, and the standalone server
 serves the same paths and reaches the brain over a real socket."""

@@ -1,4 +1,4 @@
-"""One turn of the Vaani agent (ADR 0040, 0041): one streamed LLM call, code-owned policy, slots, checks.
+"""One turn of the Vaani agent (ADR 0006): one streamed LLM call, code-owned policy, slots, checks.
 
     caller's words ──► [early search, started beside the PII check]
                   ──► one streamed call: header (@dept, @lang, @do) + words
@@ -9,7 +9,7 @@
                        └─ action capability ──► a step of the bank's journeys: code says its lines, and the question it
                                                  leaves open; no second call
     a reply to a question code asked ──► certain in code: no call. Else the same one call reads it (`@reply`) and
-                                         code decides what follows (services/open_questions.py, ADR 0043, 0044)
+                                         code decides what follows (services/open_questions.py, ADR 0006, 0007)
     the keypad code was right ──► the request that waited for it runs at once, with no call to understand it again
 
 The engine knows no department: they are packages in app/departments/ (agent/departments.py).
@@ -176,7 +176,7 @@ class Agent:
 
     @staticmethod
     def _park(t: TurnInput, mem: AgentMemory) -> None:
-        """The task stack (ADR 0041, 0044): the caller left a question of code's ("Shall I raise a complaint?") for
+        """The task stack (ADR 0006): the caller left a question of code's ("Shall I raise a complaint?") for
         something else. Unless they also said no, it is parked and asked again once that is answered."""
         left = t.left or {}
         if not open_questions.asks_again(left):
@@ -490,7 +490,7 @@ class _Run:
     def _on(self, header: Header, first: bool, verified: bool) -> TurnEvent | None:
         """The header arrived. Code decides; nothing has been said yet, so another path can still take the turn."""
         # The caller's own words decide the language (Latin letters are never Hindi), the model's label only breaks a
-        # tie (services/language.py). Groq, 20 Dec: "Mera account balance kitna hai?" -> "hi".
+        # tie (services/language.py). 20 Dec: "Mera account balance kitna hai?" -> "hi".
         self.lang = reply_language(self.t.question, header.language or None, self.lang)
         self.checker.lang = self.lang
         if not first:  # the second call only answers: any @do in it is ignored

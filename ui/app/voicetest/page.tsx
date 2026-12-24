@@ -1,6 +1,6 @@
 "use client";
 
-// The engine test moved into the Testing page (ADR 0039): old links land on its voice-engine runs.
+// The engine test moved into the Testing page (ADR 0012): old links land on its voice-engine runs.
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 

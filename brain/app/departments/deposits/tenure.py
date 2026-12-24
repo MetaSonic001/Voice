@@ -1,7 +1,7 @@
 """Which row of a rate table covers the tenure the caller asked about: decided in code, not by the model.
 
 Rate cards list ranges ("18 Months 1 Day to 24 Months", "24 Months 1 Day to 30 Months"). Asked "2 years", a model
-picked the 24-months-1-day row (7.60%) instead of the row that ends at 24 months (7.50%) (Groq, 21 Dec, the office
+picked the 24-months-1-day row (7.60%) instead of the row that ends at 24 months (7.50%) (21 Dec, the office
 rate card). Both figures are in the passage, so the figure check cannot catch it. Code finds the row and the prompt
 points the model at it; the figures still come from the passage text itself.
 

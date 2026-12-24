@@ -1,6 +1,6 @@
 """Search only: every golden and website question that names its source goes through the brain's own search (bge-m3 vectors +
 Postgres full-text, RRF, the reranker when there is a GPU) with the real knowledge base. No LLM, so it is free and
-can run on every change to chunking, search settings or the knowledge base (ADR 0039).
+can run on every change to chunking, search settings or the knowledge base (ADR 0012).
 
     python -m tests run retrieval [--set k=6]
 

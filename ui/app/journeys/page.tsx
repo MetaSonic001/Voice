@@ -1,6 +1,6 @@
 "use client";
 
-// Journeys: a shared workspace to design, test and release how inbound calls are handled (ADR 0032, 0035). Domains
+// Journeys: a shared workspace to design, test and release how inbound calls are handled (ADR 0011). Domains
 // group journeys; each journey has an Overview, its Flow (steps and rules), its Wording, Tests and Changes. Libraries
 // hold what journeys share: intents, responses, phrases, capabilities, patterns, requests. A product manager edits a
 // draft here, then publishes it to a share of calls (canary) or to all. Nothing reaches a caller before it is published.

@@ -1,9 +1,9 @@
-"""The Testing page's data (ADR 0039): the suite list, past runs, starting and stopping runs, test drafts.
+"""The Testing page's data (ADR 0012): the suite list, past runs, starting and stopping runs, test drafts.
 
 Runs live on disk, written by the test runner (tests/kit/runrecord.py): <data_dir>/testruns/<run id>/run.json,
 items.jsonl and log.txt. This module reads them, writes a queued run.json when the page asks for a run, and (only with
 TEST_RUNNER=local) starts the runner itself. The voice engine test's own results (<data_dir>/voicetest/<tag>/) from
-before ADR 0039 are listed too, as runs of the suite voice-engine, so no past result disappears.
+before ADR 0012 are listed too, as runs of the suite voice-engine, so no past result disappears.
 
 Nothing here runs a test in the brain's process. TEST_RUNNER is off by default and never on in UAT or production.
 """
@@ -92,7 +92,7 @@ class Testing:
         return folder
 
     def _legacy(self) -> list[dict]:
-        """Engine-test runs written straight by tests/voice/engine/run.py (before ADR 0039, or run from the shell)."""
+        """Engine-test runs written straight by tests/voice/engine/run.py (before ADR 0012, or run from the shell)."""
         if not self.voicetest.is_dir():
             return []
         rows = []

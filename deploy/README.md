@@ -1,6 +1,6 @@
 # Deploy: UAT on AWS EKS (Mumbai, ap-south-1)
 
-The UAT setup agreed with AU's infrastructure team (25 Nov 2026; why: ADR 0031). One server, no GPU, no SageMaker.
+The UAT setup agreed with AU's infrastructure team (25 Nov 2026; why: ADR 0013). One server, no GPU, no SageMaker.
 Docker Compose (`compose.yaml` in the repo root) is for laptops only.
 
 | Piece | What | Files |
@@ -95,7 +95,7 @@ docker push <account>.dkr.ecr.ap-south-1.amazonaws.com/au-voice:ui-<version>
    - Health paths are not behind the `/api` rule, so `https://<domain>/health` would reach the UI.
 5. Open `https://<domain>/`, go to `/kb` and upload the documents.
 
-### Where the Pipecat voice engine runs (ADR 0038)
+### Where the Pipecat voice engine runs (ADR 0009)
 
 Two ways, the same image and the same URLs (`/api/v1/pipecat/...`), so the UI and the media gateway don't change:
 

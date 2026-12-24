@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   description: "Test the AU SFB voice agent, manage its knowledge base and audit every call.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     // suppressHydrationWarning: browser extensions (e.g. a locator / dev-tools extension) add attributes to <html> before
     // React loads. It only ignores attribute differences on this one tag, not in the page.

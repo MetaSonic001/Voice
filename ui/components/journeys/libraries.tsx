@@ -1,6 +1,6 @@
 "use client";
 
-// Libraries: the items journeys share (ADR 0035). Intents (what callers ask, with examples), responses (every sentence,
+// Libraries: the items journeys share (ADR 0011). Intents (what callers ask, with examples), responses (every sentence,
 // with where it is used), phrases (reusable fragments and the rule that picks each version), capabilities and patterns
 // (what the platform can do, read-only) and requests (what it can't do yet). Plus the AI drafter for a new journey.
 import { Bot, Boxes, CheckCircle2, MessageSquareText, Plus, Puzzle, Repeat, Save, Search, Sparkles, Trash2, XCircle } from "lucide-react";

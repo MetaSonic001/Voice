@@ -1,9 +1,9 @@
 # The plan: Vaani (AU voice agent, version 2)
 
-> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0006).** Where this document describes v1, two engines or
 > `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
 
-**Status (20 Dec 2026):** Phase 0 done (folder, compose, ADR 0040). Phase 3's core is built early for products and accounts (`brain/app/agent/`, `brain/app/capabilities/`), with offline tests; the early search (Phase 2's first item) is in. Next: office tests S4, A1, A2 (`vaani-office-setup.md`), then the conversation set (B2).
+**Status (20 Dec 2026):** Phase 0 done (folder, compose, ADR 0006). Phase 3's core is built early for products and accounts (`brain/app/agent/`, `brain/app/capabilities/`), with offline tests; the early search (Phase 2's first item) is in. Next: office tests S4, A1, A2 (`vaani-office-setup.md` (removed, in git)), then the conversation set (B2).
 Proof-of-concept stage: AU gives no official call reasons, fixed legal lines, fraud procedure or servicing list yet;
 **we decide sensible assumptions** and mark them, to be replaced when AU validates the POC.
 
@@ -38,7 +38,7 @@ but the fix is general: no new phrase regex, no new fixed sentence to patch one 
    They are ignored by the new core. Only a part that gets in the way of the new core is removed, and that is noted.
 5. **Small files:** under ~400 lines, one job each.
 6. **Measure before and after;** exit conditions are numbers.
-7. **Paid tests are targeted** (`office-tests.md`). One stack at a time on the office laptop (memory).
+7. **Paid tests are targeted** (`office-tests.md` (removed, in git)). One stack at a time on the office laptop (memory).
 
 ## 3. The design in one page
 
@@ -75,8 +75,8 @@ Caller → Pipecat (Silero + pre-roll + Sarvam STT + Smart Turn; unchanged)
 ### Phase 0: set up the arena (2–3 days)
 
 - `vaani` branch as a worktree; compose project `vaani`, ports from `.env` (8100/3100); own database volume.
-- **ADR 0040**: one-call agent with scopes, slots, capability registry, code-owned task stack; supersedes ADR 0024 §7
-  for the new engine; ADR 0035 stays (frozen, not deleted).
+- **ADR 0006**: one-call agent with scopes, slots, capability registry, code-owned task stack; supersedes ADR 0005 §7
+  for the new engine; ADR 0011 stays (frozen, not deleted).
 - Office laptop: **S1** (free) names where the 4–6 s outside the LLM go. AU's AWS admin: **ZDR** check and set
   (`compliance.md` §1).
 - **Exit:** v2 stack starts beside nothing else on the office laptop and answers like v1 (it is still v1 code); S1 read.
@@ -86,7 +86,7 @@ Caller → Pipecat (Silero + pre-roll + Sarvam STT + Smart Turn; unchanged)
 Domains: **products (KB answers, rates)** and **account reads (balance, transactions, FD, loans, cards)** (D6).
 
 1. Domain map for both, with our assumptions marked (`domain-map.md`).
-2. Capability registry entries for both (`capabilities.md`): schemas, access, results with slot names, failures.
+2. Capability registry entries for both (`capabilities.md` (removed, in git)): schemas, access, results with slot names, failures.
 3. Structured **rate table** from the rates PDF (source precedence, D15).
 4. Department rules (first playbook text), locked lines for these two (few).
 5. **Conversation set, part 1: ~60 conversations** for these two domains: three languages, switches, corrections,

@@ -1,6 +1,6 @@
 # Briefing: security, authentication, guardrails, evaluations, state, scale and cost
 
-> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0006).** Where this document describes v1, two engines or
 > `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
 
 Prepared 9 Nov 2026 for review meetings. It answers ten questions about this platform:
@@ -54,11 +54,11 @@ Each answer says what the code does **today**, with file and line, **why** it's 
 - The comments in [bedrock.py](../brain/app/adapters/bedrock.py), `config.py` and `.env.example` suggested an `apac.` inference profile.
 - **Why it mattered:** that profile can process requests **outside India**, which conflicts with RBI data localisation expectations and AU's likely policy.
 - **Fix:** they now say to use the **India geo profile** (Mumbai + Hyderabad). Claude Haiku 4.5, Sonnet 5 and Opus 5 were added to it on 29 Sep 2026 (web).
-- The decision is recorded in ADR 0026.
+- The decision is recorded in ADR 0008.
 
 **Decisions recorded as ADRs:**
-- [0026](adr/0026-stateless-llm-calls-india-only.md): stateless LLM calls, India-only inference.
-- [0027](adr/0027-access-control-token-at-bank-rls-with-sso.md): customer data guarded at the bank's APIs; RLS with SSO.
+- [0008](adr/0008-customer-data-protection.md): stateless LLM calls, India-only inference.
+- [0008](adr/0008-customer-data-protection.md): customer data guarded at the bank's APIs; RLS with SSO.
 
 ---
 
@@ -107,7 +107,7 @@ For each request, the app runs `SET LOCAL app.department = 'cards'` inside the t
 | **Call records** (`sessions`, `traces`, `call_events`, `auth_events`, `recordings`, `call_reviews`, `fix_items`) | Our Postgres ([migrations/](../brain/app/migrations/)) | Staff roles (QA, desk, admin); one live call from another | **In code only.** The brain reads by `session_id`. Write endpoints need `X-API-Key` when `API_KEY` is set ([api/deps.py](../brain/app/api/deps.py)). **The `/calls` and `/desk` pages have no staff login.** | **Before go-live, together with SSO.** Roles: `brain_runtime` (only the current session's rows), `qa_reviewer` (reads calls), `desk_agent` (own department only). **Why then and not now:** RLS needs a known user and role per request. Today there are no staff logins, so there's nothing to filter on. |
 | **Handoffs and desk messages** (`handoffs`, `handoff_messages`) | Our Postgres ([services/desk.py](../brain/app/services/desk.py)) | Department from department | In code (a queue per department) | **Before go-live**, same reason: a policy on `department` once desk staff log in. |
 | **Knowledge base** (`documents`, `chunks`) | Our Postgres | Public product documents, not personal data | Not needed | **Not needed** unless internal-only documents are added. Then a tag plus a policy. |
-| **Customer data sent to the LLM** | Never as raw rows | | Bank figures go through **templates**, not the LLM ([personal.py](../brain/app/services/personal.py), ADR 0024). History replaces such answers with "(account details were given)" ([store.py:32-45](../brain/app/services/store.py)). | Not a database question; already handled in code. **Why:** the LLM never needs raw bank data to phrase a reply, so not sending it removes the risk entirely. |
+| **Customer data sent to the LLM** | Never as raw rows | | Bank figures go through **templates**, not the LLM ([personal.py](../brain/app/services/personal.py), ADR 0005). History replaces such answers with "(account details were given)" ([store.py:32-45](../brain/app/services/store.py)). | Not a database question; already handled in code. **Why:** the LLM never needs raw bank data to phrase a reply, so not sending it removes the risk entirely. |
 
 **What to say in the meeting:**
 - The main boundary is "a caller sees only their own data". It is enforced where the data lives, at the bank's APIs, by a customer-scoped token that comes from the **verified session, never from the LLM**.
@@ -207,7 +207,7 @@ Hang-up → auth.end(): verification cleared, the cached customer read forgotten
 | Weakness | Risk | Fix | When, and why then |
 |---|---|---|---|
 | `_SECRET = secrets.token_bytes(32)` **per process** ([auth.py:30](../brain/app/services/auth.py)); `bank_token_secret` random if empty | With 2+ copies of the brain, a code sent by copy A fails on copy B. A restart breaks pending codes. | Secrets in **AWS Secrets Manager**, or signing in **KMS**; the same key for every copy | **At scale.** With one process it works correctly; it breaks only with 2+ copies. |
-| One token covers all 8 systems and read + card_update + crm, even for a balance question ([http_bank.py:65](../brain/app/adapters/http_bank.py)) | More access than the turn needs (least-privilege principle) | Narrow it per request (systems and scopes for this topic), tied to ADR 0025 selective reads | **Before go-live, with AU's real APIs.** AU's API catalogue decides the scopes, so designing them on the mock would be guesswork. |
+| One token covers all 8 systems and read + card_update + crm, even for a balance question ([http_bank.py:65](../brain/app/adapters/http_bank.py)) | More access than the turn needs (least-privilege principle) | Narrow it per request (systems and scopes for this topic), tied to ADR 0008 selective reads | **Before go-live, with AU's real APIs.** AU's API catalogue decides the scopes, so designing them on the mock would be guesswork. |
 | Symmetric HMAC token: whoever can verify can also mint | A compromised bank system could mint tokens | Use **AU's** gateway tokens (OAuth2 token exchange), or KMS-signed asymmetric tokens | **Before go-live, decided by AU's gateway.** Most banks already run an API gateway that issues tokens; use theirs. Building our own token service would be **over-engineering**. |
 | SMS limit is **per session** (`otp_max_sends = 3`) | An attacker opens many sessions and floods a customer with SMS ("SMS bombing"), harming the customer and costing money | A per-mobile daily limit (e.g. 10/day). A Postgres count works today; Redis at scale. | **Before go-live.** It's small, and SMS flooding is a known attack on OTP systems. |
 | Text chat: whoever has the session UUID acts as that session for 10 minutes | Session IDs leak through logs or URLs | Voice: the telephony connection owns the session. Web chat (if ever launched): an HttpOnly cookie, never a URL. | **Before go-live only if there's a web chat channel.** For voice-only, **not needed**: the phone line itself is the session. |
@@ -226,7 +226,7 @@ Hang-up → auth.end(): verification cleared, the cached customer read forgotten
 
 ## 3. "Firewall": hard-coded rules for when guardrails fail
 
-The concern in the meeting was this: if the LLM guardrails fail, something deterministic must still stop misuse. That's the right concern, and the design already follows it (ADR 0008, "LLM understands, code decides").
+The concern in the meeting was this: if the LLM guardrails fail, something deterministic must still stop misuse. That's the right concern, and the design already follows it (ADR 0005, "LLM understands, code decides").
 
 **Why this principle:** an LLM can be talked into anything with the right words. Code can't. So every decision with consequences (who you are, what you may see or change, which numbers may be said) is made by code. The LLM only reads the request and writes the words.
 
@@ -236,7 +236,7 @@ There are two meanings of "firewall", and both are needed.
 
 | Rule | File | Why it holds |
 |---|---|---|
-| A fixed **permission table**: each request type is open / verified / confirm / people | [registry.py:34-54](../brain/app/services/registry.py) | The LLM only names a request type; code decides access. An unknown type becomes "out of scope". Any change not listed goes to a person (`people.change`, line 49). |
+| A fixed **permission table**: each request type is open / verified / confirm / people | registry.py:34-54 (removed) | The LLM only names a request type; code decides access. An unknown type becomes "out of scope". Any change not listed goes to a person (`people.change`, line 49). |
 | **People-only actions**: closing an FD, payments, limits, address or mobile change, refunds | registry.py, docstring line 10 | The agent has no code path for these, so no prompt can trigger them. The bank's risk owners decided these need a human. |
 | Card actions only on the caller's own cards, from an **allow-list** of settings | [actions.py:21](../brain/app/services/actions.py) (`CONTROL_KEYS`), `plan()` at line 119 | Code picks the card from bank data, not from the LLM |
 | **Explicit "yes"** read in code before any change | [confirm.py](../brain/app/services/confirm.py), [conversation.py:448-470](../brain/app/services/conversation.py) | An LLM could "hear" a yes that wasn't said; code reads only clear yes/no words |
@@ -245,7 +245,7 @@ There are two meanings of "firewall", and both are needed.
 | **Fraud / risk** words force the fraud journey | [guard.py:22-34](../brain/app/services/guard.py) | Either the code or the LLM flagging risk is enough, so a fraud report is never treated as a plain question |
 | **Documents with instruction-like text** flagged at upload | guard.py:35 (`_DOC_INSTRUCTION`) | Stops indirect injection hidden in a KB document |
 | **No invented numbers**: each sentence is checked against its sources before it's spoken | [numbers.py:54](../brain/app/services/numbers.py), [conversation.py:1173-1179](../brain/app/services/conversation.py) | A wrong rate or fee is the most harmful thing a bank agent can say; the check makes it impossible to say an unsourced number |
-| **Bank figures through templates**, never LLM wording | [personal.py](../brain/app/services/personal.py), ADR 0024 | Balances can't be misread or rounded by the model, and bank data (which could contain injected text in a transaction description) never reaches the LLM |
+| **Bank figures through templates**, never LLM wording | [personal.py](../brain/app/services/personal.py), ADR 0005 | Balances can't be misread or rounded by the model, and bank data (which could contain injected text in a transaction description) never reaches the LLM |
 | **Refuse on weak evidence** | [conversation.py:966-967](../brain/app/services/conversation.py), `min_rerank_score = 0.03` ([config.py:50](../brain/app/config.py)) | No reliable source → "I don't have that", never a guess |
 | **PII masking** before the LLM, logs and history (Luhn for cards, Verhoeff for Aadhaar, PAN, phone, email, UPI) | [privacy.py:42-98](../brain/app/services/privacy.py), [conversation.py:438](../brain/app/services/conversation.py) | Checksums tell a real card or Aadhaar number apart from an amount, so useful figures survive and identifiers don't |
 | **Rate limit** per client (120/min); upload type and size checks; CORS allow-list | [main.py:43, 90](../brain/app/main.py), [config.py:113-115](../brain/app/config.py) | Basic abuse protection for any web service |
@@ -257,7 +257,7 @@ There are two meanings of "firewall", and both are needed.
 
 | Rule | Why | Where | When |
 |---|---|---|---|
-| **Outgoing-speech filter** run on every sentence before TTS: never ask for OTP / PIN / CVV / password / card number; never give a web address not in the cited sources | The last line if the LLM is jailbroken. Asking for an OTP or giving out a fake link is exactly what fraudsters do; a bank agent must never do either. It's regex, takes microseconds and needs no new library. Unknown phone numbers and long digit runs were **already** blocked by the figure check (every number must be in a cited source). | **Done (11 Nov):** `guard.unsafe_output`, called in `_check_sentence` and on the clarify question ([conversation.py](../brain/app/services/conversation.py)); tests in `tests/test_security.py`; ADR 0006 note | **Done.** The single most valuable addition for the "what if guardrails fail" question. |
+| **Outgoing-speech filter** run on every sentence before TTS: never ask for OTP / PIN / CVV / password / card number; never give a web address not in the cited sources | The last line if the LLM is jailbroken. Asking for an OTP or giving out a fake link is exactly what fraudsters do; a bank agent must never do either. It's regex, takes microseconds and needs no new library. Unknown phone numbers and long digit runs were **already** blocked by the figure check (every number must be in a cited source). | **Done (11 Nov):** `guard.unsafe_output`, called in `_check_sentence` and on the clarify question ([conversation.py](../brain/app/services/conversation.py)); tests in `tests/test_security.py`; ADR 0005 note | **Done.** The single most valuable addition for the "what if guardrails fail" question. |
 | **Per-mobile SMS limit** | §2.3: stops SMS flooding across sessions | auth.py `_send` | **Before go-live** |
 | **Kill switches**: three config flags: actions off; all calls to people; LLM off | When something goes wrong, the bank can stop it in minutes without a code deploy. Banks expect this in incident plans. | config.py plus a check in the registry | **Before go-live** |
 | **Abusive-caller rule** | I found no specific rule. Without one the agent keeps answering abuse politely forever, or the LLM reacts badly. | guard.py word list → a polite warning → transfer to a person | **Before go-live** (small) |
@@ -312,7 +312,7 @@ The research (web) lists these as the main threats for a bank voice agent:
 | Red-team / adversarial test set | **Missing, before go-live** | RBI FREE-AI asks for adversarial testing (prompt injection, data-leak probes) with documented results. A fixed set also proves fixes stay fixed. | `evals/redteam.yaml` (about 40 attacks in English, Hindi and Hinglish), run with the existing smoke runner, so no new tool |
 | Abusive caller | **Missing, before go-live** | §3.2 | |
 | Per-mobile SMS limit | **Missing, before go-live** | §2.3 | |
-| Data residency | **Not met in dev** | Groq (speech-to-text and LLM) and Edge TTS are outside India. Acceptable only because the data is dummy. | Production: Bedrock India profile, India-hosted STT/TTS (Sarvam) |
+| Data residency | **Not met in dev** | The test LLM (speech-to-text and LLM) and Edge TTS are outside India. Acceptable only because the data is dummy. | Production: Bedrock India profile, India-hosted STT/TTS (Sarvam) |
 | Managed guardrail service (Bedrock Guardrails) | Not used: **not needed** | Its grounding check costs about $0.10 per 1,000 text units (web, unconfirmed) and adds a network call each turn. Our figure check already covers the most important part (numbers), exactly. | |
 
 ---
@@ -324,13 +324,13 @@ The research (web) lists these as the main threats for a bank voice agent:
 The layers are ordered **from cheapest and fastest to most expensive**:
 - Most mistakes are caught by free offline tests in a minute.
 - The paid LLM runs are kept for what only a real model can show.
-- Groq's free tier allows 1,000 requests a day per model, shared with the owner's own testing, so expensive runs must be rare.
+- the LLM's free tier allows 1,000 requests a day per model, shared with the owner's own testing, so expensive runs must be rare.
 
 Each layer also answers a different question, so one can't replace another.
 
 | Layer | When it runs | What it measures | Why this layer exists | Files |
 |---|---|---|---|---|
-| **Offline unit and journey tests** | Every code change: `python -m pytest`, about 1.5 min, no Groq | Routing rules, scope, trimming, the figure check, masking (Luhn, Verhoeff), auth, card actions with confirmation, the HTTP bank, voice turn-taking, barge-in, the judge's quote checks | The code-decides parts (permissions, masking, figure check) must be **exactly** right every time; a fake LLM tests them for free and in seconds | [tests/](../tests/), about 25 files, e.g. `test_security.py`, `test_dialogue.py`, `test_kbmeta.py`, `test_voice_session.py`, `test_review.py` |
+| **Offline unit and journey tests** | Every code change: `python -m pytest`, about 1.5 min, no test LLM | Routing rules, scope, trimming, the figure check, masking (Luhn, Verhoeff), auth, card actions with confirmation, the HTTP bank, voice turn-taking, barge-in, the judge's quote checks | The code-decides parts (permissions, masking, figure check) must be **exactly** right every time; a fake LLM tests them for free and in seconds | [tests/](../tests/), about 25 files, e.g. `test_security.py`, `test_dialogue.py`, `test_kbmeta.py`, `test_voice_session.py`, `test_review.py` |
 | **Smoke set** (real LLM, cached) | Before and after a change: `python -m tests run conversation --set mode=live` | Pass rate by failure class, routing, latency, real LLM requests made; a second run with nothing changed makes 0 requests | A quick real-model check that a prompt change didn't break common cases. Replay caching makes repeat runs free. | [tests/conversation/packs_run.py](../tests/conversation/packs_run.py), [tests/conversation/packs/smoke.yaml](../tests/conversation/packs/smoke.yaml), cache [adapters/replay.py](../brain/app/adapters/replay.py) |
 | **Regression pack** (real LLM, cached) | After fixing call problems: `python -m tests run conversation --set pack=regression --set mode=live --set keep_calls=true` | 33 whole conversations from the PM's test plans; the report has full transcripts | Catches problems that show up only across several turns; `--keep` leaves the calls on /calls for review | [tests/conversation/packs/regression.yaml](../tests/conversation/packs/regression.yaml), run by [tests/conversation/packs_run.py](../tests/conversation/packs_run.py) |
 | **Golden set** (RAG accuracy) | Occasionally, about 1 hour on the free tier | Pass rate, correct behaviour, **fact accuracy**, **retrieval hit@1/3/5 and MRR**, latency per step, **cost per question** | Retrieval is measured **separately** from the answer: if the right passage wasn't found (hit@k), it's a search problem; if it was found but the answer is wrong, it's a prompt problem. Fact accuracy matters most for a bank. | [tests/conversation/golden.py](../tests/conversation/golden.py), [tests/conversation/packs/golden.yaml](../tests/conversation/packs/golden.yaml) (105 questions: English 71, Hindi 17, Hinglish 17), [services/evals.py](../brain/app/services/evals.py) (prices line 32, cost line 56); compare two runs by their reports |
@@ -346,7 +346,7 @@ Each layer also answers a different question, so one can't replace another.
 | The judge is a **different model** (gpt-oss-20b) from the agent (120b) | A model grading its own answers tends to approve them, and a separate model has its own quota |
 | The judge must quote the transcript, and code verifies each quote | LLM judges sometimes invent evidence; unverifiable quotes are blanked |
 | A failed hard rule is always "critical", whatever the judge says | The judge can't overrule a safety check |
-| Findings name the source (agent, system failure, bank system, knowledge gap…) and the fix area | So a Groq outage isn't blamed on the agent, and engineers know where to look |
+| Findings name the source (agent, system failure, bank system, knowledge gap…) and the fix area | So an LLM outage isn't blamed on the agent, and engineers know where to look |
 | `JUDGE_MODE` = all / selective / off | All calls in development; risk-weighted plus a sample in production, to control cost |
 | Judge findings are only suggestions | The judge isn't calibrated yet; the owner decides what changes |
 
@@ -381,13 +381,13 @@ What does happen on every turn:
 | Router latency | about 1.5 s p50 on 120b (today's `/v1/stats`, 2 turns: too few to rely on) | 9 Nov |
 | Retrieval | about 85 ms warm | Phase 3 |
 
-These are **old or partial**. The golden set hasn't been re-run on the current prompt and router because of the Groq quota. Be ready to say so.
+These are **old or partial**. The golden set hasn't been re-run on the current prompt and router because of the test LLM quota. Be ready to say so.
 
 ### 5.4 What's not done, and what should be
 
 | Gap | What production systems do | Suggestion | When, and why |
 |---|---|---|---|
-| Golden set on the current prompt | | One clean golden run on Bedrock with the chosen model | **Before go-live.** The model will change from Groq to Bedrock anyway, so run it then; running it now on Groq would be redone. |
+| Golden set on the current prompt | | One clean golden run on Bedrock with the chosen model | **Before go-live.** The model will change from the test LLM to Bedrock anyway, so run it then; running it now on the test LLM would be redone. |
 | End-to-end latency | "Time to first audio" per turn is the key voice metric | **Done (11 Nov).** Voice turns already recorded `first_audio_ms` (first sound, including the "one moment" filler) and `/v1/stats` reported it. `voice_to_voice_ms` (first audio of the **real answer**) is now reported too. **Why both:** the filler makes `first_audio_ms` look better than what the caller actually waits for. It needs voice test calls to fill in. | Done |
 | Red team | Adversarial suite run before each release | §4 | **Before go-live** (RBI FREE-AI) |
 | Human calibration | People label a sample; judge agreement is measured | Label about 30 calls in the existing calibration UI | **Before go-live.** Until then nobody knows how far to trust the judge. 0 labels so far. |
@@ -426,7 +426,7 @@ These are **old or partial**. The golden set hasn't been re-run on the current p
 | Part | Tokens |
 |---|---|
 | Router instructions | 2,068 |
-| Router JSON schema | 1,352 raw; Groq reports about 3,000–3,190 prompt tokens per router call in total |
+| Router JSON schema | 1,352 raw; the test LLM reports about 3,000–3,190 prompt tokens per router call in total |
 | History plus facts (router user message) | **10 to 140** |
 | Answer instructions | 715 |
 | Answer passages after trimming | about 767 (was 972) |
@@ -470,7 +470,7 @@ It's the standard production pattern (web: "production agents store state in Pos
 | **We choose what the model sees** | Account data and OTPs never go back to the LLM. A provider-held history would contain everything ever sent. |
 | **One record** serves memory, audit, judge, hand-off and deletion | One place to secure, retain and erase; no copies drifting apart |
 | **Model fallback works** | When the main model is rate-limited, [resilient.py](../brain/app/adapters/resilient.py) switches to another model mid-call. That only works because the state is ours; a provider's stored chain can't be continued by a different model. |
-| **Portability** | Groq → Bedrock → self-hosted with no migration of conversations |
+| **Portability** | The test LLM → Bedrock → self-hosted with no migration of conversations |
 | **Any server can take the next turn** | Copies of the brain are interchangeable, which is what makes scaling simple (§8) |
 | **Cost stays flat** | We send 6 trimmed turns, not the whole call (§7.3) |
 
@@ -508,7 +508,7 @@ Reasons, in order of importance:
 - Either way the state stays in Postgres.
 
 **Agents, session APIs and AgentCore Memory: not needed.**
-- Agents let the LLM choose tools, which conflicts with "code decides" (ADR 0008) and our permission table.
+- Agents let the LLM choose tools, which conflicts with "code decides" (ADR 0005) and our permission table.
 - The session APIs and AgentCore Memory duplicate what `sessions` and `traces` already do. They'd be a second store to secure, pay for and keep in step.
 
 ### 7.3 The cost difference, worked out (estimate)
@@ -618,7 +618,7 @@ Check that the chosen model supports caching on Bedrock and its minimum cacheabl
 |---|---|---|
 | Live audio, VAD, playback, turn-taking | **In memory on one voice worker** for the call's life | Real-time (every 20 ms); can't be shared or stored remotely. A call stays on one pod (sticky). |
 | Which call is on which worker; live-call list for the desk bridge and the delete guard | **Redis** | Today `LIVE_SESSIONS` is an in-process dict ([voice/session.py:66](../brain/app/voice/session.py)). With several pods, the desk must find the pod holding the call. |
-| OTP send counters, rate limits, LLM fallback switch, desk live updates (pub/sub), customer read cache | **Redis** (ElastiCache / Valkey, Multi-AZ, Mumbai) | Short-lived, shared by all pods, needs automatic expiry. This is exactly ADR 0021. |
+| OTP send counters, rate limits, LLM fallback switch, desk live updates (pub/sub), customer read cache | **Redis** (ElastiCache / Valkey, Multi-AZ, Mumbai) | Short-lived, shared by all pods, needs automatic expiry. This is exactly ADR 0002. |
 | History, facts, call state, pending question, verification, audit chain, reviews, fix list, KB plus vectors | **Postgres** (one Multi-AZ RDS/Aurora cluster) | Must survive crashes and be auditable; latency is fine (§6.3) |
 | Recordings | **S3** (SSE-KMS, Object Lock, lifecycle, retention set by AU) | Large files don't belong in a database. Object Lock makes them tamper-proof for disputes. Today: encrypted files on local disk ([recordings.py:91](../brain/app/services/recordings.py)); uploads already support S3 ([adapters/storage.py](../brain/app/adapters/storage.py)). |
 | Background jobs (ingest, judge, retention purge) | Postgres `jobs` table (`FOR UPDATE SKIP LOCKED`, already safe with many workers, [worker.py](../brain/app/services/worker.py)) | Enough for our volumes |
@@ -633,7 +633,7 @@ Check that the chosen model supports caching on Bedrock and its minimum cacheabl
 | Item | Why not |
 |---|---|
 | A read replica | Add only if dashboards or the judge slow the main database |
-| Kafka or Redis Streams | Add only if the Postgres job table becomes a bottleneck; ADR 0021 says use AU's Kafka if they have one, never run our own |
+| Kafka or Redis Streams | Add only if the Postgres job table becomes a bottleneck; ADR 0002 says use AU's Kafka if they have one, never run our own |
 
 ### 8.3 Serverless, servers, or mixed?
 
@@ -705,7 +705,7 @@ External: Bedrock (VPC interface endpoint), the STT/TTS vendor (India-hosted), t
 | Network | VPC with private subnets; **VPC endpoints** for Bedrock, S3, Secrets Manager, ECR; Direct Connect / VPN to AU | Traffic never crosses the public internet |
 | Compute | **EKS** (Karpenter: CPU node pools plus a GPU pool) | Kubernetes is the production plan, and it handles GPU scheduling, rolling deploys and per-service scaling. ECS Fargate is simpler but has no GPUs; plain EC2 means scaling by hand. |
 | Load balancing | **ALB** for HTTPS and WebSocket (sticky per connection); **NLB** for SIP/RTP; WAF on the ALB | WebSockets need stickiness; SIP needs layer-4 balancing |
-| Data | RDS / Aurora PostgreSQL with pgvector, Multi-AZ, KMS-encrypted; RDS Proxy | Managed backups and failover; pgvector keeps the KB in the same database (ADR 0003) |
+| Data | RDS / Aurora PostgreSQL with pgvector, Multi-AZ, KMS-encrypted; RDS Proxy | Managed backups and failover; pgvector keeps the KB in the same database (ADR 0002) |
 | Cache | ElastiCache (Valkey / Redis) Multi-AZ, TLS (at scale) | §8.2 |
 | Storage | S3 with SSE-KMS, Object Lock, lifecycle | Recordings |
 | Secrets | Secrets Manager, KMS | §2.3 |
@@ -722,14 +722,14 @@ Check whether AU wants this in **their** AWS account, on-premises, or both. It c
 
 | Question | Short answer |
 |---|---|
-| Where does data go today? | Dev only: **Groq (US) for speech-to-text and the LLM, Microsoft Edge for TTS**, with dummy data. Production: India-only (Bedrock India profile, India-hosted STT/TTS). **Why it's fine now:** the data is synthetic. A full data-flow inventory is needed before go-live (PHASE-4-PLAN §13). |
+| Where does data go today? | Dev only: **A test service (US) for speech-to-text and the LLM, Microsoft Edge for TTS**, with dummy data. Production: India-only (Bedrock India profile, India-hosted STT/TTS). **Why it's fine now:** the data is synthetic. A full data-flow inventory is needed before go-live (PHASE-4-PLAN §13). |
 | DPDP Act | Rules notified Nov 2025. Main duties apply from **13 May 2027**; breach reports to the Board within 72 hours (web). Needs: notice and consent wording at call start (recording and AI), purpose limits, a retention schedule, erasure. "Delete call" exists ([maintenance.py](../brain/app/services/maintenance.py)); retention for recordings exists (`recording_retention_days`); **retention for traces doesn't yet**. Before go-live: a scheduled purge using AU's retention period. |
 | RBI FREE-AI (Aug 2025) | Advisory framework: AI inventory, risk-tiered audits, **adversarial testing**, disclosure to customers, vendor clauses; the deploying bank stays accountable (web). We have disclosure, the audit trail, evals and the judge; the red-team set is missing (§4). |
 | CERT-In | Report cyber incidents within 6 hours; keep logs for 180 days in India. Check AU's policy and set log retention to match. |
 | Pen test / VAPT | Banks require a CERT-In empanelled audit before go-live. Plan time for it. |
 | Vendor / outsourcing | RBI outsourcing rules apply to the LLM and speech vendors: contracts, audit rights, data location. |
 | What if the AI is down? | "Fail to human": on provider trouble the agent says "I'm having trouble" and transfers. Production: the IVR routes straight to queues if the AI tier is unhealthy. A fallback model already exists ([adapters/resilient.py](../brain/app/adapters/resilient.py)). |
-| Why not LangChain or Bedrock Agents? | Fewer libraries for the bank to approve (ADR 0002). Code must own permissions (ADR 0008). Full control of what the model sees. |
+| Why not LangChain or Bedrock Agents? | Fewer libraries for the bank to approve (ADR 0001). Code must own permissions (ADR 0005). Full control of what the model sees. |
 | Recordings | AES-256-GCM, stereo, SHA-256 checked, keypad codes never in them ([recordings.py](../brain/app/services/recordings.py)). Production: S3 plus KMS plus Object Lock. |
 | Tamper evidence | Each turn is hash-chained to the previous one; the record shows "intact" or the broken turn ([audit.py](../brain/app/services/audit.py)). **Why:** in a dispute, the bank can show the transcript wasn't edited afterwards. |
 | SIM swap | Ask AU whether their systems expose the last SIM-change date (§2.3). |

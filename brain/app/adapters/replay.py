@@ -1,6 +1,6 @@
 """Replay cache for evaluation runs (PHASE-4-PLAN §10, tier T1): every real LLM response is stored on disk, keyed by a
 hash of the exact request (model, system prompt, user text or all messages, output schema, token limit). Any change to
-any of them is a cache miss, so a stale answer is never reused; re-running an unchanged item costs no Groq request.
+any of them is a cache miss, so a stale answer is never reused; re-running an unchanged item costs no LLM request.
 
 Used only for evals (LLM_REPLAY_DIR). Stored files hold the redacted request preview and the response, nothing else;
 the folder can be deleted at any time.

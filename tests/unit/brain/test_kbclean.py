@@ -1,4 +1,4 @@
-"""Cleaning and sorting of knowledge files (ADR 0047). The rule under test: nothing is lost without being said, and no
+"""Cleaning and sorting of knowledge files (ADR 0004). The rule under test: nothing is lost without being said, and no
 figure, sentence or table row is ever taken out as a repeat."""
 
 import json

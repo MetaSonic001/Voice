@@ -1,10 +1,10 @@
 # Built-in voice engine vs Pipecat voice engine
 
-> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0006).** Where this document describes v1, two engines or
 > `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
 
 1 December 2026. Both engines use the **same brain** (understanding, rules, RAG, figure check, keypad, mock bank,
-audit, desk), so this compares only the voice layer. Numbers come from runs on the owner's laptop (RTX 3050, Groq
+audit, desk), so this compares only the voice layer. Numbers come from runs on the owner's laptop (RTX 3050, the test LLM
 LLM, Sarvam speech). Where something was not measured, it says so.
 
 <!-- RESULTS -->
@@ -17,12 +17,12 @@ LLM, Sarvam speech). Where something was not measured, it says so.
 | Transport to a phone line | Not built (Cisco details pending) | Ready-made: Exotel, Twilio, Plivo, Genesys, Asterisk, FreeSWITCH serializers; native SIP (Linux/macOS); DTMF frames |
 | VAD | Silero, our thresholds (0.5 start / 0.35 continue) | Silero through Pipecat (0.7 confidence + a loudness floor) |
 | End of turn | 700 ms silence, stretched for slow talkers (to 1.5 s), up to 2.5 s for "...and / aur" | Smart Turn v3 (audio model) + the same "...and / aur" rule; or silence 700 ms; or Sarvam's VAD |
-| Speech-to-text | Sarvam REST per utterance (or Groq Whisper), started speculatively after 300 ms of silence | Sarvam **realtime streaming** (words while you speak), or REST per utterance, or Groq Whisper |
+| Speech-to-text | Sarvam REST per utterance (or Whisper), started speculatively after 300 ms of silence | Sarvam **realtime streaming** (words while you speak), or REST per utterance, or Whisper |
 | Text-to-speech | Sarvam HTTP stream per sentence (or Edge in development) | Sarvam WebSocket stream per sentence (no Edge) |
 | Barge-in | Duck to 30%, transcribe the overlap, then noise / echo / "haan" / interrupt | **Same rules** (copied), plus: with streaming STT a stop word or 3+ words stops the agent before the caller finishes. Or Pipecat's own "stop at once" |
 | Background-voice filters (before barge-in) | Loudness vs the caller's own voice; 0.3 s echo grace | Same two filters |
 | Corrections while thinking | Merged into one question | Merged into one question |
-| Unclear speech | Two-signal rule (Whisper metrics) | Same rule (Whisper metrics with Groq; Sarvam gives none, so it never fires, as in the built-in) |
+| Unclear speech | Two-signal rule (Whisper metrics) | Same rule (Whisper metrics with the test LLM; Sarvam gives none, so it never fires, as in the built-in) |
 | Noise words ("Thank you." hallucinations) | Ignored | Ignored, and a noise turn is dropped within 1.2 s (Pipecat would otherwise hold it open 5 s) |
 | Noise filter | Browser's noise suppression only | Browser's + optional RNNoise, Hush (after review) or Krisp (licence) in front of the VAD |
 | Keypad code | Page → brain; never STT/LLM/logs | Page or phone DTMF → brain over the link; never STT/LLM/logs |
@@ -57,7 +57,7 @@ LLM, Sarvam speech). Where something was not measured, it says so.
 | | Built-in | Pipecat |
 |---|---|---|
 | Processes | 1 (brain) | 2 (brain + voice service), one extra port and WebSocket per call |
-| New dependencies | none | Pipecat core (~20 packages: `openai`, `loguru`, `onnxruntime`, `pydantic`...), aiortc + PyAV (WebRTC), Sarvam and Groq SDKs. 93 packages in the venv. RNNoise would add matplotlib and OpenCV (kept optional) |
+| New dependencies | none | Pipecat core (~20 packages: `openai`, `loguru`, `onnxruntime`, `pydantic`...), aiortc + PyAV (WebRTC), Sarvam and LLM SDKs. 93 packages in the venv. RNNoise would add matplotlib and OpenCV (kept optional) |
 | Upgrades | We own every line | Pipecat releases every 2-4 weeks and renames APIs often (`PipelineTask` → `PipelineWorker`, removed `allow_interruptions`, deprecations in 1.15). Pin the version and re-run the 14 tests + bench before upgrading |
 | Python | 3.12 / 3.14 | 3.11-3.14 (separate venv: Pipecat needs protobuf < 7, the brain pins 7) |
 | Code we maintain for voice | ~1,100 lines (`app/voice/`) + the browser audio code | ~900 lines (`voice_agent/`) + a 140-line browser client, on top of Pipecat's ~100k lines we don't maintain but must trust |
@@ -100,7 +100,7 @@ What you were told is half right.
 - **Filters** (`bench/filter_offline.py`): Hush (PyTorch checkpoint, weights loaded with `weights_only`) and RNNoise
   (Pipecat's filter) run over the noisy scenarios; both are causal, so offline equals live. Then both engines are
   benched on the cleaned audio.
-- **Live calls** (`bench/live_e2e.py`): real brain, Groq LLM, Sarvam STT and TTS; Pipecat over real WebRTC (aiortc
+- **Live calls** (`bench/live_e2e.py`): real brain, the test LLM, Sarvam STT and TTS; Pipecat over real WebRTC (aiortc
   playing the browser), built-in over its WebSocket.
 - **Limits:** synthetic voices are cleaner than callers; no 8 kHz phone audio yet; one laptop; the live calls are few
-  (Groq tokens). Accuracy on Bedrock was not re-run (the brain did not change).
+  (LLM tokens). Accuracy on Bedrock was not re-run (the brain did not change).

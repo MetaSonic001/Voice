@@ -1,4 +1,4 @@
-"""pytest plugin: writes each test's result into the run record as it finishes (ADR 0039).
+"""pytest plugin: writes each test's result into the run record as it finishes (ADR 0012).
 
 Loaded by the runner with `-p tests.kit.pytest_record` and RUN_DIR set; does nothing without RUN_DIR, so a plain
 `pytest` run is unchanged. Standard library only.

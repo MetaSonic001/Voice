@@ -1,4 +1,4 @@
-"""The department registry (ADR 0041). The engine knows no department by name: it finds them here.
+"""The department registry (ADR 0006). The engine knows no department by name: it finds them here.
 
 A department is a package `app/departments/<name>/` whose `__init__.py` defines `DEPARTMENT = Department(...)`, plus
 its playbook `brain/content/departments/<name>/playbook.md` (read as the locked prompt `dept_<name>`). Adding one:

@@ -6,7 +6,7 @@ and the call's audio transport. **Everything else stays in the brain**, unchange
 allows, RAG and the figure check, the keypad code, the mock bank, card actions, fixed sentences and their releases,
 PII masking, the hash-chained audit, the encrypted recording, the agent desk, the post-call review and the call record.
 
-Since 10 Dec 2026 it runs **inside the brain process** (ADR 0038): this package (`brain/pipecat_agent/`) is served by
+Since 10 Dec 2026 it runs **inside the brain process** (ADR 0009): this package (`brain/pipecat_agent/`) is served by
 the brain under `/api/v1/pipecat`, uses the brain's venv and `brain/.env`, and still talks to the conversation only
 over the brain link, on loopback. It imports nothing from `app/`, so it can be split out again without changes.
 
@@ -24,7 +24,7 @@ One call's pipeline (`pipecat_agent/pipeline.py`):
 
 ```
 transport in (+ noise filter: none | RNNoise | Hush | Krisp)
- → Silero VAD → speech-to-text (Sarvam realtime streaming | Sarvam REST | Groq Whisper)
+ → Silero VAD → speech-to-text (Sarvam realtime streaming | Sarvam REST)
  → UserTurnProcessor (Pipecat turn strategies: Smart Turn v3 | silence | Sarvam VAD)
  → TurnTaker (our call manners; asks the brain over the link)
  → Sarvam Bulbul TTS (WebSocket; voice and language per sentence)
@@ -62,7 +62,7 @@ Then start a **Live call** on the Test console (`/`); its **Voice** menu picks P
 the engine at the brain's own address (`NEXT_PUBLIC_API_URL` + `/api/v1/pipecat`). Settings and keys come from `brain/.env`.
 
 Behind the office proxy, `USE_SYSTEM_CERTS=true` in `brain/.env` covers this engine too: the brain sets up the Windows
-certificate store at start, before any call opens a Sarvam or Groq connection.
+certificate store at start, before any call opens a Sarvam connection.
 
 ## Docker
 
@@ -83,14 +83,14 @@ running. If the page never connects, turn on host networking in Docker Desktop (
 | `PIPECAT_SARVAM_SILENCE_MS`, `PIPECAT_SARVAM_THRESHOLD` | `sarvam_vad` only: Sarvam's end-of-speech silence and speech threshold | Sarvam's own |
 | `PIPECAT_BARGE_IN` | `classify` (duck, then decide: noise / echo / "haan" / real), `pipecat` (any speech stops the agent) | `classify` |
 | `PIPECAT_NOISE_FILTER` | `none`, `rnnoise`, `hush`, `krisp` | `none` |
-| `PIPECAT_STT` | `sarvam` (realtime socket; the brain's `sarvam_realtime` means the same), `sarvam_http` (per utterance), `groq` | the brain's `STT_PROVIDER` |
+| `PIPECAT_STT` | `sarvam` (realtime socket; the brain's `sarvam_realtime` means the same), `sarvam_http` (per utterance) | the brain's `STT_PROVIDER` |
 | `SARVAM_STT_MODEL`, `SARVAM_STT_STREAM` | the brain's names: `saaras:v4` / `saaras:v3`; `fast` / `balanced` (`PIPECAT_SARVAM_STREAM` overrides) | `saaras:v4`, `fast` |
 | Timings | `END_SILENCE_MS`, `INCOMPLETE_WAIT_MS`, `NO_INPUT_S`, `CODE_WAIT_S`, `HANDOFF_WAIT_S` | the brain's values |
 
 ## Phone calls (the media gateway)
 
 Phone calls from AU's Cisco CUBE come in through the media gateway in `gateway/` (LiveKit SIP + LiveKit server,
-ADR 0037; set-up and the "why" in `gateway/README.md`). Each call is a LiveKit room. The gateway calls
+ADR 0010; set-up and the "why" in `gateway/README.md`). Each call is a LiveKit room. The gateway calls
 `POST /api/v1/pipecat/livekit/webhook` (the brain) when a phone caller joins; the engine checks the signature, joins the room as
 the agent with Pipecat's `LiveKitTransport` and runs the same pipeline and brain link as a browser call
 (`pipecat_agent/phone.py`). The caller's number (from SIP) is passed to the brain as for a browser call; the keypad code
@@ -141,7 +141,7 @@ cd brain
 - Pipecat's OpenTelemetry tracing is **off** (its spans would carry transcripts). Turn it on only with a redacting exporter.
 - Hush: the native library is a binary from a small publisher. Build it from its Rust source or get it reviewed first.
 - New dependencies: Pipecat core (~20 packages incl. `openai`, `loguru`, `onnxruntime`) + aiortc/PyAV (WebRTC) +
-  the Sarvam SDK + Groq SDK + the LiveKit SDKs (`livekit`, `livekit-api`; Apache 2.0, for phone calls). RNNoise is optional because it drags in matplotlib and OpenCV.
+  the Sarvam SDK + the LiveKit SDKs (`livekit`, `livekit-api`; Apache 2.0, for phone calls). RNNoise is optional because it drags in matplotlib and OpenCV.
 
 ## Not done (and why)
 

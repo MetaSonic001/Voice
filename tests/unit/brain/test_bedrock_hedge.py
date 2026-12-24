@@ -112,7 +112,7 @@ async def test_when_the_first_copy_fails_after_the_hedge_the_second_still_answer
 
 
 async def test_unreadable_streamed_json_falls_back_to_the_whole_reply_and_is_remembered():
-    """A Bedrock forum report (gpt-oss): streamed tool input came back cut. Then that model is read whole."""
+    """A Bedrock forum report: streamed tool input came back cut. Then that model is read whole."""
     class Broken(Client):
         whole = 0
 

@@ -1,4 +1,4 @@
-"""Vaani's departments (ADR 0041), following the bank's tree in research/domain-map.md. Importing this package registers each one with the engine
+"""Vaani's departments (ADR 0006), following the bank's tree in research/domain-map.md. Importing this package registers each one with the engine
 (app/agent/departments.py) and their capabilities (app/agent/capabilities.py). The order is the order the model reads
 them in its department index.
 

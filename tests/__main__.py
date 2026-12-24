@@ -1,4 +1,4 @@
-"""The test runner (ADR 0039). Run from the repository root with the brain's Python:
+"""The test runner (ADR 0012). Run from the repository root with the brain's Python:
 
     python -m tests list                                  every suite, what it costs
     python -m tests run unit                              one suite; results on the Testing page and in brain/data/testruns

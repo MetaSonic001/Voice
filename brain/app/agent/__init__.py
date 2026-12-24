@@ -1,4 +1,4 @@
-"""Vaani: the one-call agent (ADR 0040, 0041). Entry point: `agent/turn.py` `Agent.turn`.
+"""Vaani: the one-call agent (ADR 0006). Entry point: `agent/turn.py` `Agent.turn`.
 
 This package is the engine: it knows no department and no bank operation.
 protocol.py      the one call's output format (header lines + words), read while it streams

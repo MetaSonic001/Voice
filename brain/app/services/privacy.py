@@ -91,7 +91,7 @@ _RULES = [
     (_LONG_DIGITS, _classify),                                                       # card / Aadhaar / phone / account
     (re.compile(rf"(?<![\wऀ-ॿ]){_DIGIT_WORDS}(?:[\s,-]+{_DIGIT_WORDS}){{5,}}(?![\wऀ-ॿ])", re.I),
      "[number]"),                                                                   # spoken digits
-    (re.compile(r"gsk_[A-Za-z0-9]{8,}"), "gsk_***"),                                # API keys (logs)
+    (re.compile(r"\b[a-z]?sk_[A-Za-z0-9]{16,}"), "[api key]"),                      # API keys (logs)
 ]
 
 

@@ -1,4 +1,4 @@
-"""Releases of the journey catalogue (ADR 0032): a product manager edits a draft on /journeys, code checks it, the LLM
+"""Releases of the journey catalogue (ADR 0011): a product manager edits a draft on /journeys, code checks it, the LLM
 writes the Hindi and Hinglish of new English sentences, and the draft goes live for a share of calls (canary) or for all.
 
 1. Draft: one at a time, starting from what is live. A save sends only what changed plus the `rev` the screen last saw;

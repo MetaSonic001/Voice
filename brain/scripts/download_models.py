@@ -8,7 +8,7 @@
   BAAI publishes bge-m3 only as `pytorch_model.bin`; its `.safetensors` comes from Hugging Face's own conversion bot
   (SFconvertbot, pull request 130 on BAAI/bge-m3), pinned to one commit. On 20 Nov 2026 it was checked to hold
   exactly the same tensors as BAAI's `.bin`, so embeddings are identical and the KB needs no re-indexing.
-- `--onnx`: the ONNX versions instead, for SEARCH_RUNTIME=onnx (CPU machines; ADR 0029). bge-m3 from BAAI's own `onnx/`
+- `--onnx`: the ONNX versions instead, for SEARCH_RUNTIME=onnx (CPU machines; ADR 0003). bge-m3 from BAAI's own `onnx/`
   folder; the reranker from onnx-community (Hugging Face's converter, full precision). Both pinned to one commit.
 - `--embed-only`: only bge-m3. For a machine without a GPU, where the reranker is off (RERANK=auto), such as the
   EKS image for UAT: 2.2 GB less to download and to pull.

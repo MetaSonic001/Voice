@@ -9,7 +9,7 @@ RBI text; read the originals before relying on a line.
 |---|---|
 | Tell customers they are talking to AI | Done: the greeting now says "AI assistant" (it said "virtual assistant"). AU must approve the wording |
 | A person on request, or when the AI can't help | Built: transfer offer and `/desk`. The transfer back to Cisco is not built |
-| Human approval for higher-consequence actions | Card changes need a verified caller and a clear yes (ADR 0042, 0043). Payments, limits, address changes and FD closure go to people |
+| Human approval for higher-consequence actions | Card changes need a verified caller and a clear yes (ADR 0007). Payments, limits, address changes and FD closure go to people |
 | Least permission | The model can only ask for a fixed list of capabilities. Code checks each one |
 | A stop switch | `AGENT_TOOLS=off`, `AGENT_DISABLED`, `VOICE_ENGINE` |
 | Material actions can be traced | Call audit, and per turn: what the model read and what code did |

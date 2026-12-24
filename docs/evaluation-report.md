@@ -1,6 +1,6 @@
 # Evaluation report: AU Small Finance Bank voice agent
 
-> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0006).** Where this document describes v1, two engines or
 > `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
 
 **As of 18 Nov 2026.** One place for every measured number, with its date and what it covers. Nothing here was re-run for
@@ -86,14 +86,14 @@ multi-part cases fixed on 17–18 Nov). The judge is uncalibrated until about 50
 
 ## 6. What is not measured (and why)
 
-- **Routing on the current prompt:** the 84% is from 5 Nov on an older prompt. Needs a fresh routing run (Groq quota).
+- **Routing on the current prompt:** the 84% is from 5 Nov on an older prompt. Needs a fresh routing run (LLM quota).
 - **The golden set since 3 Nov:** about an hour of paced requests on the free tier (`evals.golden_run`).
 - **Sarvam speech:** no measured accuracy or latency on Sarvam yet beyond test calls; the numbers above are Edge (dev).
 - **Real phone audio (8 kHz, Cisco):** not available until the telephony is connected.
 
 ## 7. How to refresh this report
 
-| Part | Command (in `brain/`) | Groq requests |
+| Part | Command (in `brain/`) | LLM requests |
 |---|---|---|
 | Offline tests | `python -m pytest` | none |
 | Smoke set | `python -m evals.smoke` | only items whose understanding changed (replay cache) |

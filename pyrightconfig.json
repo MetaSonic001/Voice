@@ -1,0 +1,24 @@
+{
+  "include": [
+    "brain",
+    "tests",
+    "gateway",
+    "research/scripts"
+  ],
+  "exclude": [
+    "**/__pycache__",
+    "brain/.venv",
+    "brain/data",
+    "brain/models",
+    "tests/voice/turntaking/archive"
+  ],
+  "extraPaths": [
+    "brain",
+    ".",
+    "tests/voice/engine",
+    "tests/voice/turntaking",
+    "gateway",
+    "utils/pii_guard_v1"
+  ],
+  "typeCheckingMode": "off"
+}

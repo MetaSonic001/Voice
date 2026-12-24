@@ -1,4 +1,4 @@
-"""Uploads of many files on /kb: check, decide, start, review (ADR 0047). Real parsers and database, fake embedder."""
+"""Uploads of many files on /kb: check, decide, start, review (ADR 0004). Real parsers and database, fake embedder."""
 
 import io
 import json

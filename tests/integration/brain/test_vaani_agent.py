@@ -228,7 +228,7 @@ def test_own_data_needs_the_keypad_then_slots_are_filled_by_code(client, llm):
 
 
 def test_a_card_block_is_confirmed_by_code_and_done_only_after_yes(client, container, llm):
-    """Cards on Vaani (ADR 0041): the model only fills the request. the card journey says the confirmation line, the
+    """Cards on Vaani (ADR 0006): the model only fills the request. the card journey says the confirmation line, the
     caller's yes is read in code, the bank is updated and read back, and only then is "done" said with a reference."""
     sid = _session(client)
     first = _ask(client, sid, "Please block my debit card temporarily")
@@ -268,7 +268,7 @@ def test_memory_keeps_a_line_per_turn(client, container, llm):
 
 
 def test_a_side_question_during_a_card_block_is_answered_then_the_block_is_asked_again(client, container, llm):
-    """The task stack (ADR 0041): the caller leaves "Shall I block ...?" for a side question. Vaani answers it, then
+    """The task stack (ADR 0006): the caller leaves "Shall I block ...?" for a side question. Vaani answers it, then
     asks the same confirmation again (in code, word for word); the caller's yes then blocks the card."""
     sid = _session(client)
     first = _ask(client, sid, "Please block my debit card temporarily")

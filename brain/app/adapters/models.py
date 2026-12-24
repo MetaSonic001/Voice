@@ -4,7 +4,7 @@
 - Reranker (bge-reranker-v2-m3): one relevance logit per (question, passage) pair, squashed to 0..1.
 On a GPU both run in half precision (fp16): ~10x faster than CPU and both fit in 4 GB of VRAM.
 
-SEARCH_RUNTIME=onnx (ADR 0029): the same two models as ONNX files, run with ONNX Runtime on the CPU (`OnnxEmbedder`,
+SEARCH_RUNTIME=onnx (ADR 0003): the same two models as ONNX files, run with ONNX Runtime on the CPU (`OnnxEmbedder`,
 `OnnxReranker`). Same tokenizer, same maths after the model; for laptops without a GPU.
 """
 

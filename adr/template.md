@@ -1,6 +1,6 @@
 # ADR-NNNN: Title (a short decision, e.g. "Use X for Y")
 
-- **Status:** Proposed | Accepted | Deprecated | Superseded by [NNNN](NNNN-....md)
+- **Status:** Proposed | Accepted
 - **Date:** YYYY-MM-DD
 - **Deciders:** project owner (+ who else)
 

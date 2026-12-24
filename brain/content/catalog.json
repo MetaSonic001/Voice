@@ -2288,7 +2288,7 @@
   },
   "core.resume": {
    "text": "So, back to your earlier request.",
-   "note": "Vaani: said before the question of a request the caller left for a side question (task stack, ADR 0041)"
+   "note": "Vaani: said before the question of a request the caller left for a side question (task stack, ADR 0006)"
   },
   "account.which": {
    "text": "Which account should I check: {list}?",

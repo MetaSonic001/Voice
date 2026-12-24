@@ -209,7 +209,7 @@ export const kb = {
   reindex: (id: string, asIs?: boolean) => send<unknown>("POST", `/v1/documents/${id}/reindex${asIs === undefined ? "" : `?as_is=${asIs}`}`),
   remove: (id: string, purge: boolean) => send<unknown>("DELETE", `/v1/documents/${id}${purge ? "?purge=true" : ""}`),
   search: (query: string) => post<{ reranked: SearchHit[]; timings: Record<string, number> }>("/v1/search", { query }),
-  // many files: receive, check, decide, start, review (ADR 0047)
+  // many files: receive, check, decide, start, review (ADR 0004)
   status: () => call<KbStatus>("/v1/kb/status"),
   kinds: () => call<KbKind[]>("/v1/kb/kinds"),
   page: (f: { q?: string; kind?: string; state?: string; upload?: string; offset?: number; limit?: number }) =>
@@ -486,7 +486,7 @@ export const journeys = {
   reference: () => call<Reference>("/v1/content/reference", { headers: headers(false) }),
 };
 
-// ── The journey platform (ADR 0035): executable journeys, capabilities, intents, tests, copilot, requests ──
+// ── The journey platform (ADR 0011): executable journeys, capabilities, intents, tests, copilot, requests ──
 export type Cond = { field: string; op: string; value?: string | number | boolean | string[] };
 export type Choice = { id: string; label: string; words: Record<string, string[]> };
 export type FlowStep = {
@@ -595,7 +595,7 @@ export const voicetest = {
   },
 };
 
-// ── Testing page (ADR 0039): suites, runs, results, history, drafts (brain /v1/testing) ──
+// ── Testing page (ADR 0012): suites, runs, results, history, drafts (brain /v1/testing) ──
 export type TsOption = { key: string; type: "choice" | "text" | "int" | "bool"; label: string; choices?: string[];
   default?: string | number | boolean; min?: number; max?: number };
 export type TsSuite = { id: string; title: string; group: string; cost: "free" | "replay" | "live"; what: string; path?: string;

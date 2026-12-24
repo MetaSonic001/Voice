@@ -1,7 +1,7 @@
 "use client";
 
 // The Flow view of an authored journey: every step as a card the product manager edits, with branch rules as a
-// readable "when ... then go to ..." table. The same definition runs in tests and in calls (ADR 0035). Edits stay in this
+// readable "when ... then go to ..." table. The same definition runs in tests and in calls (ADR 0011). Edits stay in this
 // view until Save; the brain checks the flow on every save and shows problems on the step they belong to.
 import { ArrowDown, ArrowUp, CircleAlert, GitBranch, Plus, Save, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";

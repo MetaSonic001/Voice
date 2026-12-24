@@ -1,4 +1,4 @@
-"""The turn-taking bench as a run (ADR 0039): run_bench.py in a child process, one item per scenario.
+"""The turn-taking bench as a run (ADR 0012): run_bench.py in a child process, one item per scenario.
 
     python -m tests run turntaking --set engine=pipecat [--set groups=ABG]
 

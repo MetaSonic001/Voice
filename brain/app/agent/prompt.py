@@ -3,7 +3,7 @@
 1. system, the same on every turn of every call: style (answer_style, a release may edit it) + agent rules + the
    department index + the capability list + slot fields + every enabled department's playbook. Cached.
    The department is only known once the model has answered, so every playbook is in this cached part, kept
-   short: a unit test holds the whole message under its budget (ADR 0041, 0044).
+   short: a unit test holds the whole message under its budget (ADR 0006).
 2. user, this turn only: call memory, holdings index (no values), passages, the last turns, the caller's words.
 
 Every text here is masked: the caller's words went through the PII check, the holdings index has no values.

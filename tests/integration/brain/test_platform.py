@@ -1,4 +1,4 @@
-"""The journey platform (ADR 0035): capabilities, the flow engine and its checks, the bank's own journeys in a live call,
+"""The journey platform (ADR 0011): capabilities, the flow engine and its checks, the bank's own journeys in a live call,
 saved tests and the editor's endpoints."""
 
 import copy

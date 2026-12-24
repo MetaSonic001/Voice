@@ -153,7 +153,7 @@ async def run_pipecat(scenarios, out: list, turn: str, barge: str, flt: str, st_
         pcm = filtered(s, pcm, flt)
         live_filter = "none" if flt.startswith("offline:") else flt
         extra = {} if st_stop is None else {"smart_turn_stop_ms": st_stop}
-        settings = load(turn_mode=turn, barge_in=barge, noise_filter=live_filter, no_input_s=60.0, stt_provider="groq",
+        settings = load(turn_mode=turn, barge_in=barge, noise_filter=live_filter, no_input_s=60.0, stt_provider="whisper",
                         **extra)
         link = FakeLink(think_s=THINK, default=s.answer)
         asked = []

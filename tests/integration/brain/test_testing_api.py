@@ -1,4 +1,4 @@
-"""The Testing page's API (/api/v1/testing, ADR 0039) and the engine test's results API (/api/v1/voicetest): lists runs,
+"""The Testing page's API (/api/v1/testing, ADR 0012) and the engine test's results API (/api/v1/voicetest): lists runs,
 serves results, logs and recordings, and nothing outside them; starts runs only when allowed."""
 
 import json
@@ -38,7 +38,7 @@ def test_nothing_outside_the_runs(client, run_dir, path):
     assert client.get(path).status_code == 404
 
 
-# ───────── the Testing page's API (ADR 0039) ─────────
+# ───────── the Testing page's API (ADR 0012) ─────────
 import shutil  # noqa: E402
 
 

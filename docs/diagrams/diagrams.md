@@ -1,9 +1,9 @@
 # Diagrams
 
-> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0006).** Where this document describes v1, two engines or
 > `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
 
-> **14 Dec 2026:** diagrams 4 and 11–16 are updated to what runs now: UAT on AWS EKS (one CPU node, ADR 0031), the Pipecat voice engine inside the brain (ADR 0038) and the media gateway for phone calls (LiveKit SIP + LiveKit server + Redis, ADR 0037). New: 17 (the phone path, every part) and 18 (a phone call set up, answered and ended). Diagram 5 is the earlier production proposal (ECS), kept for its sizing; 6–10 are research and sizing from November, kept as they were.
+> **14 Dec 2026:** diagrams 4 and 11–16 are updated to what runs now: UAT on AWS EKS (one CPU node, ADR 0013), the Pipecat voice engine inside the brain (ADR 0009) and the media gateway for phone calls (LiveKit SIP + LiveKit server + Redis, ADR 0010). New: 17 (the phone path, every part) and 18 (a phone call set up, answered and ended). Diagram 5 is the earlier production proposal (ECS), kept for its sizing; 6–10 are research and sizing from November, kept as they were.
 
 All project diagrams in one place, in Mermaid. They render on GitHub, in VS Code (with a Mermaid extension) and at mermaid.live.
 Each section has a short explanation to use when presenting it.
@@ -631,7 +631,7 @@ flowchart TD
 - **⑦ Identity and bank:** keypad-code auth, then the bank adapter (service + customer tokens) to the mock bank.
 - **⑧ Audit and recording:** hash-chained turns and events, encrypted stereo recordings, then a post-call review (code checks + an LLM judge) that feeds the fix list.
 - **⑨ Phone calls (optional):** the media gateway (`gateway/`, its own Compose file) turns a SIP call into a LiveKit room, and the Pipecat engine joins it. A softphone or `gateway/test_call.py` stands in for AU's Cisco CUBE.
-- **Outside services:** Sarvam (speech, India), the LLM (Bedrock GPT-5.6 Luna on the office laptop, Groq on the owner's laptop). Edge TTS only makes the voice test's caller clips.
+- **Outside services:** Sarvam (speech, India), the LLM (Bedrock GPT-5.6 Luna). Edge TTS only makes the voice test's caller clips.
 
 **Colours:** blue = people and their screens, red = safety checks done in code, grey dashed = outside services, purple = storage, teal = the phone gateway.
 
@@ -693,7 +693,7 @@ flowchart TD
 
     subgraph external["Outside services"]
         sarvam["Sarvam (India)<br/>STT + TTS sockets"]
-        llm["LLM<br/>Bedrock GPT-5.6 Luna (office)<br/>Groq (owner's laptop)"]
+        llm["LLM<br/>Bedrock GPT-5.6 Luna"]
     end
 
     subgraph storage["Storage"]
@@ -888,7 +888,7 @@ flowchart TB
   %% ═════════════ PART 4: BRAIN AND KNOWLEDGE ═════════════
   subgraph ROW3["④ THINKING"]
     direction LR
-    LLMO["<b>LLM</b><br/>─────────────<br/>Gemini · GPT · Claude · Sarvam · Groq<br/><br/>Use whichever handles multilingual best,<br/>especially <b>Hinglish</b>. Test each on<br/>our sample questions and pick.<br/><br/><i>Role: understand + phrase only.<br/>Never decides rules, never makes up figures.</i>"]:::pick
+    LLMO["<b>LLM</b><br/>─────────────<br/>Gemini · GPT · Claude · Sarvam<br/><br/>Use whichever handles multilingual best,<br/>especially <b>Hinglish</b>. Test each on<br/>our sample questions and pick.<br/><br/><i>Role: understand + phrase only.<br/>Never decides rules, never makes up figures.</i>"]:::pick
     KBO["<b>KNOWLEDGE BASE</b><br/>─────────────<br/>✅ <b>Postgres + pgvector</b><br/>Approved answer cards from the KB<br/>and rates sheet, searched by<br/>keywords + meaning<br/><br/>◻ <b>AWS Bedrock Knowledge Bases</b><br/>Overkill for our small KB,<br/>can be explored"]:::pick
     LLMO ~~~ KBO
   end
@@ -1312,7 +1312,7 @@ flowchart LR
 
 ## 12. AWS deployment (UAT on EKS)
 
-**What it is:** where each part runs for UAT in AWS Mumbai. **Rewritten 14 Dec 2026** for EKS (ADR 0031, `deploy/README.md`) and the media gateway (ADR 0037). The earlier EC2 + SageMaker pilot is gone: one CPU node, no GPU, no SageMaker.
+**What it is:** where each part runs for UAT in AWS Mumbai. **Rewritten 14 Dec 2026** for EKS (ADR 0013, `deploy/README.md`) and the media gateway (ADR 0010). The earlier EC2 + SageMaker pilot is gone: one CPU node, no GPU, no SageMaker.
 
 **How to explain it:**
 - **Staff and testers** reach one **internal ALB** from AU's approved network: `/api/*` goes to the brain pod, everything else to the UI pod.

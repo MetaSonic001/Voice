@@ -12,7 +12,7 @@ outside a call (desk pages, the post-call judge) gets the main live release. Loo
 Things marked `locked` (grammar word lists, the agent prompt and playbooks, pronunciation) always come from
 the seed: only a developer changes them, in git.
 
-Besides sentences, the catalogue holds the journey platform's definitions (ADR 0035): `flows` (executable journeys,
+Besides sentences, the catalogue holds the journey platform's definitions (ADR 0011): `flows` (executable journeys,
 services/flows.py), `phrases` (reusable fragments with a selection rule, such as the account label), `intents` (what a
 caller can ask, with examples), `tests` (saved conversations with expected results) and `patterns` (the shared
 behaviours: interruption, clarification, resume, handover...). Responses a product manager creates have ids starting
@@ -63,7 +63,7 @@ def read_seed(folder: Path = SEED_DIR) -> dict:
     # \r\n -> \n: a Windows checkout must not change a prompt (the replay cache and the model see the exact text)
     data["prompts"].update({p.stem: p.read_text(encoding="utf-8").replace("\r\n", "\n").removesuffix("\n")
                             for p in sorted((folder / "prompts").glob("*.md"))})
-    # Vaani's department playbooks (ADR 0041): departments/<name>/playbook.md, read as the locked prompt dept_<name>
+    # Vaani's department playbooks (ADR 0006): departments/<name>/playbook.md, read as the locked prompt dept_<name>
     data["prompts"].update({f"dept_{p.parent.name}": p.read_text(encoding="utf-8").replace("\r\n", "\n").removesuffix("\n")
                             for p in sorted((folder / "departments").glob("*/playbook.md"))})
     return data

@@ -84,7 +84,7 @@ def declines(text: str) -> bool:
     return read_reply(text) == "no" or bool(_DROP_IT.search(text) or _PLAIN_NO.search(text))
 
 
-# A "no" with nothing else in it. Small on purpose: any other word and the agent's model reads the reply (ADR 0043).
+# A "no" with nothing else in it. Small on purpose: any other word and the agent's model reads the reply (ADR 0007).
 _ONLY_NO = _NEGATION | {"no", "nope", "nah", "leave", "it", "that", "do", "thanks", "thank", "you", "please", "ji", "जी",
                         "karo", "करो", "rehne", "रहने", "दो", "dijiye", "दीजिए"}
 
@@ -109,7 +109,7 @@ def drops_it(text: str) -> bool:
 
 
 def consents_to(text: str, plan: dict) -> bool:
-    """True only for a clear yes to exactly this card change (ADR 0042). "ok let me think", "sure, after my payment
+    """True only for a clear yes to exactly this card change (ADR 0007). "ok let me think", "sure, after my payment
     clears" and "yes, the credit card" (about a debit card) are not: the agent asks again."""
     last4 = str(plan.get("last4") or "")
     said = re.sub(rf"(?<!\d){last4}(?!\d)", " ", text) if last4 else text  # "yes, 7781" names the card asked about

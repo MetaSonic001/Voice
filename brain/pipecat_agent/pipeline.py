@@ -2,7 +2,7 @@
 
     transport.input()  (+ noise filter: none | RNNoise | Hush | Krisp)
     -> VADProcessor(Silero)                (every mode; in sarvam_vad mode only a sensor: levels, timing, noise)
-    -> speech-to-text                      (Sarvam Saaras realtime WebSocket | Sarvam REST | Groq Whisper)
+    -> speech-to-text                      (Sarvam Saaras realtime WebSocket | Sarvam REST | Whisper)
     -> UserTurnProcessor                   (Pipecat's turn strategies: Smart Turn v3 | silence | Sarvam VAD)
     -> TurnTaker                           (our call manners + the brain link)
     -> Sarvam Bulbul WebSocket TTS         (voice and language switched per sentence)
@@ -48,11 +48,12 @@ def make_vad(s: Settings) -> SileroVADAnalyzer:
 
 
 def make_stt(s: Settings):
-    if s.stt_provider == "groq":
-        from pipecat.services.groq.stt import GroqSTTService
+    if s.stt_provider == "whisper":  # any OpenAI-compatible transcription API (a developer's own machine)
+        from pipecat.services.openai.stt import OpenAISTTService
 
-        return GroqSTTService(api_key=s.groq_api_key.get_secret_value(), model=s.stt_model,
-                              prompt=hint_for(s.stt_vocabulary), include_prob_metrics=True, push_empty_transcripts=True)
+        return OpenAISTTService(api_key=s.llm_api_key.get_secret_value(), base_url=s.llm_base_url,
+                                settings=OpenAISTTService.Settings(model=s.stt_model, prompt=hint_for(s.stt_vocabulary)),
+                                include_prob_metrics=True, push_empty_transcripts=True)
     if s.stt_provider == "sarvam_http":  # per utterance, like the built-in engine (for comparison)
         from pipecat.services.sarvam.stt import SarvamHttpSTTService
 

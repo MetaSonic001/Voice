@@ -1,6 +1,6 @@
 # Vaani: what the office runs found, and what was changed (21-22 Dec 2026)
 
-> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0006).** Where this document describes v1, two engines or
 > `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
 
 Every problem the office tests (Bedrock, GPT-5.6 Luna, the real knowledge base) found between 21 and 22 Dec, how each
@@ -260,7 +260,7 @@ passage further down. That is why this was fixed now. What does help at scale:
 
 ## 6. What is next
 
-1. Live voice calls through Vaani at the office (the console's Voice menu), a fixed script: `office-tests.md` (V1).
+1. Live voice calls through Vaani at the office (the console's Voice menu), a fixed script: `office-tests.md` (removed, in git) (V1).
 2. B2: the conversation set (regression pack) on Vaani and on v1, same questions, Bedrock: answers, refusals, speed.
 3. Speed: the route test at a slow moment; then reasoning effort.
 4. Fraud and complaints as Vaani departments (still on v1).

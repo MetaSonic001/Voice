@@ -27,7 +27,7 @@ _RISK = {
     "lost_card": re.compile(
         r"card (is |was |has been )?(lost|missing|stolen|chori)|(lost|stolen|misplaced) (my )?(\w+ )?(card|wallet|phone)|"
         r"\bstolen\b|chori ho|चोरी|कार्ड (खो|गुम)|"
-        # Hinglish and plain English the first list missed (ADR 0041 review, 21 Dec): "card kho gaya", "kahin gir gaya",
+        # Hinglish and plain English the first list missed (ADR 0006 review, 21 Dec): "card kho gaya", "kahin gir gaya",
         # "gum ho gaya", "card mil nahi raha" (can't find it; "mila nahi" = not delivered, not matched), "can't find my card"
         r"\bcard\b.{0,25}\b(kho|gum|gir)\s*(ho\s*)?(gaya|gayi|gya|gyi|diya|di)\b|"
         r"\bcard\b.{0,20}\b(nahi|nahin|nhi)\s*mil\s*(raha|rahi)\b|\bcard\b.{0,20}\bmil\s*(nahi|nahin|nhi)\s*(raha|rahi)\b|"

@@ -1,6 +1,6 @@
 # The AU voice agent, from zero to expert
 
-> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0006).** Where this document describes v1, two engines or
 > `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
 
 A teaching guide to this repository. It starts from the basics (what sound is inside a computer, what a thread is, what a database index is) and ends with every folder, every important class, the full path of a live call, how many calls run at once and why, and a long list of questions you may be asked, with answers.
@@ -135,7 +135,7 @@ One internal format means no conversions between stages: the browser sends it, V
 | Word | Meaning | In this project |
 |---|---|---|
 | **VAD** (voice activity detection) | "Is someone speaking in this tiny slice of audio?" Returns a probability 0..1 | **Silero VAD**, a small neural network run locally on the CPU, ~1 ms per 32 ms frame. `SileroVAD` in `voice/providers.py` |
-| **STT** (speech-to-text, also ASR) | Audio → words | Groq **Whisper large-v3-turbo** in development; **Sarvam saaras** in production. `GroqSTT`, `SarvamSTT` |
+| **STT** (speech-to-text, also ASR) | Audio → words | **Whisper large-v3-turbo** in development; **Sarvam saaras** in production. `WhisperSTT`, `SarvamSTT` |
 | **TTS** (text-to-speech) | Words → audio | **Edge** voices (free, unofficial, dev only) or **Sarvam bulbul**. `EdgeTTS`, `SarvamTTS` |
 | **Utterance** | One stretch of a caller's speech | A `Capture` object in `voice/session.py` |
 | **Endpointing / end of turn** | Deciding the caller has finished speaking | 700 ms of silence if the words sound complete, up to 2.5 s if they end in "and…", "aur…" |
@@ -145,7 +145,7 @@ One internal format means no conversions between stages: the browser sends it, V
 | **Echo** | The agent's own voice leaking from the speaker back into the microphone | Browser echo cancellation + a WebRTC loopback trick + server checks |
 | **AEC** | Acoustic echo cancellation: subtracts known played audio from the mic | Built into the browser; works only on audio it knows was played |
 | **Filler** | "One moment" when the answer is slow | After 1.2 s (`filler_after_ms`) |
-| **Cascaded pipeline** | STT → LLM → TTS as separate steps (versus a single speech-to-speech model) | Our design (ADR 0011) |
+| **Cascaded pipeline** | STT → LLM → TTS as separate steps (versus a single speech-to-speech model) | Our design (ADR 0009) |
 | **DTMF** | The tones a phone keypad sends | How the OTP will arrive on a real phone; in the browser it is a JSON message |
 | **Hysteresis** | Different thresholds to start and to stop, so a borderline signal doesn't flicker | VAD: 0.5 to start speech, 0.35 to stay in speech |
 
@@ -166,7 +166,7 @@ One internal format means no conversions between stages: the browser sends it, V
 
 - Methods: `GET` (read), `POST` (create/do), `PATCH` (change part), `DELETE`.
 - Status codes: 200 OK, 201 Created, 400 bad input, 401 not authorised, 404 not found, 409 conflict, 415 unsupported file type, 429 too many requests, 500 server error, 502/503/504 gateway/unavailable/timeout.
-- **Headers** used here: `X-API-Key` (our simple key), `X-Request-Id` (to follow one request in logs), `Authorization: Bearer …` (tokens to Groq, Sarvam, the bank systems, the search server), `Idempotency-Key` (bank writes).
+- **Headers** used here: `X-API-Key` (our simple key), `X-Request-Id` (to follow one request in logs), `Authorization: Bearer …` (tokens to the test LLM, Sarvam, the bank systems, the search server), `Idempotency-Key` (bank writes).
 - **REST** is the style of using these methods on "resources" (`/v1/documents/{id}`).
 - **Keep-alive and TLS**: opening an HTTPS connection costs a TCP handshake plus a TLS (encryption) handshake, 100–250 ms to a far server. So clients keep connections open and reuse them. Every HTTP client here sets `keepalive_expiry=300` (5 minutes) and calls `warm()` at the start of a call.
 
@@ -177,11 +177,11 @@ HTTP is one question, one answer. A phone call needs **both sides sending at any
 3. From then on the same TCP connection carries **messages** in both directions, each either **text** (our JSON events) or **binary** (our PCM audio).
 4. Either side ends it with a **close code**. Codes used here: **1013** "try again later" (all lines busy), **4401** wrong API key, **4404** voice disabled / handoff not found, **4400** bad first message.
 
-Why WebSocket and not WebRTC: WebRTC is the browser's real-time media system, but it needs extra servers (STUN/TURN, signalling) and its own media handling. A WebSocket with raw PCM is simpler, and the production path is the bank's phone system (Cisco, SIP/RTP) anyway (ADR 0012).
+Why WebSocket and not WebRTC: WebRTC is the browser's real-time media system, but it needs extra servers (STUN/TURN, signalling) and its own media handling. A WebSocket with raw PCM is simpler, and the production path is the bank's phone system (Cisco, SIP/RTP) anyway (ADR 0009).
 
 ### Streaming HTTP responses
 Two places read a response while it is still arriving:
-- **LLM streaming**: Groq sends **Server-Sent Events**: lines like `data: {...json...}`, ending with `data: [DONE]`. `OpenAICompatibleLLM.stream()` reads `response.aiter_lines()` and yields each text fragment.
+- **LLM streaming**: the test LLM sends **Server-Sent Events**: lines like `data: {...json...}`, ending with `data: [DONE]`. `OpenAICompatibleLLM.stream()` reads `response.aiter_lines()` and yields each text fragment.
 - **TTS streaming**: Sarvam's `/text-to-speech/stream` sends audio bytes as they are made; `pcm_stream()` turns them into PCM pieces.
 
 ### CORS
@@ -324,11 +324,11 @@ Rules followed: files are never edited after being applied (a change is a new fi
 - An **LLM** (large language model) predicts text, one **token** at a time. A token is a word piece (roughly ¾ of an English word).
 - The input is a **prompt**: a **system** message (rules, persona) plus a **user** message (the question, sources, history).
 - **Temperature** controls randomness. This project always uses **0** (most likely token each time) for repeatability.
-- **Stateless**: the model remembers nothing between calls. Everything it needs is sent each time (ADR 0026). Memory lives in our Postgres.
-- Two models: **`openai/gpt-oss-20b`** for understanding (fast, cheap), **`openai/gpt-oss-120b`** for writing answers (better). Both on Groq in development; on AWS Bedrock (Mumbai) in production.
+- **Stateless**: the model remembers nothing between calls. Everything it needs is sent each time (ADR 0008). Memory lives in our Postgres.
+- Two models: **`openai/gpt-oss-20b`** for understanding (fast, cheap), **`openai/gpt-oss-120b`** for writing answers (better). Both on the test LLM in development; on AWS Bedrock (Mumbai) in production.
 
 ### Structured output (JSON schema)
-The understanding call must return data code can trust. It sends a **JSON schema** (a description of allowed fields, types and values) with `"strict": True` (`OpenAICompatibleLLM.json`). The provider forces the output to match. If the model still produces something the schema rejects, Groq returns the rejected text; `understanding.repair()` tries to fix it in code, else one retry with a looser schema.
+The understanding call must return data code can trust. It sends a **JSON schema** (a description of allowed fields, types and values) with `"strict": True` (`OpenAICompatibleLLM.json`). The provider forces the output to match. If the model still produces something the schema rejects, the test LLM returns the rejected text; `understanding.repair()` tries to fix it in code, else one retry with a looser schema.
 
 ### Embeddings and vectors
 An **embedding model** turns text into a **vector**: a list of numbers (here **1,024** numbers) such that texts with similar meaning get vectors pointing in similar directions. "byaaj dar" (Hindi for interest rate) and "interest rate" land close together.
@@ -378,7 +378,7 @@ Two ranked lists (vector and keyword) need merging, but their scores are on diff
 Voice/
 ├─ brain/               the backend: Python 3.12, FastAPI. Everything that thinks, listens and speaks
 ├─ ui/                  the test console: Next.js + React + shadcn/ui. Only for testing and demos
-├─ adr/                 Architecture Decision Records: WHY each big choice was made (0002–0027)
+├─ adr/                 Architecture Decision Records: WHY each big choice was made (0001–0013)
 ├─ context/             project memory: progress tracker (where we are), pending work, standards, rules
 ├─ reference/           PROJECT-GUIDE.md (the reference), this guide, the AWS primer, the review briefing
 ├─ docs/                deployment options and costs (+ .xlsx), test-call scripts
@@ -399,7 +399,7 @@ Voice/
 | `app.py` | Three lines: `from app.cli import main; main()`. So `python app.py` = `brain serve` |
 | `pyproject.toml` | The Python project file: name, Python version (`>=3.12`), the 22 runtime libraries, the `brain` command (`[project.scripts] brain = "app.cli:main"`), pytest settings (`asyncio_mode = "auto"`, one event loop for the whole test session), and the CUDA 12.8 build of torch (`[tool.uv.sources]`) |
 | `requirements.txt`, `requirements-dev.txt` | Exact versions of every library and sub-library for Python 3.12 (the Docker image), so every build installs the same thing. PyTorch is installed first, CPU or CUDA build (the file's header). Plain pip; uv was dropped on 25 Nov 2026 |
-| `.env` / `.env.example` | Settings as environment variables. `.env` holds secrets (Groq key) and is git-ignored; `.env.example` documents every setting |
+| `.env` / `.env.example` | Settings as environment variables. `.env` holds secrets (LLM key) and is git-ignored; `.env.example` documents every setting |
 | `Dockerfile` | Builds the container image (Part K) |
 | `README.md` | How to run, configure and test the brain |
 | `requests.http` | Every API call, ready to send from VS Code |
@@ -451,7 +451,7 @@ An **adapter** is a class that implements a **port** by talking to one real thin
 
 | File | Implements | Talks to | Key detail |
 |---|---|---|---|
-| `llm.py` | `LLM` | Groq (any OpenAI-compatible API) | `httpx.AsyncClient` with keep-alive; `json()` with strict schema; `stream()` reading SSE lines; retries only on 429/5xx and only within a 4 s total budget |
+| `llm.py` | `LLM` | The test LLM (any OpenAI-compatible API) | `httpx.AsyncClient` with keep-alive; `json()` with strict schema; `stream()` reading SSE lines; retries only on 429/5xx and only within a 4 s total budget |
 | `bedrock.py` | `LLM` | AWS Bedrock (Mumbai) | boto3 is blocking: `json()` runs in `asyncio.to_thread`; `stream()` runs boto3 in a background thread and passes pieces to the loop through an `asyncio.Queue` with `call_soon_threadsafe` |
 | `resilient.py` | `LLM` (wrapper) | another `LLM` | On failure, retry the same request on a fallback model; a **circuit breaker**: 3 failures in 60 s → next 60 s go straight to the fallback. Never switches model mid-answer |
 | `replay.py` | `LLM` (wrapper) | another `LLM` + a folder | Evals only: saves each real response under `sha256(exact request)`; unchanged requests are served from disk |
@@ -530,7 +530,7 @@ Grouped by job. Sizes are lines.
 |---|---|---|
 | `session.py` (573) | One live call | `VoiceSession`, `Capture`, `LIVE_SESSIONS`, constants (`SPECULATIVE_MS=300`, `BARGE_VAD_START=0.65`, `DUCK_GAIN=0.3`…) |
 | `player.py` (100) | Real-time paced output | `Player` (`enqueue`, `duck`, `clear`, `_run`) |
-| `providers.py` (325) | Speech vendors | `GroqSTT`, `SarvamSTT`, `EdgeTTS`, `SarvamTTS`, `SileroVAD`, `pcm_stream()`, `SpeechError` family |
+| `providers.py` (325) | Speech vendors | `WhisperSTT`, `SarvamSTT`, `EdgeTTS`, `SarvamTTS`, `SileroVAD`, `pcm_stream()`, `SpeechError` family |
 | `fallback.py` (83) | Paid provider with a free backup | `_Fallback` → `FallbackSTT`, `FallbackTTS` |
 | `turntaking.py` (91) | Pure rules: unfinished? noise? echo? backchannel? | `incomplete()`, `classify_barge()`, `is_noise()`, `unclear_speech()`, `is_echo()` |
 | `phrases.py` (102) | Fixed phrases synthesised once and cached | `PHRASES`, `PhraseCache` |
@@ -603,7 +603,7 @@ This runs **synchronously** inside the lifespan (it blocks the loop, which is fi
 |---|---|---|---|
 | 1 | `Database(settings.database_url, settings.data_dir)` | If no `DATABASE_URL`: `_start_private_server()` prunes dead pids from pgserver's handle file, starts **Postgres 16** with data in `data/pg`, retries every 3 s for up to 120 s (crash recovery after an unclean stop can be slow). Then `_migrate()` (advisory lock, pgvector extension, apply pending SQL files). Then the **connection pool** (2 open, up to 10) | Postgres **processes** (a postmaster plus its helpers); the pool's background worker threads |
 | 2 | `build_search()` | `SEARCH_PROVIDER=local`: load **bge-m3** and **bge-reranker-v2-m3** onto the GPU in fp16 (from `models/` if present), then run one tiny embed and one rerank to "warm" them (the first run is slow). `http`: create a `SearchClient` and ping the search server | torch/CUDA/tokenizer native threads (many, mostly idle) |
-| 3 | `build_llm()` | `OpenAICompatibleLLM` (Groq) or `BedrockLLM`; wrapped in `ResilientLLM` if `LLM_FALLBACK` is set; wrapped in `ReplayLLM` if `LLM_REPLAY_DIR` is set | none (connections open lazily) |
+| 3 | `build_llm()` | `OpenAICompatibleLLM` (the test LLM) or `BedrockLLM`; wrapped in `ResilientLLM` if `LLM_FALLBACK` is set; wrapped in `ReplayLLM` if `LLM_REPLAY_DIR` is set | none (connections open lazily) |
 | 4 | `build_store()` | `LocalFileStore(data/files)` or `S3FileStore` | – |
 | 5 | `build_voice()` | Builds STT and TTS (wrapped in `FallbackSTT`/`FallbackTTS` when the primary is Sarvam); **loads Silero once** (`SileroVAD(s.audio_rate)`) so the first call doesn't pay; returns `VoiceRuntime(stt, tts, vad_factory, PhraseCache)` where `vad_factory = lambda: SileroVAD(rate)` | importing `silero_vad` sets torch to 1 thread for the whole process |
 | 6 | `build_bank()` | `BANK_PROVIDER=http` and no `BANK_BASE_URL`: `start_embedded()` seeds `corebank.*` once (from the dummy workbook, read-only), makes random tokens, starts the **mock bank server** on a free port, returns `HttpBank` | one **thread named `mockbank`** running its **own event loop** and its own uvicorn; `HttpBank`'s 8-thread pool (threads start on first use) |
@@ -668,7 +668,7 @@ class STT(Protocol):
     name: str
     async def transcribe(self, pcm16: bytes, rate: int) -> Transcript: ...
 ```
-A Protocol is **structural typing** ("duck typing" checked by type checkers): **any class that has these attributes and methods counts as an `STT`**, without inheriting from it. `GroqSTT`, `SarvamSTT`, `FallbackSTT` and the test's `FakeSTT` all satisfy `STT` without mentioning it.
+A Protocol is **structural typing** ("duck typing" checked by type checkers): **any class that has these attributes and methods counts as an `STT`**, without inheriting from it. `WhisperSTT`, `SarvamSTT`, `FallbackSTT` and the test's `FakeSTT` all satisfy `STT` without mentioning it.
 
 Why Protocols rather than abstract base classes (ABC)?
 - adapters (and test fakes) don't need to import the port module or inherit anything;
@@ -931,13 +931,13 @@ The browser sends `stop` and closes, or the network drops (`websocket.disconnect
 | Time | What happens | Where |
 |---|---|---|
 | 0 ms | Caller's last word ends | browser → server, 20 ms frames continue (silence) |
-| +300 ms | 300 ms of silence counted on the audio clock → speculative STT task starts (WAV upload to Groq) | event loop; Groq |
+| +300 ms | 300 ms of silence counted on the audio clock → speculative STT task starts (WAV upload to Whisper) | event loop; the test LLM |
 | +700 ms | End of turn decided; `_decide_turn` awaits the STT task (often already done) | event loop |
 | +~800 ms | Brain starts: DB reads in threads (history, facts, pending, state) | thread pool, Postgres |
-| +~800–1,700 ms | Router LLM call (~0.6–1 s) **in parallel with** GPU warm-up and the verified caller's bank prefetch | Groq; threads |
+| +~800–1,700 ms | Router LLM call (~0.6–1 s) **in parallel with** GPU warm-up and the verified caller's bank prefetch | The test LLM; threads |
 | +~1,750 ms | Search: embed (~60–90 ms GPU) ‖ keyword search; RRF; rerank 16 candidates | threads, GPU, Postgres |
 | +~1,900 ms | Filler would play at 1.2 s after the turn started if nothing was ready (here it plays if the first sentence is late) | event loop |
-| +~2,200 ms | First sentence streamed, split, checked (figure check, unsafe-output check) | Groq; event loop |
+| +~2,200 ms | First sentence streamed, split, checked (figure check, unsafe-output check) | The test LLM; event loop |
 | +~3,200 ms | Edge TTS first audio (~1 s; Sarvam is faster) → player sends 20 ms frames | Microsoft; event loop |
 | … | Sentence 2 checked and synthesised while sentence 1 plays | concurrently |
 | end | Trace saved with hash, in a thread; no-input timer armed | thread pool |
@@ -1140,7 +1140,7 @@ A **cache** keeps the result of slow work so the next time is fast. Each one her
 | **Phrase cache (memory)** | `PhraseCache._cache` in `voice/phrases.py` | Synthesised audio of fixed lines (greeting, fillers, reprompts, goodbye, hold, unclear…) per language and variant | Text never changes at run time; `clear()` after a pronunciation change. An `asyncio.Lock` with a double check stops two calls synthesising the same phrase at once |
 | **Phrase cache (disk)** | `data/tts-cache/*.pcm` | The same audio for **paid** voices (Sarvam), so a restart doesn't pay again (~Rs 5–6 per full set) | File name = SHA-256 of voice tag + language + exact text, so any change of voice, pace or text is a new file; not written if the fallback voice produced it |
 | **Phrase warm-up** | `lifespan` → `phrases.warm()` | Pre-fills the phrase cache at startup | The greeting plays instantly on the first call |
-| **HTTP connection pools (keep-alive)** | every `httpx` client (LLM, STT, TTS, search, bank) | Open TLS connections: saves 100–250 ms per request to Groq/Sarvam | `keepalive_expiry=300`; `warm()` at call start opens them |
+| **HTTP connection pools (keep-alive)** | every `httpx` client (LLM, STT, TTS, search, bank) | Open TLS connections: saves 100–250 ms per request to the test LLM/Sarvam | `keepalive_expiry=300`; `warm()` at call start opens them |
 | **Model warm-up** | `build_search()`; `Retriever.warm()` | First run of a model is slow; an idle GPU clocks down (~1 s to wake) | Done at startup; `warm()` runs while the LLM is understanding the turn, only if idle > 8 s |
 | **Verified-customer prefetch** | `AuthService._customers` | One bank read of the customer, shared by the calls of one turn | **8 s TTL**; `invalidate()` after a card change so the read-back sees the new state |
 | **LLM replay cache (evals only)** | `ReplayLLM`, `tests/conversation/cache/` | Real LLM responses keyed by SHA-256 of the exact request | Any change in model, prompt, input, schema or token limit = a different key = a real call. Never used in the live agent |
@@ -1151,7 +1151,7 @@ A **cache** keeps the result of slow work so the next time is fast. Each one her
 
 **What is NOT cached, on purpose**: answers. Every question is searched and answered fresh, because documents and the caller's context change, and a cached answer would skip the checks. Bank data is not cached beyond one turn (8 s), because balances change.
 
-**Redis?** Not used (ADR 0021). One process holds a call from start to end, so nothing per call needs sharing. Redis would only matter for state shared between copies (e.g. a rate limiter), which is planned at the load balancer instead.
+**Redis?** Not used (ADR 0002). One process holds a call from start to end, so nothing per call needs sharing. Redis would only matter for state shared between copies (e.g. a rate limiter), which is planned at the load balancer instead.
 
 ---
 
@@ -1181,7 +1181,7 @@ Every piece of call data is owned by that call's objects:
 - the bytes arrive on that call's **socket**; the OS wakes the task that is awaiting **that** socket;
 - `feed()` is a method of **that call's** `VoiceSession`, with its own buffer, its own VAD model, its own `Capture`;
 - outgoing audio goes through **that call's** `Player` to **that call's** `ws`;
-- each request to Groq/Sarvam is `await`ed by the task that sent it, so the reply resumes that task;
+- each request to the test LLM/Sarvam is `await`ed by the task that sent it, so the reply resumes that task;
 - every database row carries the `session_id`;
 - shared things (HTTP connection pools, the DB pool, the models) hold **no call data between uses**.
 
@@ -1204,7 +1204,7 @@ Every piece of call data is owned by that call's objects:
 | Work | Runs on | Why there |
 |---|---|---|
 | Receiving/sending WebSocket frames, `feed()`, VAD per frame, turn-taking rules, the player loop, timers | **Event loop** (main thread) | Small, frequent, order-sensitive |
-| HTTP calls to Groq (LLM, Whisper), Sarvam, Edge | **Event loop**, `await`ed (httpx async) | Pure waiting: no thread needed |
+| HTTP calls to the test service (LLM, Whisper), Sarvam, Edge | **Event loop**, `await`ed (httpx async) | Pure waiting: no thread needed |
 | Every Postgres query | **Default thread pool** via `asyncio.to_thread` | psycopg is used in blocking mode |
 | Embedding and reranking (local mode) | Thread pool, GPU | Blocking C/CUDA work, releases the GIL |
 | Bank reads (`HttpBank`) | Its own 8-thread pool | Blocking `httpx.Client`; ~15 calls in parallel |
@@ -1229,7 +1229,7 @@ Every piece of call data is owned by that call's objects:
 | Requests per client per minute (`/v1/ask`, `/v1/voice*`, `/v1/auth`…) | 120, sliding window in memory | `RateLimiter` in `main.py` |
 | DB connections | 10 | `db.py` |
 | Bank calls at once | 8 threads | `http_bank.py` |
-| Groq keep-alive connections | 10 | `adapters/llm.py` |
+| The test LLM keep-alive connections | 10 | `adapters/llm.py` |
 | LLM retry waiting | 4 s total | `llm_retry_budget_s` |
 | Bank call timeout | 3 s, one retry | `bank_timeout_s` |
 | Utterance length | 30 s, then forced | `max_utterance_s` |
@@ -1238,7 +1238,7 @@ Every piece of call data is owned by that call's objects:
 | Agent audio ahead of playback | 200 ms | `playback_lead_ms` |
 
 ## J8. Async generators and cancellation, the subtle part
-`Conversation.turn()` is an async generator consumed by `produce()` in the voice reply. When the caller interrupts, `_interrupt()` cancels the reply task. Python raises `CancelledError` inside whatever `await` the task is at: maybe `queue.get()` in `speak()`, maybe inside `turn()` waiting for the LLM stream. `asyncio.gather(produce(), speak())` cancels both children. In `turn()`, the `except (asyncio.CancelledError, GeneratorExit)` block saves an `interrupted` trace and re-raises. In `_answer()`, `finally: await stream.aclose()` closes the HTTP stream to the LLM so Groq stops generating. `ContextVar.reset(token)` can fail when a generator is closed from another context; the code catches `ValueError` for that.
+`Conversation.turn()` is an async generator consumed by `produce()` in the voice reply. When the caller interrupts, `_interrupt()` cancels the reply task. Python raises `CancelledError` inside whatever `await` the task is at: maybe `queue.get()` in `speak()`, maybe inside `turn()` waiting for the LLM stream. `asyncio.gather(produce(), speak())` cancels both children. In `turn()`, the `except (asyncio.CancelledError, GeneratorExit)` block saves an `interrupted` trace and re-raises. In `_answer()`, `finally: await stream.aclose()` closes the HTTP stream to the LLM so the test LLM stops generating. `ContextVar.reset(token)` can fail when a generator is closed from another context; the code catches `ValueError` for that.
 
 ## J9. Several copies of the brain (production)
 - A call never moves between copies (one WebSocket). So per-call memory is safe with any number of copies.
@@ -1273,7 +1273,7 @@ Every piece of call data is owned by that call's objects:
 - **Call audit** (`/calls`): timeline events, alerts, recordings, transcript, grounding, "why" lines, the review.
 - **Post-call review** (`review.py`): free code checks on every call; an LLM judge (a different model, its own quota) scoring five dimensions with quoted evidence (quotes not found in the transcript are dropped); findings become the fix list (`/fixes`).
 
-## K3. Tests and evaluations (tiered, to protect the 1,000-requests-a-day Groq budget)
+## K3. Tests and evaluations (tiered, to protect the 1,000-requests-a-day LLM budget)
 | Tier | What | Command |
 |---|---|---|
 | Offline tests | 395 tests pass (tracker, 17 Nov; about 260 test functions, some run with several inputs): the full app with **fakes** (`FakeLLM` keyword rules, `FakeEmbedder` hashed bag-of-words, `FakeReranker` word overlap, `FakeSTT` scripted, `FakeTTS`, `FakeVAD`) and a throwaway Postgres. No network | `python -m pytest` (about 1.5 min) |
@@ -1295,7 +1295,7 @@ How the fakes plug in: `tests/conftest.py` calls `build(settings, overrides={"em
 
 | Pattern / practice | What it means | Where |
 |---|---|---|
-| **Ports and adapters** (hexagonal architecture) | Core logic depends on interfaces; outside systems plug in through adapters | `ports.py` + `adapters/` + `voice/providers.py` (ADR 0009) |
+| **Ports and adapters** (hexagonal architecture) | Core logic depends on interfaces; outside systems plug in through adapters | `ports.py` + `adapters/` + `voice/providers.py` (ADR 0001) |
 | **Composition root** | Objects are wired in one place only | `container.build()` |
 | **Dependency injection** | Objects receive their collaborators instead of creating them | Every service `__init__`; FastAPI `Depends`; test `overrides` |
 | **Decorator (wrapper)** | An object wraps another with the same interface and adds behaviour | `ResilientLLM`, `ReplayLLM`, `FallbackSTT`/`FallbackTTS` |
@@ -1313,8 +1313,8 @@ How the fakes plug in: `tests/conftest.py` calls `build(settings, overrides={"em
 | **Optimistic invalidation with versions** | A counter that makes stale async results ignorable | `Capture.version` |
 | **Defence in depth** | Several independent layers for one risk | PII (regex + checksums + log masking), injection (regex + prompt + output filter), figures (prompt + check) |
 | **Fail safe** | On doubt, do the safe thing | Unknown status word → "can't confirm"; unconfirmed write → never "done"; low relevance → refuse; LLM down → offer a person |
-| **"LLM understands, code decides"** | The model fills a form; code applies rules | `understanding.py` + `registry.py` + checks (ADR 0008) |
-| **Stateless model calls** | The LLM keeps nothing; state is ours | ADR 0026 |
+| **"LLM understands, code decides"** | The model fills a form; code applies rules | `understanding.py` + `registry.py` + checks (ADR 0005) |
+| **Stateless model calls** | The LLM keeps nothing; state is ours | ADR 0008 |
 | **Pure functions for rules** | No I/O, easy to test | `turntaking.py`, `confirm.py`, `numbers.py`, `registry.py`, `dialogue.py` |
 | **Test doubles (fakes)** | Deterministic stand-ins | `tests/fakes.py` |
 | **Record/replay** | Save real responses for repeatable runs | `ReplayLLM` |
@@ -1348,7 +1348,7 @@ This part answers "where is X saved, in what form, by which code, for how long".
  └───────┬───────────────────────┬─────────────────────────────┬───────────────────────────────┬──────────┘
          │ psycopg (pool 2–10)   │ HTTPS (httpx, keep-alive)   │ HTTP (httpx, 127.0.0.1)        │ files
          ▼                       ▼                             ▼                               ▼
-   Postgres 16 + pgvector   Groq: gpt-oss-20b/120b,      mock bank systems             brain/data/files, recordings,
+   Postgres 16 + pgvector   the test LLM: gpt-oss-20b/120b,      mock bank systems             brain/data/files, recordings,
    (pgserver, brain/data/pg) Whisper · Microsoft Edge TTS (in the same process)        tts-cache · brain/logs
 ```
 
@@ -1523,7 +1523,7 @@ This part answers "where is X saved, in what form, by which code, for how long".
 ## O7. Configuration: where settings come from
 - One class, `Settings` in `config.py`. Each field's name is the env var's name, case-insensitive (`max_live_calls` ← `MAX_LIVE_CALLS`).
 - Order of precedence (pydantic-settings): values passed in code (tests do this) > **environment variables** > **`brain/.env`** > the default in the class.
-- Secrets are `SecretStr` (`GROQ_API_KEY`, `SARVAM_API_KEY`, `SEARCH_TOKEN`, `RECORDING_KEY`, bank tokens): printing shows `**********`; code calls `.get_secret_value()` only where the value is sent.
+- Secrets are `SecretStr` (`LLM_API_KEY`, `SARVAM_API_KEY`, `SEARCH_TOKEN`, `RECORDING_KEY`, bank tokens): printing shows `**********`; code calls `.get_secret_value()` only where the value is sent.
 - Read **once** per process (`@lru_cache`), so a change needs a restart.
 - The settings that change the architecture without code changes: `LLM_PROVIDER`, `STT_PROVIDER`, `TTS_PROVIDER`, `SEARCH_PROVIDER`/`SEARCH_URL`, `BANK_PROVIDER`/`BANK_BASE_URL`, `DATABASE_URL`, `FILE_STORE`/`S3_*`, `VOICE_ENABLED`, `LLM_FALLBACK`, `MAX_LIVE_CALLS`, `JUDGE_MODE`.
 
@@ -1531,7 +1531,7 @@ This part answers "where is X saved, in what form, by which code, for how long".
 
 | Failure | What the code does | Caller hears | Recorded |
 |---|---|---|---|
-| Groq 429 / 5xx | Retries within 4 s; `ResilientLLM` tries the fallback model if configured; breaker after 3 failures | Normal answer, or "I'm having trouble right now… I can connect you to our team" | `llm retry` logs; trace `outcome=error`; `system_health` alert after 2 errors in 5 min |
+| LLM 429 / 5xx | Retries within 4 s; `ResilientLLM` tries the fallback model if configured; breaker after 3 failures | Normal answer, or "I'm having trouble right now… I can connect you to our team" | `llm retry` logs; trace `outcome=error`; `system_health` alert after 2 errors in 5 min |
 | Router returns bad JSON | `repair()` in code, else one lenient retry | Normal answer | `router_repaired_in_code` / `router_retried` in stats |
 | STT fails | `_transcribe` returns an empty transcript (treated as noise); Sarvam → Whisper fallback | Silence, then the reprompt if it persists | `call_events: error`, log |
 | TTS fails | Sarvam → Edge fallback (only before any audio of that sentence) | Same words, maybe another voice | Log |
@@ -1557,7 +1557,7 @@ Sources: `deploy/README.md`, `deploy/ecs/*.json`, PROJECT-GUIDE §17–21, §26�
 ### P1.1 What exists today
 | Piece | Status |
 |---|---|
-| Demo | Runs on the owner's laptop with no Docker: `python app.py` (brain, :8000) + `bun run dev` (UI, :3000). Private Postgres via pgserver, models on the laptop GPU (RTX 3050), Groq + Edge in the US |
+| Demo | Runs on the owner's laptop with no Docker: `python app.py` (brain, :8000) + `bun run dev` (UI, :3000). Private Postgres via pgserver, models on the laptop GPU (RTX 3050), the test LLM + Edge in the US |
 | `brain/Dockerfile` | **Written, never built or run** (as of 13 Nov; nothing newer in the tracker). Multi-stage, non-root, ~12 GB image with models |
 | `ui/Dockerfile` + `nginx.conf` | Written: static pages on nginx, non-root, port 8080 |
 | ECS task definitions | Written (`deploy/ecs/`), never registered |
@@ -1583,7 +1583,7 @@ The difference between the two brain sizes: the **first deployment** (pilot) is 
 | Network | One VPC, 2 availability zones, private subnets; a **NAT gateway** only for Sarvam (the one internet service); **VPC endpoints** for Bedrock, S3, Secrets Manager, CloudWatch Logs, ECR | AWS traffic never crosses the internet |
 | Front door | **ALB + WAF**, HTTPS with an ACM certificate (the browser mic needs HTTPS); idle timeout 300 s (WebSocket calls); security group limited to office/VPN IPs (no staff login yet) | One address for UI and API: no CORS |
 | Routing | `/api/*` → the brain (port 8000, health check `/health/ready`); everything else → the UI (port 8080, `/ui-health`). Since 25 Nov every API route is under `/api/v1` | One rule, any domain |
-| Compute | **EKS** (AU's standard, 25 Nov; ADR 0031): UAT is one `m7i.xlarge` node, 1 brain pod (`Recreate`) and 1 UI pod, files in `deploy/eks/`. (Earlier proposal: ECS) | AU runs EKS |
+| Compute | **EKS** (AU's standard, 25 Nov; ADR 0013): UAT is one `m7i.xlarge` node, 1 brain pod (`Recreate`) and 1 UI pod, files in `deploy/eks/`. (Earlier proposal: ECS) | AU runs EKS |
 | Database | RDS PostgreSQL 16/17 for a pilot (`db.t4g.medium`), Aurora later; pgvector built in; the brain creates the extension and tables itself | Same code as the laptop, only `DATABASE_URL` changes |
 | Files | S3 bucket, public access blocked, SSE-KMS; recordings under `brain/recordings/` | Survive restarts; shared by copies |
 | Secrets | Secrets Manager secret `au/brain`: `DATABASE_URL`, `SARVAM_API_KEY`, `RECORDING_KEY` (later `SEARCH_TOKEN`) | Injected as env vars by ECS; never in the image |
@@ -1654,11 +1654,11 @@ Laptop measurement (silent calls, Measured): 10 calls 40% of a core, 20 calls 89
 | Each copy's share of Sarvam/Bedrock limits | **To do**: a semaphore per process |
 | Recordings on S3, startup advisory lock, live-call cap and gauge, GPU search server | **Built** (16 Nov) |
 
-**If asked "can it handle 100 calls?"**: The design says yes, with 16 containers on 4 servers plus 2 GPU servers. But that's an estimate. Measured: the code handles 9 calls per process, and the laptop test showed the CPU curve. Not measured: real calls on AWS. A load test at 2× the expected peak is the gate. Today's demo handles 1–2 calls, and the limit there is Groq's free tier, not the code.
+**If asked "can it handle 100 calls?"**: The design says yes, with 16 containers on 4 servers plus 2 GPU servers. But that's an estimate. Measured: the code handles 9 calls per process, and the laptop test showed the CPU curve. Not measured: real calls on AWS. A load test at 2× the expected peak is the gate. Today's demo handles 1–2 calls, and the limit there is the LLM's free tier, not the code.
 
 ## P3. Evaluation in depth
 
-### P3.1 Four tiers (ADR 0019), so most checks cost no LLM quota
+### P3.1 Four tiers (ADR 0012), so most checks cost no LLM quota
 | Tier | What | LLM calls | Command |
 |---|---|---|---|
 | T0 offline | **395 tests pass** (tracker, 17 Nov): journeys, state, redaction, status mapping, variant gate, mock bank contracts, voice turn-taking, recordings, Sarvam adapters (faked with `httpx.MockTransport`), every template read as spoken | 0 | `python -m pytest` |
@@ -1672,7 +1672,7 @@ Laptop measurement (silent calls, Measured): 10 calls 40% of a core, 20 calls 89
 - **Multi-turn scripts check state, not prose** ("after turn 3, `declined` contains complaint and exactly 5 transactions were read, newest first").
 - **Reported per class**: fraud recall and false-fraud rate, multi-intent recall, general vs personal accuracy, correction handling, **false action execution (must be 0)**, **missed verification (must be 0)**.
 - Golden set: pass rate, behaviour, fact accuracy, retrieval hit@1/3/5 and MRR (mean reciprocal rank: 1 if the right passage is first, 0.5 if second…), latency p50/p95 per step, cost.
-- **Pacing**: `tests/conversation/packs_run.py` keeps each model under 7,600 tokens a minute (Groq's limit is 8k) and stops cleanly at the daily limit.
+- **Pacing**: `tests/conversation/packs_run.py` keeps each model under 7,600 tokens a minute (the test LLM's limit is 8k) and stops cleanly at the daily limit.
 - **Every failure found in a call becomes a regression test**: T0 where code decides, T2 where the LLM does.
 
 ### P3.3 The post-call review: an LLM judge (`services/review.py`)
@@ -1688,11 +1688,11 @@ Laptop measurement (silent calls, Measured): 10 calls 40% of a core, 20 calls 89
 
 ## P4. Measured numbers (with their status)
 
-**Speed** (laptop RTX 3050, Groq free tier, Edge TTS; PROJECT-GUIDE §19)
+**Speed** (laptop RTX 3050, free test LLM, Edge TTS; PROJECT-GUIDE §19)
 | Step | Typical |
 |---|---|
 | End-of-speech wait | ~1.1 s (700 ms silence + speculative STT) |
-| Speech-to-text (Groq Whisper) | 0.3–1.2 s |
+| Speech-to-text (Whisper) | 0.3–1.2 s |
 | Understanding (router) | 1.2–1.9 s |
 | Embed + vector + keyword search (parallel) | ~0.1 s (85 ms warm) |
 | Rerank 16 passages | 0.2–0.8 s |
@@ -1759,7 +1759,7 @@ Laptop measurement (silent calls, Measured): 10 calls 40% of a core, 20 calls 89
 | Data | Mock bank only; some dummy fields missing (loan type, FD number, merchant names…); FD early-closure rules are from our **synthetic** policy document |
 | Documents | No OCR for scanned PDFs, no PPTX, no page numbers on passages |
 | Voice | "Slower please" not supported; a two-sentence opening was once split into two turns; Hinglish sometimes transcribed in Urdu script |
-| Residency | Groq and Edge are US/global: fine for a hackathon, not for production customer data |
+| Residency | The test LLM and Edge are US/global: fine for a hackathon, not for production customer data |
 | Process | Much recent work is not committed (the owner commits) |
 
 ## P9. Hard questions, with short answers
@@ -1767,7 +1767,7 @@ Laptop measurement (silent calls, Measured): 10 calls 40% of a core, 20 calls 89
 |---|---|
 | What stops the LLM leaking another customer's data? | It never chooses the customer. The customer id comes from the verified session, and every bank call carries a signed token naming that customer. Each bank system rejects anyone else. The LLM only names a topic, and it never sees the figures (bank answers are templates) |
 | What if the LLM says a wrong rate? | Every number in every sentence must be in the cited passage, or the sentence is blocked. The known gap is a real figure from the wrong table row |
-| What if Groq/Bedrock is down? | Retries within 4 s, then a tested fallback model (breaker after 3 failures in 60 s), then an honest "I'm having trouble" with a transfer offer that "yes" accepts in code (no LLM needed) |
+| What if the test LLM/Bedrock is down? | Retries within 4 s, then a tested fallback model (breaker after 3 failures in 60 s), then an honest "I'm having trouble" with a transfer offer that "yes" accepts in code (no LLM needed) |
 | Why does the voice detector run on the event loop? | It's ~0.9 ms per 32 ms frame and needs exact frame order. Threads wouldn't help Python code (GIL), and torch with more threads wasted CPU (measured). Moving it to threads is a later density option |
 | Why not more threads per process? | The GIL lets one thread run Python at a time. More processes give more calls; threads only help with waiting and C code |
 | Why 9 calls per container? | 6.3% of a core per call (estimate from measurement) and a 60% ceiling for bursts: 9.5 → 9. The load test replaces it |
@@ -1778,15 +1778,15 @@ Laptop measurement (silent calls, Measured): 10 calls 40% of a core, 20 calls 89
 | Why Postgres as the job queue? | `FOR UPDATE SKIP LOCKED` gives safe concurrent workers with no extra system. It only carries background work, never live audio |
 | How would you add a new task (e.g. cheque book request)? | A row in the registry (`task_for`), a line in the router prompt and schema, a handler (or a hand-off), templates in three languages, tests (T0) and a regression item (T2) |
 | How would you plug in AU's real bank? | A new adapter implementing the `Bank` and `ServiceDesk` ports (like `http_bank.py`), mapping AU's ids and status words. The conversation code stays. Workflows and status mappings must be re-validated against the real APIs |
-| Is any customer data sent outside India? | In the demo, yes: Groq and Edge are US/global (dev only, mock data). In production everything is in Mumbai/Hyderabad: Bedrock with an India-only profile, Sarvam India processing (to be put in the contract) |
+| Is any customer data sent outside India? | In the demo, yes: the test LLM and Edge are US/global (dev only, mock data). In production everything is in Mumbai/Hyderabad: Bedrock with an India-only profile, Sarvam India processing (to be put in the contract) |
 
 ## P10. Inconsistencies found while checking (worth fixing, or knowing)
 | Where | What | Effect |
 |---|---|---|
-| `deploy/ecs/brain-task-definition.json` | Sets `STT_MODEL=saaras:v3`. In `config.py`, `STT_MODEL` is the **Groq Whisper** model name; Sarvam's is `SARVAM_STT_MODEL` (default `saaras:v4`) | Sarvam would still use v4; the Groq fallback would be given a Sarvam model name. Not yet fixed (not asked) |
+| `deploy/ecs/brain-task-definition.json` | Sets `STT_MODEL=saaras:v3`. In `config.py`, `STT_MODEL` is the **Whisper** model name; Sarvam's is `SARVAM_STT_MODEL` (default `saaras:v4`) | Sarvam would still use v4; the test LLM fallback would be given a Sarvam model name. Not yet fixed (not asked) |
 | CLAUDE.md, README, PROJECT-GUIDE | Link to `docs/deployment-options-and-costs.md` and a cost `.xlsx`, which are not in `docs/` | Open question in the tracker |
 | PROJECT-GUIDE §20 | Still says "316 tests" and mentions `test_live_llm.py` / `-m live`; the tracker says 395 pass and the live test was converted | Doc out of date |
-| ADR 0021 vs the AWS proposal | ADR 0021 (accepted) says add Redis at the first multi-server deployment; the 12 Nov proposal says no Redis at launch | Needs a new ADR once the owner decides |
+| ADR 0002 vs the AWS proposal | ADR 0002 (accepted) says add Redis at the first multi-server deployment; the 12 Nov proposal says no Redis at launch | Needs a new ADR once the owner decides |
 
 ---
 
@@ -1800,13 +1800,13 @@ Short answers first; the part to read for depth is in brackets.
 An inbound AI voice agent for AU Small Finance Bank that answers product questions from the bank's documents, verifies callers with a keypad code, reads their own bank data, does a few card actions after an explicit yes, raises tickets and hands over to people, in English, Hindi and Hinglish.
 
 **Q: What are the main parts?**
-The brain (Python/FastAPI: voice engine, conversation core, RAG, bank adapter, audit), Postgres with pgvector, local GPU models (embedder, reranker) and Silero VAD, cloud services (Groq LLM and Whisper in development; Sarvam and Bedrock in production), a mock bank, and a Next.js test console. [B, C]
+The brain (Python/FastAPI: voice engine, conversation core, RAG, bank adapter, audit), Postgres with pgvector, local GPU models (embedder, reranker) and Silero VAD, cloud services (the test LLM and Whisper in development; Sarvam and Bedrock in production), a mock bank, and a Next.js test console. [B, C]
 
 **Q: Is it STT → LLM → TTS?**
 Yes, a **cascaded** pipeline, but with a lot around it: VAD and turn-taking before STT; code checks before and after the LLM; **two** LLM calls per turn (understand, then answer) and often **zero** (yes/no, small talk, bank answers from templates, refusals); sentence-by-sentence checks and streaming into TTS; paced playback with barge-in. [E, F]
 
 **Q: Why not one speech-to-speech model?**
-We need code between hearing and speaking: verification, permissions, the figure check, PII masking, audit. A single audio model gives no place to enforce those, and its outputs can't be checked sentence by sentence (ADR 0011).
+We need code between hearing and speaking: verification, permissions, the figure check, PII masking, audit. A single audio model gives no place to enforce those, and its outputs can't be checked sentence by sentence (ADR 0009).
 
 **Q: Why two LLMs?**
 Understanding must be fast and structured (20b, strict JSON); answers need better language (120b, streamed). Separate models also have separate rate-limit quotas.
@@ -1846,7 +1846,7 @@ Silence on a phone feels like a dropped call; a filler on every turn sounds like
 Caller (left) and agent (right) collected in memory during the call, aligned on the caller's timeline; at hang-up, encoded to Ogg Opus in a thread, encrypted with AES-256-GCM, written to disk or S3, metadata row in `recordings`. Keypad codes are typed, so they are never in the audio. [E11, A8]
 
 **Q: Why WebSocket rather than WebRTC?**
-Simpler (no STUN/TURN/signalling), raw PCM is easy to process, and production audio comes from Cisco (SIP/RTP) through a gateway anyway (ADR 0012).
+Simpler (no STUN/TURN/signalling), raw PCM is easy to process, and production audio comes from Cisco (SIP/RTP) through a gateway anyway (ADR 0009).
 
 ## M3. FastAPI, servers, processes
 **Q: What servers run?**
@@ -1899,11 +1899,11 @@ A new reply cancels the previous one; and `TraceStore.save` locks the session ro
 The advisory lock `STARTUP_LOCK`: one copy migrates/creates the index/seeds at a time; the others then find the work done. [A6]
 
 **Q: Why no Kafka/SQS/Redis for calls?**
-A call needs a reply within about a second and a continuous stream every 32 ms; a queue adds delay and no capacity, and a caller can't wait in silence. Background work uses the Postgres `jobs` table (ADR 0021).
+A call needs a reply within about a second and a continuous stream every 32 ms; a queue adds delay and no capacity, and a caller can't wait in silence. Background work uses the Postgres `jobs` table (ADR 0002).
 
 ## M5. Database
 **Q: Why Postgres for everything (including vectors)?**
-One store for relational data, JSON, full-text search and vectors, with transactions: a document and its passages change in one transaction. Banks already run and approve Postgres. pgvector is fast enough at this size (ADR 0003, 0022).
+One store for relational data, JSON, full-text search and vectors, with transactions: a document and its passages change in one transaction. Banks already run and approve Postgres. pgvector is fast enough at this size (ADR 0002).
 
 **Q: What is the migrations folder?**
 Numbered SQL files applied once each, in order, at startup, each in a transaction, recorded in `schema_migrations`. A change is a new file; applied files are never edited. [A6, H2]
@@ -1962,7 +1962,7 @@ Retry with the same idempotency key; if still unknown → `BankUnconfirmed` → 
 **Q: Which classes use inheritance?**
 Only settings, request bodies, error hierarchies, the speech fallback base class and log formatters. Everything else is composition. Ports are Protocols (structural typing). [D1, D2]
 
-**Q: How would you swap Groq for Bedrock, Edge for Sarvam, the mock bank for AU's APIs?**
+**Q: How would you swap the test LLM for Bedrock, Edge for Sarvam, the mock bank for AU's APIs?**
 Settings: `LLM_PROVIDER=bedrock`, `TTS_PROVIDER=sarvam`, `BANK_BASE_URL=…` (or a new adapter class implementing `Bank`). The conversation code doesn't change. [B5, L]
 
 **Q: How do you test without the LLM?**

@@ -134,9 +134,9 @@ def _build_provider(s: Settings, hedge: bool = True) -> LLM:
     if s.llm_provider == "openai":
         from app.adapters.llm import OpenAICompatibleLLM
 
-        return OpenAICompatibleLLM(s.llm_base_url, s.groq_api_key.get_secret_value(), s.llm_timeout_s,
-                                   retry_budget_s=s.llm_retry_budget_s)
-    raise ValueError(f"unknown LLM_PROVIDER '{s.llm_provider}' (use openai or bedrock)")
+        return OpenAICompatibleLLM(s.llm_base_url, s.llm_api_key.get_secret_value(), s.llm_timeout_s,
+                                   retry_budget_s=s.llm_retry_budget_s, extra_body=json.loads(s.llm_extra_body or "{}"))
+    raise ValueError(f"unknown LLM_PROVIDER '{s.llm_provider}' (use bedrock or openai)")
 
 
 def build_store(s: Settings) -> FileStore:
@@ -190,7 +190,7 @@ def build_search(s: Settings) -> tuple[Embedder, Reranker]:
     if s.search_provider != "local":
         raise ValueError(f"unknown SEARCH_PROVIDER '{s.search_provider}' (use local, http or sagemaker)")
     models_dir = ROOT / "models"
-    if s.search_runtime == "onnx":  # the same models as ONNX files, on the CPU (ADR 0029)
+    if s.search_runtime == "onnx":  # the same models as ONNX files, on the CPU (ADR 0003)
         from app.adapters.models import OnnxEmbedder, OnnxReranker
 
         embedder = OnnxEmbedder(s.embed_model, s.embed_dim, models_dir=models_dir, threads=s.search_threads)
@@ -233,10 +233,10 @@ WARM_QUESTIONS = (
 
 
 def build_stt(s: Settings, provider: str) -> STT:
-    from app.voice.providers import GroqSTT, SarvamRealtimeSTT, SarvamSTT
+    from app.voice.providers import SarvamRealtimeSTT, SarvamSTT, WhisperSTT
 
-    if provider == "groq":
-        return GroqSTT(s.groq_api_key.get_secret_value(), s.llm_base_url, s.stt_model, vocabulary=s.stt_vocabulary)
+    if provider == "whisper":
+        return WhisperSTT(s.llm_api_key.get_secret_value(), s.llm_base_url, s.stt_model, vocabulary=s.stt_vocabulary)
     if provider in ("sarvam", "sarvam_realtime"):
         from app.voice.vocab import terms_for
 
@@ -245,7 +245,7 @@ def build_stt(s: Settings, provider: str) -> STT:
             return SarvamRealtimeSTT(s.sarvam_api_key.get_secret_value(), s.sarvam_stt_model, s.sarvam_stt_mode,
                                      keyterms=terms, stream_type=s.sarvam_stt_stream)
         return SarvamSTT(s.sarvam_api_key.get_secret_value(), s.sarvam_stt_model, s.sarvam_stt_mode, keyterms=terms)
-    raise ValueError(f"unknown STT_PROVIDER '{provider}' (use groq, sarvam or sarvam_realtime)")
+    raise ValueError(f"unknown STT_PROVIDER '{provider}' (use sarvam_realtime, sarvam or whisper)")
 
 
 def build_tts(s: Settings, provider: str) -> TTS:
@@ -279,8 +279,8 @@ def build_voice(s: Settings) -> VoiceRuntime:
 
     stt, tts = build_stt(s, s.stt_provider), build_tts(s, s.tts_provider)
     if s.speech_fallback:  # a paid provider gets the free one behind it (app/voice/fallback.py)
-        if s.stt_provider != "groq" and s.groq_api_key.get_secret_value():
-            stt = FallbackSTT(stt, build_stt(s, "groq"))
+        if s.stt_provider != "whisper" and s.llm_api_key.get_secret_value():
+            stt = FallbackSTT(stt, build_stt(s, "whisper"))
         if s.tts_provider != "edge":
             tts = FallbackTTS(tts, build_tts(s, "edge"))
     SileroVAD(s.audio_rate)  # load once now so the first call doesn't pay for it
@@ -330,7 +330,7 @@ def build(settings: Settings, *, start_worker: bool = True, overrides: dict | No
           golden_dir: Path | None = None, reports_dir: Path | None = None) -> Container:
     t = time.perf_counter()
     o = overrides or {}
-    if settings.use_system_certs:  # before any HTTPS client exists (Sarvam, Bedrock, Groq, edge-tts)
+    if settings.use_system_certs:  # before any HTTPS client exists (Sarvam, Bedrock, edge-tts)
         import truststore
 
         truststore.inject_into_ssl()

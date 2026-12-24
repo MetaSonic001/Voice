@@ -134,7 +134,7 @@ async def _keep_search_warm(c: Container) -> None:
 
 
 def _include_pipecat(app: FastAPI):
-    """The Pipecat voice engine (pipecat_agent/, ADR 0038): browser and phone calls, in this same process. It reaches
+    """The Pipecat voice engine (pipecat_agent/, ADR 0009): browser and phone calls, in this same process. It reaches
     the conversation only through the brain link above, like any other engine. If it cannot load (its packages are
     missing or broken), the brain still starts: the console then falls back to the built-in engine (VOICE_ENGINE).
     PIPECAT_IN_BRAIN=false: not loaded here; it runs as its own container (`python -m pipecat_agent`)."""

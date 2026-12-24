@@ -102,7 +102,7 @@ class Journeys:
     def __init__(self, bank, auth, service_desk, handoffs, audit, settings):
         self.bank, self.auth, self.desk, self.handoffs, self.audit, self.s = bank, auth, service_desk, handoffs, audit, settings
 
-    # ───────── a reply the agent's model reads (ADR 0043, 0044) ─────────
+    # ───────── a reply the agent's model reads (ADR 0006, 0007) ─────────
     # Code answers a reply it is certain of (open_questions.certain). Any other reply goes to the agent's one LLM call,
     # which only says what the caller meant (`@reply`). It can accept an offer that changes nothing on an account (a
     # transfer, a complaint, a callback). It can't change a card: that "yes" is asked again, a choice leads to the
@@ -299,7 +299,7 @@ class Journeys:
         if kind == "more":
             return Step(p["lines"], "answered")
         customer = self.auth.verified_customer(session_id) if self.auth else None
-        if kind == "action" and not consents_to(raw, p["plan"]):  # a "yes" word, but not a clear yes to this change (ADR 0042)
+        if kind == "action" and not consents_to(raw, p["plan"]):  # a "yes" word, but not a clear yes to this change (ADR 0007)
             if _CONNECT_ASKED.search(raw):  # "ok, connect me to an agent": a person, and the card stays as it is
                 dept = "credit_cards" if p["plan"].get("kind") == "credit" else "debit_cards"
                 return self.start_handoff(session_id, customer, dept, "asked for a person instead of confirming a card "
@@ -318,7 +318,7 @@ class Journeys:
             return done
         return self.accept(session_id, customer, p, lang, channel) if kind in OFFERS else None
 
-    # ───────── authored journeys (services/flows.py, ADR 0035) ─────────
+    # ───────── authored journeys (services/flows.py, ADR 0011) ─────────
 
     def run_flow(self, session_id: str, customer: Customer | None, journey: str, request: dict, lang: str,
                  channel: str) -> Step:

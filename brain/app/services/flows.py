@@ -1,4 +1,4 @@
-"""The journey flow engine (ADR 0035): a journey as data the product manager edits, and the code that runs it.
+"""The journey flow engine (ADR 0011): a journey as data the product manager edits, and the code that runs it.
 
 One definition drives the editor, the draft tests and live calls, so what the page shows is what a caller gets.
 
@@ -287,7 +287,7 @@ class Engine:
                 return self._go(flow, on["no"], run, ctx, result)
         else:
             answer = read_reply(reply)
-            if answer == "yes" and step.get("confirms"):  # a card change needs a clear yes to exactly that change (ADR 0042)
+            if answer == "yes" and step.get("confirms"):  # a card change needs a clear yes to exactly that change (ADR 0007)
                 plan = next((v["plan"] for v in run["scope"].values() if isinstance(v, dict) and isinstance(v.get("plan"), dict)), None)
                 if plan and not consents_to(reply, plan):
                     answer = "unclear"

@@ -8,7 +8,7 @@ The model only fills the request from the caller's words. Everything after that 
 - next turn, the caller's "yes" is read in code (services/conversation.py, the pending question), the bank update runs
   with an idempotency key, the state is read back, the audit event is written, and only then is "done" said with the
   reference number. A failure or an unconfirmed result is said as such and offers the card team.
-So the model never executes, never confirms and never says an action was done (ADR 0041, τ-bench: policy-following by
+So the model never executes, never confirms and never says an action was done (ADR 0006, τ-bench: policy-following by
 a model is not reliable enough for card changes).
 """
 

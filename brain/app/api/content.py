@@ -151,7 +151,7 @@ def reference(c: Container = Depends(container)):
     }
 
 
-# ───────── the journey platform (ADR 0035): tests, simulation, the code comparison, routing, copilot, requests ─────────
+# ───────── the journey platform (ADR 0011): tests, simulation, the code comparison, routing, copilot, requests ─────────
 
 class RunTests(BaseModel):
     journey: str | None = Field(None, max_length=60, description="one journey's tests; none = all (kept as evidence)")

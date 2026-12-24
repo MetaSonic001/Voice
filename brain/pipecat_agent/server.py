@@ -1,4 +1,4 @@
-"""The Pipecat voice engine's endpoints (ADR 0038). Two ways to serve them, the same paths either way:
+"""The Pipecat voice engine's endpoints (ADR 0009). Two ways to serve them, the same paths either way:
 - inside the brain (default): app/main.py includes this router under /api;
 - on its own, as a second container in the brain's pod (`python -m pipecat_agent`, standalone.py, port 8100), with
   PIPECAT_IN_BRAIN=false on the brain and the load balancer sending /api/v1/pipecat/* to port 8100.
@@ -18,7 +18,7 @@ gain control on the microphone, and jitter handling both ways. Each call opens i
 so a brain that is down or busy is refused before any audio flows.
 
 Phone calls: Cisco CUBE -> the media gateway (LiveKit SIP) -> a LiveKit room per call -> this service joins it with
-LiveKitTransport and runs the same pipeline (phone.py, ADR 0037). Browser and phone calls share the line limit.
+LiveKitTransport and runs the same pipeline (phone.py, ADR 0010). Browser and phone calls share the line limit.
 """
 
 import asyncio
@@ -44,7 +44,7 @@ from pipecat_agent.pipeline import build, call_models, make_filter
 settings = get_settings()
 logs.setup(settings.log_level)  # Pipecat logs through loguru; the brain's own logs are unchanged
 # The office proxy's certificates (USE_SYSTEM_CERTS): the brain injects truststore at start, before any call opens a
-# Sarvam or Groq socket. CORS for the test UI: the brain's own middleware (CORS_ORIGINS) covers these routes too.
+# Sarvam socket. CORS for the test UI: the brain's own middleware (CORS_ORIGINS) covers these routes too.
 router = APIRouter(prefix="/v1/pipecat", tags=["pipecat"])
 handler = SmallWebRTCRequestHandler()
 CALLS: dict[str, dict] = {}  # pc_id -> {"task", "turn_taker", "started"}
@@ -53,7 +53,7 @@ _tasks: set[asyncio.Task] = set()
 router.include_router(phone.make_router(CALLS, _tasks, settings, lambda s: _modes(s)))
 
 CHOICES = {"turn_mode": ("smart_turn", "silence", "sarvam_vad"), "barge_in": ("classify", "pipecat"),
-           "noise_filter": ("none", "rnnoise", "hush", "krisp"), "stt_provider": ("sarvam", "sarvam_http", "groq")}
+           "noise_filter": ("none", "rnnoise", "hush", "krisp"), "stt_provider": ("sarvam", "sarvam_http", "whisper")}
 
 
 def _modes(s) -> dict:

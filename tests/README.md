@@ -1,6 +1,6 @@
 # Tests
 
-Every test of the voice agent, in one place (ADR 0039). Results show on the UI page **`/testing`**.
+Every test of the voice agent, in one place (ADR 0012). Results show on the UI page **`/testing`**.
 
 ## Where things are
 

@@ -1,6 +1,6 @@
 "use client";
 
-// One journey, in five views (ADR 0035):
+// One journey, in five views (ADR 0011):
 //   Overview  how it starts (intents and their caller examples), who answers (the code, a comparison, or this journey),
 //             what it needs (capabilities, verification, consent), problems, and requests for what's missing
 //   Flow      the steps and rules (authored journeys)

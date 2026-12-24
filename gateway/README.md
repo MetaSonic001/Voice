@@ -68,7 +68,7 @@ the gateway is ours. They talk SIP to each other.
 
 | Option | What it is | For us |
 |---|---|---|
-| **LiveKit SIP + LiveKit server** (chosen, ADR 0037) | Open source (Apache 2.0), Docker images, self-hosted. Pipecat has a ready LiveKit transport | Same pipeline as browser calls; a room per call; Pipecat or another engine can answer; later transfer to AU agents via SIP REFER |
+| **LiveKit SIP + LiveKit server** (chosen, ADR 0010) | Open source (Apache 2.0), Docker images, self-hosted. Pipecat has a ready LiveKit transport | Same pipeline as browser calls; a room per call; Pipecat or another engine can answer; later transfer to AU agents via SIP REFER |
 | Asterisk or FreeSWITCH | Classic open-source PBX / media servers | Proven, but needs a separate audio bridge (AudioSocket / mod_audio_stream) we would have to build and secure |
 | Pipecat's own SIP transport | SIP handled inside the Pipecat process | Couples telephony to the voice engine; less proven for an SBC like CUBE |
 | Cloud SIP (Twilio, Exotel, LiveKit Cloud) | Someone else hosts the gateway | Call audio leaves AU's network: unlikely to pass the bank's review |

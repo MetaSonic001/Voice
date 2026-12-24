@@ -1,5 +1,5 @@
 # Local development with Docker Desktop: Postgres with pgvector, the brain (with the Pipecat voice engine inside it,
-# ADR 0038) and the test UI.
+# ADR 0009) and the test UI.
 # (AWS does not use this file: EKS uses deploy/eks/, see deploy/README.md.)
 #
 # Once: copy .env.example to .env (next to this file) and set PG_PASSWORD. brain/.env holds the brain's own settings.
@@ -16,7 +16,8 @@
 # Before the first start: the search models in brain/models (brain/README "Setup with Docker Desktop").
 #
 # The same database serves both ways of running: the brain in Docker reaches it as db:5432, the brain run normally
-# (python app.py) as 127.0.0.1:5433 (DATABASE_URL in brain/.env). Run one brain at a time: both use port 8000.
+# (python app.py) as 127.0.0.1:5433 (DATABASE_URL in brain/.env). Run one brain at a time: both use port 8000
+# (docker compose stop brain, then python app.py).
 # Both share brain/data (uploaded files, recordings and their key, call records), so either one sees the same knowledge
 # base, calls and recordings. The models (brain/models, utils/pii_guard_v1) are copied once into Docker volumes by the
 # "models" service: read from the Windows folder they load at 80 MB/s (bge-m3: 30 s per start, office laptop, 18 Dec).
@@ -53,14 +54,14 @@ services:
       - pii_guard:/pii_guard
 
   brain:
-    image: ${BRAIN_IMAGE:-au-voice-brain}  # VAANI: reuse an image already built (README "Running beside v1")
+    image: ${BRAIN_IMAGE:-au-voice-brain}
     build:
       context: .
       dockerfile: brain/Dockerfile
       secrets: [corporate_ca]
       args:
         SEARCH_MODELS: "0"  # the models come from brain/models (mounted below), so the image doesn't download 4.5 GB
-    env_file: brain/.env    # Groq / Sarvam keys and other settings; the lines below override it
+    env_file: brain/.env    # Bedrock / Sarvam keys and other settings; the lines below override it
     command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "/app/app", "--reload-dir", "/app/pipecat_agent", "--reload-dir", "/app/content"]
     environment:
       WATCHFILES_FORCE_POLLING: "true"
@@ -68,7 +69,7 @@ services:
       CORS_ORIGINS: http://localhost:${UI_PORT:-3000},http://127.0.0.1:${UI_PORT:-3000}
       BANK_DATA_FILE: /app/seed/Inbound_Voice_Agent_Dummy_Data.xlsx
       # Speech: Sarvam over WebSockets (realtime STT, WebSocket TTS), the same sockets the Pipecat engine uses.
-      # Override here or in the .env next to this file (e.g. STT_PROVIDER=groq TTS_PROVIDER=edge for a free test).
+      # Override here or in the .env next to this file (e.g. TTS_PROVIDER=edge for a free voice).
       STT_PROVIDER: ${STT_PROVIDER:-sarvam_realtime}
       TTS_PROVIDER: ${TTS_PROVIDER:-sarvam_ws}
       # Phone calls through the media gateway (gateway/, started on its own): on only when LIVEKIT_API_KEY and
@@ -110,6 +111,8 @@ services:
       dockerfile: ui/Dockerfile
       target: dev
       secrets: [corporate_ca]
+    # .next is emptied at every start: its cache kept an old lib/api.ts after files were copied over (24 Dec, "kinds is not a function")
+    command: ["sh", "-c", "rm -rf .next/* && bun install --frozen-lockfile && bun run dev --hostname 0.0.0.0 --port 8080"]
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:${BRAIN_PORT:-8000}
     volumes:
@@ -122,7 +125,7 @@ services:
       brain:
         condition: service_healthy   # the page's first API calls fail while the brain is still loading
 
-  tester:  # the test runner (tests/, ADR 0039): only with --profile test. Runs the runs the Testing page queues
+  tester:  # the test runner (tests/, ADR 0012): only with --profile test. Runs the runs the Testing page queues
     profiles: ["test"]
     build:
       context: .

@@ -1,5 +1,5 @@
 """Golden set: 105 product questions (English, Hindi, Hinglish) through the real pipeline, scored in code: the right
-outcome, the right figures, the right source found (ADR 0002, 0039).
+outcome, the right figures, the right source found (ADR 0001, 0012).
 
     python -m tests run golden                                   replay only (free); uncached questions are skipped
     python -m tests run golden --set mode=live --set max_live_calls=250     company laptop (Bedrock)

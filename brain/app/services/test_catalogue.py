@@ -1,4 +1,4 @@
-"""The Testing page's list of every test (ADR 0039), read straight from the test files: nothing is run or imported.
+"""The Testing page's list of every test (ADR 0012), read straight from the test files: nothing is run or imported.
 
 - pytest suites: each `test_*.py` file is parsed with `ast` (the standard library). It finds the file's description
   (its docstring), every `test_*` function (also inside `Test*` classes), the first paragraph of each test's

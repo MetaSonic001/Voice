@@ -1,4 +1,4 @@
-"""An upload on /kb: any number of files, folders or ZIPs (ADR 0047), in this order:
+"""An upload on /kb: any number of files, folders or ZIPs (ADR 0004), in this order:
 
 1. `receive`: the files are only stored.
 2. `check` (worker): archives are opened and every file is read, cleaned and cut on trial. Whatever could need a person is

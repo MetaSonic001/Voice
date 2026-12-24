@@ -1,5 +1,5 @@
 """The question the agent has left open ("Shall I block your card?", "Which of these payments?", "Shall I raise a
-complaint?"), whatever it is about, and what a reply to it says (ADR 0043, 0044).
+complaint?"), whatever it is about, and what a reply to it says (ADR 0006, 0007).
 
 One mechanism for every kind of question. A new kind is one row in `KINDS` and one line in `describe`:
 - `describe`: the question as the agent's model reads it, with its choices and none of the caller's values;
@@ -42,7 +42,7 @@ KINDS = {
     "lead": Kind("sales", False),  # shall our team call you?
 }
 # Offers that change nothing on an account or a card: here the model's reading of a "yes" is enough. A card change
-# always needs the caller's own clear yes, read in code (`consents_to`, ADR 0042).
+# always needs the caller's own clear yes, read in code (`consents_to`, ADR 0007).
 OFFERS = ("handoff", "lead", "ticket", "fraud_followup")
 CARD_TOPICS = ("credit_card", "debit_card", "charges")  # words that belong to a card question
 

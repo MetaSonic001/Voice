@@ -12,7 +12,7 @@ Two ways to run it:
 |---|---|---|
 | **Brain only** (RAG bot, text) | `VOICE_ENABLED=false` | documents, `/api/v1/ask`, evals. No voice models or routes. |
 | **Brain + voice** (default) | `VOICE_ENABLED=true` | everything above + `/api/v1/voice/*` (REST + live WebSocket call) |
-| **Brain + Pipecat voice** (default engine) | either; `VOICE_ENGINE=pipecat` | The Pipecat engine (`pipecat_agent/`, inside this process, routes under `/api/v1/pipecat`, ADR 0038) carries the audio over `WS /api/v1/voice/link` (loopback); the conversation keeps all the logic. With `VOICE_ENABLED=false` it is the only voice engine. The Test console's live call uses Pipecat when `VOICE_ENGINE=pipecat` (default) and the engine loaded, else the built-in engine; `VOICE_ENGINE=builtin` goes back to our own engine. See `pipecat_agent/README.md` |
+| **Brain + Pipecat voice** (default engine) | either; `VOICE_ENGINE=pipecat` | The Pipecat engine (`pipecat_agent/`, inside this process, routes under `/api/v1/pipecat`, ADR 0009) carries the audio over `WS /api/v1/voice/link` (loopback); the conversation keeps all the logic. With `VOICE_ENABLED=false` it is the only voice engine. The Test console's live call uses Pipecat when `VOICE_ENGINE=pipecat` (default) and the engine loaded, else the built-in engine; `VOICE_ENGINE=builtin` goes back to our own engine. See `pipecat_agent/README.md` |
 
 ## What it does
 
@@ -22,18 +22,18 @@ Two ways to run it:
 | **Manage documents** | Versions, replace (atomic swap), update details, disable/enable, soft delete, permanent purge, roll back, re-index. `purpose=data` files are stored but **never** searchable (e.g. customer data). |
 | **Structure-aware chunks** | Sections grouped per product. Table rows carry their column headers, including bank rate sheets with stacked or merged headers: each chunk starts with its context ("Term Deposits › Domestic › …"), then rows like "Tenure: 12 Months 1 Day to 15 Months \| Less than 3 Crore (Callable) / Senior citizen: 7.60%". Each chunk has a path "Document › Product › Section"; duplicates are dropped. Checked: every word of every KB file is indexed (only row numbers like "8." are dropped). |
 | **Hybrid retrieval** | Dense (bge-m3, multilingual, pgvector HNSW) + keyword (Postgres full-text), run in parallel → Reciprocal Rank Fusion → cross-encoder reranker (bge-reranker-v2-m3). |
-| **One call per turn** | One streamed LLM call (Bedrock GPT-5.6 Luna) picks the department, asks for a capability and writes the words. Code decides what is allowed, fills in the caller's figures and checks every sentence (ADR 0040-0045). |
+| **One call per turn** | One streamed LLM call (Bedrock GPT-5.6 Luna) picks the department, asks for a capability and writes the words. Code decides what is allowed, fills in the caller's figures and checks every sentence (ADR 0006). |
 | **Conversation memory** | Every turn is stored (the full call record). The call sees the last turns, one line per earlier turn, and the requests still open. Code owns this memory; bank figures are never in it. |
 | **Routing** | Ten departments, one folder each (`app/departments/`). General: answered from the knowledge base. Own data: verify, then answer from bank data. Actions: verified and an explicit yes. The rest: a person of the right team. |
 | **Caller verification** | The caller's number is matched to the registered mobile number (RMN). If it doesn't match, the agent asks for the RMN. Then a 6-digit one-time code goes to the RMN: `secrets` module, stored only as an HMAC, 5-minute expiry, 3 tries then lock. The caller types the code on the keypad; it never passes through speech-to-text, the LLM, traces or logs. Verification lives server-side and ends after 10 minutes idle. Every step is recorded in `auth_events`. SMS delivery is simulated in development (shown in the test UI). |
 | **Personal answers** | Balance, transactions (last N, debit/credit, period, amount, "salary credited?", UPI spend totals), FD, loan/EMI, credit card, debit card controls, summary. **Fixed templates filled from bank data** (en/hi/hinglish), with no LLM writing the answer, so no invented figures. Only the last 4 digits of any account or card are spoken. Several accounts → "which one?" ("salary wala" works: the salary account is the one with salary credits). Data that isn't available → "I can see X, not Y" + transfer offer. Answers with account data are never sent back to the LLM in later turns. |
-| **Grounded answers** | Groq `gpt-oss-120b`, 1–3 spoken-style sentences in the caller's language, citation markers, or `CLARIFY` when a needed detail is missing. |
+| **Grounded answers** | GPT-5.6 Luna on Bedrock, 1–3 spoken-style sentences in the caller's language, citation markers, or `CLARIFY` when a needed detail is missing. |
 | **Safety checks in code** | An answer is refused if it cites nothing, if **any number in it doesn't appear in the cited sources** (1,00,000 / 1 lakh / 100000 count as equal), or if it **states a figure in words** ("saat point paanch percent", "सात दशमलव छह प्रतिशत"). Words can't be checked, so answers must use digits: a rate or amount word (percent, lakh, crore, rupees, प्रतिशत…) must follow a digit. The caller then hears "I don't have approved information… I can connect you to a specialist". |
 | **Conflicting sources** | What banks do: rates come from one authoritative source (the rate sheet / rate master), and contradictions are fixed in the content, not guessed at by the assistant. At answer time, if the sources give different figures for the same thing, the assistant doesn't pick one: it says it can't confirm and offers a specialist. What it can't catch is a document *stating* a figure that another contradicts. Example: the product KB says senior-citizen FD rates go "up to 7.90%" (3 places), while the 23 Apr 2026 rate sheet's highest senior rate is 7.75%. Retrieval finds both with high confidence (0.97+), and the model quotes the explicit sentence. Fix such contradictions in the documents (Knowledge base page); answers marked ✗ Wrong in the UI show where. |
 | **Voice-ready replies** | Every reply has `answer` (display) and `speech_text` (no markers or markup; amounts stay as digits, which Sarvam reads). |
 | **Traces** | Every question stores: understanding, both search lists with ranks/scores, reranker scores, chunks used, citations, check results, model and prompt versions, timings per step, tokens. |
 | **Evaluations** | Golden set (105 questions: EN/HI/Hinglish, answer/clarify/refuse/verify/handoff) → pass rate, fact accuracy, retrieval hit@k/MRR, latency p50/p95 per step, cost, Markdown report, run comparison. |
-| **Voice call** | Streaming pipeline: Silero VAD → STT (Groq Whisper / Sarvam) → brain (streamed sentence by sentence) → TTS (Edge / Sarvam) → paced audio. Details below. |
+| **Voice call** | Streaming pipeline: Silero VAD → STT (Sarvam) → brain (streamed sentence by sentence) → TTS (Edge / Sarvam) → paced audio. Details below. |
 | **Security** | Prompt-injection defence: retrieved text and caller words are data, a `manipulation` intent gets a fixed reply, and the agent never reveals its instructions. One masking rule set (`app/services/privacy.py`) is applied before the LLM, in traces and in every log line: OTP/PIN after a keyword, account/card/phone/Aadhaar numbers in digits *or spoken as words* (English, Hinglish, Devanagari), PAN, e-mail and UPI IDs. Network-restricted synthetic UAT and rate limits (`/api/v1/auth` included). Unverified callers never get account data. |
 | **Test UI** | `../ui`: chat, voice note, live call (with a "focus on my voice" gate for background voices), keypad, simulated SMS, timings and trace links. |
 | **Ops** | JSON logs (`logs/app.jsonl`, masked), Prometheus `/metrics`, `/health`, `/health/ready`, `/api/v1/stats`. |
@@ -55,7 +55,7 @@ Three ways to run the same code. All of them use Postgres with pgvector; the fir
      `pip install -e ".[dev]"` (the ranges in `pyproject.toml`; exact pins are for 3.12).
    - Tests need their own database: on Python 3.14 set `TEST_DATABASE_URL` (see "Tests"); pgserver has no 3.14 build.
 2. Settings: `cp .env.example .env`, then fill in:
-   - **the LLM:** Groq key (owner's laptop), or the Bedrock block (company laptop: `LLM_PROVIDER=bedrock`,
+   - **the LLM:** the Bedrock block (`LLM_PROVIDER=bedrock`, the default,
      `AWS_BEARER_TOKEN_BEDROCK`, `in.openai.gpt-5.6-luna` for the three models);
    - `DATABASE_URL` for the Docker Postgres (next step), `MOCK_BANK=true`;
    - behind the office proxy, `USE_SYSTEM_CERTS=true`.
@@ -84,7 +84,7 @@ Three ways to run the same code. All of them use Postgres with pgvector; the fir
 ### Things worth knowing
 
 - **API paths:** every route is under `/api` (`/api/v1/ask`, `/api/v1/voice/stream`...). `/health`, `/health/ready` and
-  `/metrics` stay at the root. On AWS one load balancer rule sends `/api/*` here (ADR 0031).
+  `/metrics` stay at the root. On AWS one load balancer rule sends `/api/*` here (ADR 0013).
 - **GPU and the reranker:** `RERANK=auto` (default) turns the reranker on only with a GPU (`DEVICE=auto` finds it; fp16)
   or a GPU search server. Without one it is off: the passages keep the hybrid-search (RRF) order, 6 of them go to the
   answer model (`CONTEXT_CHUNKS_RRF`), and a question with no passage close by meaning is refused (`MIN_DENSE_SCORE`).
@@ -94,7 +94,7 @@ Three ways to run the same code. All of them use Postgres with pgvector; the fir
 - **Vector search:** pgvector (default). For a Postgres without it: `VECTOR_STORE=numpy` (exact search in memory,
   fine to ~50,000 chunks). Chroma was removed on 25 Nov (Docker Postgres has pgvector).
 - **Models** load from `models/bge-m3` and `models/bge-reranker-v2-m3` (offline). `SEARCH_RUNTIME=onnx` runs them with
-  ONNX Runtime on a CPU (`download_models.py --onnx` first; ADR 0029): query embedding ~3x faster.
+  ONNX Runtime on a CPU (`download_models.py --onnx` first; ADR 0003): query embedding ~3x faster.
 - **Search in another process** (later, with a GPU): `SEARCH_PROVIDER=http` (`python -m app search` on the GPU machine,
   port 8200, same `SEARCH_TOKEN` both sides) or `sagemaker`. Same models and scores; no re-indexing.
 - **Bank data:** the mock bank, seeded from `../Sample Questions/Inbound_Voice_Agent_Dummy_Data.xlsx` (never changed or
@@ -120,7 +120,7 @@ python -m brain chat            # interactive, with follow-up questions
 Each answer prints its outcome, citations, per-step timings and the trace URL.
 
 ### Knowledge base (UI)
-The UI's **Knowledge base** page (`/kb`) takes files, a folder or a ZIP (ADR 0047). It checks them first and shows questions, suggestions, passages and a time estimate; you decide; then it cleans and embeds in the background and shows a review. On a CPU embedding steps aside while a call is going on. To use a GPU elsewhere: load the files there, **Export vectors**, then upload that `.npz` here together with the same files.
+The UI's **Knowledge base** page (`/kb`) takes files, a folder or a ZIP (ADR 0004). It checks them first and shows questions, suggestions, passages and a time estimate; you decide; then it cleans and embeds in the background and shows a review. On a CPU embedding steps aside while a call is going on. To use a GPU elsewhere: load the files there, **Export vectors**, then upload that `.npz` here together with the same files.
 
 The page lists every document. It shows each document's passages exactly as stored, version history and parser report. From there you can upload, replace, roll back, set the valid-from date, disable or delete documents, and preview which passages a question would use. On the chat page, a **Knowledge base · this call** box highlights which documents (and bank data) this call's answers used.
 
@@ -174,7 +174,7 @@ python -m tests run golden --set mode=live        # runs tests/conversation/pack
 python -m tests run golden --set mode=live mine   # another set: evals/golden/mine.yaml
 ```
 - **Where results go:** a Markdown report in `evals/reports/` (the path is printed at the end).
-- **Not over the API:** the `/api/v1/evals` endpoints and `brain eval` were removed on 18 Nov 2026. They had no pacing or replay cache, so one run could use up the day's Groq requests, and a live endpoint that spends LLM quota does not belong in the deployed app.
+- **Not over the API:** the `/api/v1/evals` endpoints and `brain eval` were removed on 18 Nov 2026. They had no pacing or replay cache, so one run could use up the day's LLM requests, and a live endpoint that spends LLM quota does not belong in the deployed app.
 - **What it shows:** pass rate, correct outcome, correct facts, retrieval hit@1/3/5 and MRR, answers blocked by the figure check, latency per step (p50/p95), and cost per question. These are broken down **by language** and **by expected behaviour**.
 - **Failures:** every failure is listed with its trace link.
 - **Comparing configurations:** change a model or setting in `.env`, run again, and compare the two reports.
@@ -193,7 +193,7 @@ python -m tests run golden --set mode=live mine   # another set: evals/golden/mi
 - **No reranker (`RERANK=false`):** for a machine without a GPU, where reranking takes ~20 s. The reranker model is not loaded, the passages keep the hybrid-search order, and the refusal gate uses embedding similarity (`MIN_DENSE_SCORE`, default 0.35, not calibrated yet). `/bench` shows it as its own setup ("Reranker: off"). Back on: `RERANK=true` and a restart.
 
 ### 7. Try the voice agent
-- **UI:** use **Voice note** (record, then send) or **Live call** (continuous two-way; speakers work: the console plays the agent through a WebRTC loopback so the browser removes the echo, ADR 0012). Verification works the same in calls: the keypad code goes over the socket as data, not speech.
+- **UI:** use **Voice note** (record, then send) or **Live call** (continuous two-way; speakers work: the console plays the agent through a WebRTC loopback so the browser removes the echo, ADR 0009). Verification works the same in calls: the keypad code goes over the socket as data, not speech.
 - **CLI:**
 
 ```bash
@@ -253,7 +253,7 @@ The same AI agent handles every call; what changes is what it may do and who it 
   shows each one's story). The agent reaches it only through the `Bank` port, so real bank APIs - one per department
   if needed - replace this adapter without touching anything else. `MOCK_BANK_FAIL=card_update` demos "system down".
 - **Routing**: the agent asks for a capability (`card_action`, `report_problem`, `report_fraud`, `connect_person`...) with what the
-  caller said; `agent/policy.py` decides whether it may run (ADR 0044).
+  caller said; `agent/policy.py` decides whether it may run (ADR 0006).
 - **Answer decisions**: answer; ask back when the figure depends on something unsaid (account type, card, tenure); say it
   can't confirm when two approved figures disagree and no date settles it; `@cannot` when nothing answers (code offers a person).
 - **Card actions the agent may do itself** (verified caller, explicit yes, state read back, reference number): block
@@ -261,7 +261,7 @@ The same AI agent handles every call; what changes is what it may do and who it 
   tap-to-pay / international), credit card international on/off. **Routed to people instead**: closing an FD, paying
   bills, limits, replacement cards, changing mobile / address, fee reversals, refunds.
 - **Yes / no is read in code** (`services/confirm.py`, en / hi / Hinglish): "haan kar do" = yes, "mat karo" = no. Anything less
-  clear is read by the model (`@reply`), but its "yes" can never change a card (ADR 0042, 0043).
+  clear is read by the model (`@reply`), but its "yes" can never change a card (ADR 0007).
 - **Fraud**: empathy, verify, block first (permanently for a stolen card or unrecognised spend, temporarily if the
   caller isn't sure), then offer a dispute ticket and the Fraud & Risk team (priority 1, 24x7).
 - **Complaints**: finds the transaction, says what the bank's record shows (e.g. "the ATM recorded the cash wasn't
@@ -279,7 +279,7 @@ The same AI agent handles every call; what changes is what it may do and who it 
   KB already has.
 - **Pronunciation** (`services/pronunciation.py`): spoken text only - "AU" as "A.U." (English, Hinglish) and "एयू"
   (Hindi), fixed in code (the owner's choice, 6 Nov 2026; no listening page), "Zenith+" as "Zenith Plus", "Mohd." as "Mohammad".
-- **Any open question** (`services/open_questions.py`, ADR 0044): the caller may answer it, leave it for another subject and
+- **Any open question** (`services/open_questions.py`, ADR 0006): the caller may answer it, leave it for another subject and
   come back. Their own request is asked again; an offer of ours is not.
 - **Passages sent to the answer model** (`kbmeta.trim_context`): relevance (20% of the best, floor 0.05), product identity,
   no duplicates (tuned on 6 Nov by replaying saved golden runs; that one-off tool was removed on 17 Nov). A passage about another product that only
@@ -315,7 +315,7 @@ python -m app.cli clean-slate [--yes]   # delete every recorded call, ticket and
 
 **Eval tiers (`reference/PROJECT-GUIDE.md` §20).** T0 = the offline tests (every change). T1 = a replay cache: with `LLM_REPLAY_DIR` set (the
 smoke runner does this, into `tests/conversation/cache/`), each real LLM response is stored keyed by the exact request (model, prompts,
-schema, limits), so re-running an unchanged item makes no Groq request and a changed prompt is always a miss. T2 = the 24-item
+schema, limits), so re-running an unchanged item makes no test LLM request and a changed prompt is always a miss. T2 = the 24-item
 smoke set (`tests/conversation/packs/smoke.yaml`) and the regression pack (`tests/conversation/packs/regression.yaml`). T3 = the golden set. The post-call judge uses a different model (`JUDGE_MODEL`) so its
 quota is separate from the agent's.
 
@@ -369,7 +369,7 @@ caller PCM16 16 kHz, 20 ms frames ──▶ VoiceSession
   VAD        Silero (~3 ms/frame); speech must last 200 ms to count (clicks/noise ignored)
   endpoint   speculative STT after 300 ms of silence, decision after 700 ms (adaptive: slow speakers who pause
              mid-sentence get up to 1.5 s; "and…", "aur…", "कि…", "matlab…" endings wait up to 2.5 s)
-  STT        Groq whisper-large-v3-turbo (no_speech prob + hallucination filter) | Sarvam saaras (code-mix)
+  STT        Sarvam saaras (code-mix)
   brain      Conversation.turn(): streams the answer sentence by sentence; each sentence is figure-checked
   TTS        sentence 1 is synthesized while sentence 2 is generated; Edge (dev) | Sarvam bulbul (prod)
   player     sends audio paced at real time, only 200 ms ahead, so a barge-in stops it within ~0.2 s
@@ -410,7 +410,7 @@ recording  both sides captured in memory, encoded to Opus and encrypted when the
 | Edge TTS first audio | 0.9–1.7 s (dev only) |
 
 With Edge that's about 3–4 s. Sarvam streaming TTS (~0.3 s) and Bedrock in ap-south-1 bring it down to about 2–2.5 s.
-Groq's free tier rate-limits under load (it returns 429, and the retries add seconds), so don't measure latency while an eval is running.
+Rate limits (429) add seconds of retries, so don't measure latency while an eval is running.
 
 ### Code layout
 ```
@@ -419,7 +419,7 @@ app/
   container.py     composition root: which adapter implements each port
   ports.py         interfaces: Parser, Embedder, Reranker, LLM, FileStore, STT, TTS, VAD, Bank
   adapters/        provider implementations of the ports: parsers (docx/pdfplumber/xlsx/text), models (embedder,
-                   reranker), llm (OpenAI-compatible: Groq/OpenAI/vLLM…), bedrock (AWS), resilient (fallback model +
+                   reranker), llm (any other OpenAI-compatible service), bedrock (AWS), resilient (fallback model +
                    breaker), replay (eval cache), storage (local, S3/MinIO), http_bank (the Bank port over HTTP, one
                    status table), mock_corebank (the in-process mock, BANK_PROVIDER=mock)
   mockbank/        the bank's systems as a separate HTTP service: cif, cbs, payments, cards, cc, lms, deposits, crm
@@ -441,15 +441,15 @@ app/
   api/             documents, conversation, auth, calls (audit), desk (agent desk), evals, voice, ops
   migrations/      SQL schema
 evals/golden/      golden question sets (YAML)       evals/reports/  generated reports
-tests/             unit, API end-to-end, voice scenarios, live Groq checks (tests/fakes.py = test doubles only)
+tests/             unit, API end-to-end, voice scenarios (tests/fakes.py = test doubles only)
 ```
 
 **Swapping technology** is a `.env` change, with no code changes:
 
 | Piece | Local / dev | Production | Settings |
 |---|---|---|---|
-| LLM | Groq | AWS Bedrock | `LLM_PROVIDER=bedrock`, `AWS_REGION`, `ANSWER_MODEL` (AWS credentials from the IAM role; on a laptop, a Bedrock API key in `.env` as `AWS_BEARER_TOKEN_BEDROCK`) |
-| STT | Groq Whisper | Sarvam saaras | `STT_PROVIDER=sarvam_realtime` (one realtime WebSocket per call, our VAD marks each utterance; the Docker Compose default, ADR 0036) or `sarvam` (one REST request per utterance), `SARVAM_API_KEY`, `SARVAM_STT_MODEL` (saaras:v4), `SARVAM_STT_MODE` (codemix), `SARVAM_STT_STREAM` (fast) |
+| LLM | AWS Bedrock (GPT-5.6 Luna) | AWS Bedrock | `LLM_PROVIDER=bedrock`, `AWS_REGION`, `ANSWER_MODEL` (AWS credentials from the IAM role; on a laptop, a Bedrock API key in `.env` as `AWS_BEARER_TOKEN_BEDROCK`) |
+| STT | Sarvam saaras | Sarvam saaras | `STT_PROVIDER=sarvam_realtime` (one realtime WebSocket per call, our VAD marks each utterance; the Docker Compose default, ADR 0009) or `sarvam` (one REST request per utterance), `SARVAM_API_KEY`, `SARVAM_STT_MODEL` (saaras:v4), `SARVAM_STT_MODE` (codemix), `SARVAM_STT_STREAM` (fast) |
 | TTS | Edge | Sarvam bulbul | `TTS_PROVIDER=sarvam_ws` (one WebSocket per call; the Docker Compose default) or `sarvam` (an HTTP stream per sentence), `SARVAM_API_KEY`, `SARVAM_TTS_MODEL` (bulbul:v4-flash), `SARVAM_V4_SPEAKERS` (or `SARVAM_SPEAKER` for v3), `SARVAM_PACE` |
 
 **Sarvam on trial credits.** Check the key with `python -m app.cli sarvam-check --out-dir sarvam-check`
@@ -480,23 +480,23 @@ The `route` field (`auth_required` / `handoff`) tells Phases B–D what to do ne
 | `BANK_SERVICE_TOKEN`, `BANK_TOKEN_SECRET` | random per process | brain -> bank auth; set both when the bank runs separately |
 | `EXPORT_CALLS` / `CALL_IDLE_MIN` / `CALL_ROWS_DAYS` | `true` / `30` / `0` | call record file after each call; export quiet calls after N minutes; remove turn rows N days after export (0 = keep) |
 | `JUDGE_MODE` / `JUDGE_MODEL` | `all` / `llama-3.3-70b-versatile` | post-call review: `all` (development), `selective` (production), `off` |
-| `LLM_FALLBACK` | empty | `{"openai/gpt-oss-120b": "<model>"}`: fallback on 429 / outage. Enable only after that model passes the smoke set |
+| `LLM_FALLBACK` | empty | `{"<main model>": "<backup model>"}`: fallback on 429 / outage. Enable only after that model passes the smoke set |
 | `LLM_REPLAY_DIR` | empty | evals only: cache every LLM response on disk |
 | `STT_VOCABULARY` | `extended` | `base` / `extended` / `none` hint for speech recognition (A/B tested) |
 | `DEMO_TODAY` | today | the mock bank is seeded relative to this date |
 
 Pronunciation of "AU" is fixed in `services/pronunciation.py` (`SPELLING`). The old `data/pronunciation.json` is no longer read.
 
-### Vaani: the one-call agent (ADR 0040, 0044; settings in `.env`)
+### Vaani: the one-call agent (ADR 0006; settings in `.env`)
 
 The agent (`app/agent/`) answers for every department (`app/departments/`): deposits, cards, loans, payments, fraud,
 digital, investments, sales, priority, general. Code answers plain greetings, "thanks" and injection attempts itself.
-It is the only engine since 23 Dec 2026 (ADR 0045); the way to switch something off is `AGENT_DISABLED` or `AGENT_TOOLS`.
+It is the only engine since 23 Dec 2026 (ADR 0006); the way to switch something off is `AGENT_DISABLED` or `AGENT_TOOLS`.
 
 | Setting | Default | What |
 |---|---|---|
 | `AGENT_MODEL` | empty | the model for the agent's calls; empty = `ANSWER_MODEL` |
-| `AGENT_REASONING_EFFORT` | `low` | sent to models that take it (GPT-5.x, gpt-oss) |
+| `AGENT_REASONING_EFFORT` | `low` | sent to models that take it (GPT-5.6 Luna) |
 | `AGENT_SEARCH_WAIT_MS` | `350` | how long the turn waits for the early search before the call goes without passages (the model can then ask `kb_search`) |
 | `AGENT_CAPABILITY_TIMEOUT_S` | `4.0` | a capability (search, transactions) slower than this is said as "unavailable" |
 | `AGENT_DISABLED` | empty | comma list of capabilities (refused) or departments (their callers are offered a person) to switch off, e.g. `transactions` |
@@ -508,9 +508,6 @@ It is the only engine since 23 Dec 2026 (ADR 0045); the way to switch something 
 Where to see a turn: the console's answer details and `/calls` (a turn's **Evidence and timings**) show "How the agent
 made this turn": badges, the header, the task stack before and after, each LLM call (prompt sent, what the model wrote,
 reasoning summary, tokens) and the passages read.
-
-A second stack beside the first (another folder, other ports, same images and models): `.env.example` (the Vaani
-block) and `research/vaani-office-setup.md`.
 
 ## Deliberately not done (yet)
 - **A separate ingestion process.** Parsing a large PDF in the background thread can briefly hold Python's interpreter lock while a call is live. A separate process would need its own copy of the embedding model (+1.1 GB GPU memory, +30 s startup) and a third command to run. Locally, ingestion rarely overlaps with calls, so it isn't worth it yet. In production, run the API and an ingestion worker as separate containers from the same code (`build(start_worker=False)` + `worker.start()`).
@@ -530,6 +527,6 @@ block) and `research/vaani-office-setup.md`.
 - **Transfers reach a web agent desk**, not a phone queue: in production the contact centre (Cisco) holds the waiting list and plays the hold music; the brief and the record stay the same.
 - **Other Indian languages**: English, Hindi and Hinglish today; Sarvam's speech models add 10 Indian languages in production.
 - **Edge TTS is for development only** (unofficial, no SLA, adds ~1 s). Use Sarvam in production.
-- **Groq free tier** rate-limits (429) under load; production uses Bedrock or a paid tier. Retries get a total budget (`LLM_RETRY_BUDGET_S`, 4 s); after that the caller hears "I'm having trouble right now… I can connect you to our team" instead of silence.
+- **Rate limits (429):** retries get a total budget (`LLM_RETRY_BUDGET_S`, 4 s); after that the caller hears "I'm having trouble right now… I can connect you to our team" instead of silence.
 - **Echo:** the console now plays the agent through a WebRTC loopback (`ui/lib/echo-safe-output.ts`) so the browser's echo canceller removes it from the mic; the server's echo check is the backup. On real phone lines the handset and network cancel echo.
-- **Third-party services:** Groq (LLM + Whisper API), Edge TTS / Sarvam (speech), Hugging Face models (BAAI bge-m3, bge-reranker-v2-m3, Silero VAD; all run locally), pdfplumber (local).
+- **Third-party services:** AWS Bedrock (LLM), Sarvam (speech), Edge TTS (test voices), Hugging Face models (BAAI bge-m3, bge-reranker-v2-m3, Silero VAD; all run locally), pdfplumber (local).

@@ -1,4 +1,4 @@
-# Every department on the one agent (ADR 0044): fraud, payments, complaints, sales, priority, a person. About 40 LLM calls.
+# Every department on the one agent (ADR 0006): fraud, payments, complaints, sales, priority, a person. About 40 LLM calls.
 # Same keys as smoke.yaml.
 # Run: python -m tests run conversation --set pack=departments --set mode=live --set max_live_calls=55
 

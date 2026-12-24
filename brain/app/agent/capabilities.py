@@ -1,4 +1,4 @@
-"""The capability registry: every operation the Vaani agent may ask code to run (D11, ADR 0041).
+"""The capability registry: every operation the Vaani agent may ask code to run (D11, ADR 0006).
 
 The model can only name a capability listed here, with arguments; code checks the department's scope and the access
 rule (agent/policy.py) and runs it. Capabilities are written in the department packages (`app/departments/`) and

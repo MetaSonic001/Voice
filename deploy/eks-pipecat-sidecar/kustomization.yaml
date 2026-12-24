@@ -1,4 +1,4 @@
-# Pipecat as a second container in the brain's pod (ADR 0038): `kubectl apply -k deploy/eks-pipecat-sidecar`.
+# Pipecat as a second container in the brain's pod (ADR 0009): `kubectl apply -k deploy/eks-pipecat-sidecar`.
 # The same image runs `python -m pipecat_agent` on port 8100; the brain runs with PIPECAT_IN_BRAIN=false; the load
 # balancer sends /api/v1/pipecat/* to port 8100 and the rest of /api to the brain. The engine reaches the brain over
 # loopback (127.0.0.1:8000): containers in one pod share the network.

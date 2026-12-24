@@ -1,4 +1,4 @@
-"""Load and capacity: many callers at once on the brain's real turn path (ADR 0039).
+"""Load and capacity: many callers at once on the brain's real turn path (ADR 0012).
 
     python -m tests run load --set steps=1,2,5,10 --set seconds=30 --set llm_ms=1100
 

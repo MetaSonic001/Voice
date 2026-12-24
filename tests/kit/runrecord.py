@@ -1,4 +1,4 @@
-"""One run of one suite, on disk: what the Testing page reads (ADR 0039).
+"""One run of one suite, on disk: what the Testing page reads (ADR 0012).
 
     <results>/<run_id>/run.json     the run: suite, status, progress, totals, gates, metrics, cost
     <results>/<run_id>/items.jsonl  one line per test or test item: id, name, group, status, duration, message, details

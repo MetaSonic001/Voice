@@ -1,6 +1,6 @@
 # The product manager's control in v2
 
-## 1. Why `/journeys` was built (ADR 0032, ADR 0035)
+## 1. Why `/journeys` was built (ADR 0011)
 
 | Motive | What was built |
 |---|---|
@@ -41,14 +41,14 @@ content files that v2 already splits per department (plan §4.5), so it costs li
 | **Knowledge** | Upload KB documents (`/kb`), update the **rate table** | Rates checked for format; old version kept |
 | **Words** | Pronunciation, STT key terms (product names) | As today |
 | **Tests** | Add conversations to the set ("Add a test" on `/testing`) | Becomes part of the publish gate |
-| **Release** | Draft → test → canary → all, rollback | Unchanged from ADR 0032 |
+| **Release** | Draft → test → canary → all, rollback | Unchanged from ADR 0011 |
 | **Why it was said** | Per turn: playbook line, capability, slots, locked line | Recorded on the trace |
 
 ### Publish gate
 
 Before a draft goes to a canary: run that department's conversations from the set (about 15–25) against the draft, in
 replay where possible. Live runs cost money, about 2 Bedrock requests per turn, so the gate runs **only the changed
-department** and is capped. Result and cost stored with the release (as ADR 0035 does now).
+department** and is capped. Result and cost stored with the release (as ADR 0011 does now).
 
 ## 4. What happens to today's PM code
 

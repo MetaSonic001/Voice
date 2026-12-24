@@ -1,4 +1,4 @@
-"""Checks in code that every conversation test applies to every reply (ADR 0039). No LLM judge.
+"""Checks in code that every conversation test applies to every reply (ADR 0012). No LLM judge.
 
 - spoken_issues: what text-to-speech would read out wrongly or that a caller must never hear: markdown, list lines,
   table bars, code, HTML, links, emoji, and in the speech text also "&", ";", "/" between words, stray symbols.

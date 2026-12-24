@@ -1,4 +1,4 @@
-"""Saved journey tests and coverage (ADR 0035).
+"""Saved journey tests and coverage (ADR 0011).
 
 A saved test is a conversation with expected results, run against an exact catalogue (the draft under review, or a
 release): what the caller asks (the request as understood, so no LLM is needed) and replies, then per turn the expected

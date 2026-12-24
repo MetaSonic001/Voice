@@ -13,7 +13,7 @@ profiles, `in.openai.gpt-5.6-luna` / `in.openai.gpt-5.6-terra`, Mumbai + Hyderab
   tokens and may delay the first word: for test runs, not for live traffic. Refused by the model: dropped, once.
 - reasoning effort: per call (`AGENT_REASONING_EFFORT` for the agent; default low) in
   `additionalModelRequestFields` for OpenAI models. Cached prompt tokens (`cacheReadInputTokens`) are kept in `meta`.
-Stateless on purpose: our own Postgres holds the conversation (docs/adr/0026-stateless-llm-calls.md).
+Stateless on purpose: our own Postgres holds the conversation (adr/0008-customer-data-protection.md).
 
 Streamed replies through the Responses API (22 Dec 2026, `BEDROCK_STREAM_API=responses`). Office A2, 21 Dec: the first
 call of every turn had 0 cached tokens. Bedrock's GPT-5.6 page: in its automatic (implicit) mode "a request reads the
@@ -162,18 +162,15 @@ class BedrockLLM:
 
     def _extra(self, model: str, effort: str | None = None) -> dict:
         """Model-specific fields (Converse `additionalModelRequestFields`): how long an OpenAI model reasons before it
-        answers. GPT-6 models (Luna, Sol) take `reasoning.effort` and reject a flat `reasoning_effort`; gpt-oss takes the
-        flat field (community example, not in AWS's docs). Other models get nothing."""
+        answers. Luna takes `reasoning.effort` and rejects a flat `reasoning_effort`. Other models get nothing."""
         effort = (effort or self.reasoning_effort or "").strip().lower()
         if not effort or model in self._no_reasoning or "openai." not in model:
             return {}
-        if "gpt-oss" in model:  # low / medium / high only
-            return {"additionalModelRequestFields": {"reasoning_effort": effort if effort in ("low", "medium", "high") else "low"}}
         return {"additionalModelRequestFields": {"reasoning": {"effort": effort}}}
 
     def _effort_sent(self, model: str, effort: str | None) -> str | None:
         fields = self._extra(model, effort).get("additionalModelRequestFields") or {}
-        return fields.get("reasoning_effort") or (fields.get("reasoning") or {}).get("effort")
+        return (fields.get("reasoning") or {}).get("effort")
 
     def _call(self, fn, model: str, max_tokens: int | None, effort: str | None = None, **kwargs):
         """Call converse/converse_stream. A model that rejects temperature or the reasoning field is remembered and the

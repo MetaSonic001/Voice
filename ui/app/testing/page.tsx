@@ -1,6 +1,6 @@
 "use client";
 
-// The Testing page (ADR 0039): every test suite of the voice agent in one place. See what exists (Catalogue), how
+// The Testing page (ADR 0012): every test suite of the voice agent in one place. See what exists (Catalogue), how
 // each suite is doing (Overview: last result and trend), every run with its results, logs and, for the voice engine
 // test, the full engine view with recordings (Runs), what changed between two runs (Compare), and add conversation
 // tests without code (Add a test). Runs start here when this brain allows it (TEST_RUNNER=local or queue); otherwise

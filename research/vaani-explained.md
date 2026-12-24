@@ -1,11 +1,11 @@
 # Vaani, explained in full: what we built, why, what broke, what we fixed, and how it works now
 
-> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0045).** Where this document describes v1, two engines or
+> **23 Dec 2026: the older engine ("v1") has been removed (ADR 0006).** Where this document describes v1, two engines or
 > `AGENT_ENGINE`, read it as history. Today's design: `reference/PROJECT-GUIDE.md` §5 and §33.6b.
 
-> **Since 23 Dec (ADR 0044):** every department is on the agent, including fraud, payments, complaints, sales and a
+> **Since 23 Dec (ADR 0006):** every department is on the agent, including fraud, payments, complaints, sales and a
 > transfer to a person. Where this document says a turn "goes to v1", or that fraud words are caught before the model, or
-> that only card questions are "guarded", read ADR 0044 instead.
+> that only card questions are "guarded", read ADR 0006 instead.
 
 Written 23 Dec 2026, branch `vaani` at `adb920a`. One document for the whole story. It pulls together
 `architecture-explained.md` (the design, 20-21 Dec), `vaani-office-findings.md` (the office runs, 21-22 Dec),
@@ -91,10 +91,10 @@ Nobody designed it to be complicated. It grew, one reasonable step at a time:
 
 | Cause | Effect |
 |---|---|
-| Built first on Groq's free model, which misread often | Regexes were added to correct its readings |
+| Built first on the LLM's free model, which misread often | Regexes were added to correct its readings |
 | Fear of invented figures in a bank | Every own-data reply became a fixed template; the LLM never saw data |
 | Each bad call fixed where it happened | Phrase-level rules piled up (dated incident comments in 5 files) |
-| The PM editor for flows (ADR 0035) | A third way of replying, next to templates and the LLM |
+| The PM editor for flows (ADR 0011) | A third way of replying, next to templates and the LLM |
 
 Together: **three reply engines**, a closed list of 37 own-data details (a question outside the list cannot be
 answered), and **two LLM calls in a row** on every product question.
@@ -452,7 +452,7 @@ like that. The real question is not "does it fit" but "does every part earn its 
 - **The system message** grows with every rule and department. A test fails if it passes ~6,000 tokens
   (`test_the_system_message_stays_within_its_budget`). It went from ~3,100 (21 Dec) to ~3,580 (23 Dec) with the new
   rules. At ~6,000, or when cached turns get slower, or when one department's rules leak into another's answers, we
-  send only the current department's playbook (ADR 0041, "two-tier"). Today it is not needed: every playbook in one
+  send only the current department's playbook (ADR 0006, "two-tier"). Today it is not needed: every playbook in one
   cached block makes a topic switch free (no second call to load the new rules).
 
 ---
@@ -575,9 +575,9 @@ audio. Live voice through Vaani is **not measured yet**.
 
 | Question | What we found | Decision |
 |---|---|---|
-| Multi-agent (orchestrator → specialists) or one agent? | LiveKit, OpenAI Agents SDK, ElevenLabs, Pipecat Flows swap instructions per agent; a handoff is a new LLM call. LiveKit's own advice: one agent with tools until a step needs different instructions or access. τ-bench (ICLR 2025): agents under 50% task success, so policy belongs in code | **Scoped single agent**: one call, departments as packages, policy in code (ADR 0040, 0041) |
+| Multi-agent (orchestrator → specialists) or one agent? | LiveKit, OpenAI Agents SDK, ElevenLabs, Pipecat Flows swap instructions per agent; a handoff is a new LLM call. LiveKit's own advice: one agent with tools until a step needs different instructions or access. τ-bench (ICLR 2025): agents under 50% task success, so policy belongs in code | **Scoped single agent**: one call, departments as packages, policy in code (ADR 0006) |
 | One department's rules per turn ("one hat") or all? | All six playbooks ≈ 1,000 tokens, cached; a switch costs nothing | All for now; split at a measured trigger (8.3) |
-| Header lines or one JSON object? | Code can decide after ~15 tokens; words stream as plain text; the same on Bedrock and Groq; native tool calls usually end the reply, forcing a second call | **Header lines**, JSON only for `@do` arguments |
+| Header lines or one JSON object? | Code can decide after ~15 tokens; words stream as plain text; the same on Bedrock and the test LLM; native tool calls usually end the reply, forcing a second call | **Header lines**, JSON only for `@do` arguments |
 | Is the prompt cached on Bedrock? | Bedrock docs + Luna model card: automatic mode only reuses a whole earlier request; explicit breakpoints are Responses-only. Measured 0 cached | **Responses API** with a breakpoint, Converse fallback |
 | OpenAI SDK for the Responses route? | Wouldn't remove AWS request signing (needed with an IAM role on EKS) or Bedrock's cache fields; its retries would fight our hedging | Rejected |
 | Why did keyword search lose the gold-loan table? | `ts_rank_cd` scores repeats and closeness, not rarity | Distinct-words-first ranking (no new library, no re-index) |

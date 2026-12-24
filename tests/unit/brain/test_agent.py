@@ -95,7 +95,7 @@ def test_a_capability_runs_only_in_a_department_that_lists_it():
     assert (d.action, d.department, d.reason) == ("run", "cards", "refiled from general")
     d = policy.decide(_h(["@dept loans\n@do transactions {}\n"]), True, Settings())
     assert (d.action, d.department) == ("run", "deposits")
-    # Groq, 21 Dec: "Mera account balance kitna hai?" filed under general; general holds no own data
+    # 21 Dec: "Mera account balance kitna hai?" filed under general; general holds no own data
     d = policy.decide(_h(["@dept general\n@do verify {}\nOne check first."]), False, Settings())
     assert (d.action, d.department) == ("verify", "deposits")
 
@@ -306,7 +306,7 @@ def test_small_talk_needs_no_model(words, why):
     assert policy.answered_in_code(words) == why
 
 
-# ── the task stack: a guarded question the caller left is parked and asked again (ADR 0041) ──
+# ── the task stack: a guarded question the caller left is parked and asked again (ADR 0006) ──
 
 UNBLOCK = {"kind": "action", "plan": {"action": "unblock"}}
 
@@ -549,7 +549,7 @@ def test_other_card_sentences_are_not_a_lost_card(text):
     assert screened(text) is None
 
 
-# ── what the model says a reply means (ADR 0043) ──
+# ── what the model says a reply means (ADR 0007) ──
 
 def test_reply_also_and_covers_are_read_from_the_header():
     header, text = _read(['@dept cards\n@lang en\n@reply cho', 'ose {"option": 2}\n@also {"label": "your balance", "ask": "What is '

@@ -15,18 +15,20 @@ ROOT = Path(__file__).resolve().parent.parent
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore")
 
-    # ── LLM ── provider: "openai" = any OpenAI-compatible API (Groq, OpenAI, vLLM...) | "bedrock" = AWS Bedrock
-    llm_provider: str = "openai"
-    groq_api_key: SecretStr = SecretStr("")  # key for the OpenAI-compatible endpoint; never printed
-    llm_base_url: str = "https://api.groq.com/openai/v1"
-    answer_model: str = "openai/gpt-oss-120b"  # Bedrock: an India geo profile ID (in.…); never apac./global (ADR 0026)
+    # ── LLM ── "bedrock" = AWS Bedrock, GPT-5.6 Luna (default) | "openai" = another OpenAI-compatible service (a
+    # developer's own machine only): then LLM_BASE_URL, LLM_API_KEY and the model names must be set
+    llm_provider: str = "bedrock"
+    answer_model: str = "in.openai.gpt-5.6-luna"  # an India geo profile ID (in.…); never apac./global (ADR 0008)
+    llm_api_key: SecretStr = SecretStr("")  # LLM_PROVIDER=openai only; never printed
+    llm_base_url: str = ""  # LLM_PROVIDER=openai only
+    llm_extra_body: str = ""  # LLM_PROVIDER=openai only: JSON fields sent with every request, e.g. {"reasoning_effort": "low"}
     llm_timeout_s: float = 20.0
     llm_idle_reset_s: float = 50.0  # Bedrock: after this long idle, open a fresh connection (a dropped one hangs 20 s); 0 = never
     # Bedrock: no first word after this long = the same request is sent once more and the first to start writing is kept
     # (adapters/bedrock.py, "Hedged requests"). The slow part is Bedrock's queue, not our network (office, 18 Dec). 0 = off
     llm_hedge_after_ms: int = 1800
     llm_retry_budget_s: float = 4.0  # max total wait for retries (429/5xx) per call; then fail fast with a clear reply
-    judge_model: str = "openai/gpt-oss-20b"  # post-call judge and eval judge: a different model from the agent's (120b), so its quota is separate. llama-3.3-70b is no longer offered (404, 6 Nov 2026)
+    judge_model: str = "in.openai.gpt-5.6-luna"  # post-call judge and eval judge
     llm_replay_dir: Path | None = None  # evals only: cache every real LLM response on disk, keyed by the exact request
     llm_fallback: str = ""  # JSON map {"primary model": "fallback model"}; only models that passed the smoke set (PHASE-4-PLAN §7.3)
     aws_region: str = "ap-south-1"  # Bedrock and S3; credentials come from the standard AWS chain
@@ -42,11 +44,10 @@ class Settings(BaseSettings):
     # this summary. Costs output tokens and may delay the first word: for test runs, not live traffic. Bedrock only.
     llm_reasoning_summary: str = ""
 
-    # ── Vaani: the one-call agent (brain/app/agent/, ADR 0040) ──
+    # ── Vaani: the one-call agent (brain/app/agent/, ADR 0006) ──
     agent_model: str = ""  # empty = ANSWER_MODEL
     # How long the model thinks before it answers: none | low | medium | high (GPT-5.6 Luna on Bedrock also xhigh, max; its
-    # own default is medium; Groq's gpt-oss takes low / medium / high, "none" is sent as low). "low" is what every eval so
-    # far ran with. "" = send nothing (the model's default).
+    # own default is medium). "low" is what every eval so far ran with. "" = send nothing (the model's default).
     agent_reasoning_effort: str = "low"
     # How long the call waits for the early search before it starts without passages (it can still ask for a search).
     agent_search_wait_ms: int = 350
@@ -70,7 +71,7 @@ class Settings(BaseSettings):
     # PyTorch splits each embedding across its threads and waits for the slowest, so one thread losing its core to the
     # PII model, Silero or Smart Turn stalls the whole query (measured 13 Dec: 8 threads 0.3-4 s, 4 threads 0.19-0.26 s).
     search_threads: int = 4
-    search_runtime: str = "torch"  # local search models: torch (PyTorch; GPU or CPU) | onnx (ONNX Runtime, CPU only; ADR 0029)
+    search_runtime: str = "torch"  # local search models: torch (PyTorch; GPU or CPU) | onnx (ONNX Runtime, CPU only; ADR 0003)
     # Where the two models run: "local" = inside this process (default) | "http" = our search server
     # (`python -m app search`, on a GPU machine) | "sagemaker" = the same server image as a SageMaker endpoint
     # (deploy/README.md). Same model code in all three, so the same scores and no re-indexing when switching.
@@ -88,7 +89,7 @@ class Settings(BaseSettings):
     data_dir: Path = ROOT / "data"
     database_url: str = ""  # empty = private Postgres (pgserver) under data_dir/pg
 
-    # ── Tests (ADR 0039): the repository's tests/ folder, the answer packs, and running tests from the Testing page ──
+    # ── Tests (ADR 0012): the repository's tests/ folder, the answer packs, and running tests from the Testing page ──
     # tests_dir: the suite list (suites.yaml) and the tests themselves; absent in the UAT image (the page then only
     # shows past runs). test_packs_dir: the conversation packs /journeys lists (the image copies them to /app/testpacks).
     tests_dir: Path = ROOT.parent / "tests"
@@ -102,7 +103,7 @@ class Settings(BaseSettings):
     # search in memory, no extra library; the fallback for a Postgres without pgvector). Postgres keeps every vector.
     vector_store: str = "pgvector"
     # Trust the operating system's certificate store for HTTPS (truststore) instead of Python's own list (certifi).
-    # Needed behind an office proxy that inspects HTTPS with the company's root certificate (Sarvam, Bedrock, Groq
+    # Needed behind an office proxy that inspects HTTPS with the company's root certificate (Sarvam and Bedrock
     # then fail with CERTIFICATE_VERIFY_FAILED). Off by default, so AWS behaves as before.
     use_system_certs: bool = False
     file_store: str = "local"  # local | s3 (AWS S3 or any S3-compatible store such as MinIO)
@@ -116,14 +117,14 @@ class Settings(BaseSettings):
     # The cross-encoder reranker after RRF. "auto" (default) = on only where it is fast: a GPU in this process, or the
     # GPU search server / SageMaker (SEARCH_PROVIDER=http|sagemaker). On a CPU (the company laptop, EKS for UAT) it is
     # off: reranking 16 passages there takes 13-37 s. Off = the passages keep the RRF order, the model isn't loaded, and
-    # the refusal gate uses MIN_DENSE_SCORE (ADR 0031). true / false force it. After start-up this is always a bool.
+    # the refusal gate uses MIN_DENSE_SCORE (ADR 0013). true / false force it. After start-up this is always a bool.
     rerank: bool | str = "auto"
     rerank_candidates: int = 16
     rerank_max_tokens: int = 384
     context_chunks: int = 5
     # Reranker off: the RRF order is less precise, so one more passage goes to the answer model. Measured 25 Nov on
     # the 52 English golden questions with known sources: the right passage is in RRF's top 5 for 92.3%, top 6 96.2%,
-    # top 8 still 96.2%. The answer model picks what it uses and cites it (ADR 0031).
+    # top 8 still 96.2%. The answer model picks what it uses and cites it (ADR 0013).
     context_chunks_rrf: int = 6
     min_rerank_score: float = 0.03  # below this, the top chunk is not trusted (refuse)
     # Reranker off only: the refusal gate. The best embedding similarity (bge-m3 cosine) between the search query and the
@@ -144,18 +145,18 @@ class Settings(BaseSettings):
 
     # ── Voice (only loaded when voice_enabled) ──
     voice_enabled: bool = True
-    # Which engine carries the Test console's live call: pipecat (the Pipecat service, pipecat/, ADR 0034; phone calls
+    # Which engine carries the Test console's live call: pipecat (the Pipecat service, pipecat/, ADR 0009; phone calls
     # always use it) | builtin (this process, app/voice/). With pipecat, the console falls back to builtin when the
     # Pipecat service can't be reached, so setting builtin is the way back to our own engine.
     voice_engine: Literal["pipecat", "builtin"] = "pipecat"
-    # Serve the Pipecat engine in this process (ADR 0038). false: it runs as its own container in the same pod
+    # Serve the Pipecat engine in this process (ADR 0009). false: it runs as its own container in the same pod
     # (`python -m pipecat_agent`, deploy/eks-pipecat-sidecar/), or not at all
     pipecat_in_brain: bool = True
     # sarvam_realtime / sarvam_ws: one WebSocket each per call, streamed (the same Sarvam APIs as the Pipecat engine)
-    stt_provider: str = "groq"  # groq (Whisper API) | sarvam (REST per utterance) | sarvam_realtime (WebSocket, streaming)
+    stt_provider: str = "sarvam_realtime"  # sarvam_realtime (WebSocket, streaming) | sarvam (REST per utterance) | whisper (LLM_BASE_URL + LLM_API_KEY)
     tts_provider: str = "edge"  # edge (free, dev only) | sarvam (HTTP streaming) | sarvam_ws (WebSocket)
     sarvam_stt_stream: str = "fast"  # sarvam_realtime: Sarvam's flush profile, fast | balanced (the Pipecat engine reads it too)
-    stt_model: str = "whisper-large-v3-turbo"  # Groq Whisper model (STT_PROVIDER=groq, and the Sarvam fallback)
+    stt_model: str = "whisper-large-v3-turbo"  # STT_PROVIDER=whisper only
     stt_vocabulary: str = "extended"  # base (product names) | extended (+ banking terms) | none; "extended" won the A/B test of 6 Nov (Whisper; the A/B tool was removed 17 Nov)
     sarvam_api_key: SecretStr = SecretStr("")
     sarvam_stt_model: str = "saaras:v4"  # saaras:v4 (latest; same price; takes key terms from STT_VOCABULARY) | saaras:v3
@@ -166,7 +167,7 @@ class Settings(BaseSettings):
     sarvam_v4_speakers: str = "en:ishita_en_customer,hi:ishita_hi_banking,hinglish:ishita_enhi_customer"
     sarvam_speaker: str = "priya"  # bulbul:v3 / v2 voice for every language (v3 female: priya, neha, ritu, pooja, kavya, shruti)
     sarvam_pace: float = 1.0  # 0.5-2.0. Tune by ear: v4-flash at 1.0 already speaks ~6-7% faster than v3 at 1.0
-    speech_fallback: bool = True  # if Sarvam fails, that request uses Groq Whisper / Edge; out of credits or bad key -> backup until restart
+    speech_fallback: bool = True  # if Sarvam fails, that request uses Edge (and Whisper if LLM_API_KEY is set); out of credits or bad key -> backup until restart
     # Edge voices per reply language. Neerja: Indian English and the fastest Edge voice (~1 s to first audio);
     # the "Expressive" and "Multilingual" voices sound a little more natural but take 3-5 s. Production: Sarvam.
     tts_voice_en: str = "en-IN-NeerjaNeural"

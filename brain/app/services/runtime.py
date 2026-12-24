@@ -1,4 +1,4 @@
-"""Where the product manager's own journeys plug into a live call (ADR 0035, 0045).
+"""Where the product manager's own journeys plug into a live call (ADR 0006, 0011).
 
 An intent of kind "custom", enabled and attached to a journey that is live (hook "custom"), is listed to the agent with
 its examples. The agent names it (`@do journey {"intent": ...}`, app/departments/common.py) and code runs the journey.

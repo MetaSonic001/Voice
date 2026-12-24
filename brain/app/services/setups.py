@@ -11,17 +11,14 @@ import json
 
 
 def setup_of(settings, prompt_version: str) -> tuple[str, dict]:
-    """The setup this brain runs with, and a short id for it. Effort is the level asked for; on Groq's gpt-oss "none"
-    is sent as low (adapters/llm.py), so it is written as it is sent."""
-    groq = settings.llm_provider != "bedrock"
-
-    def effort(level: str) -> str:
-        level = (level or "").strip().lower() or "model default"
-        return "low" if groq and level not in ("low", "medium", "high") else level
-
+    """The setup this brain runs with, and a short id for it. Effort is written as it is sent: AGENT_REASONING_EFFORT on
+    Bedrock, LLM_EXTRA_BODY on another service (adapters/llm.py)."""
+    effort = settings.agent_reasoning_effort
+    if settings.llm_provider != "bedrock":
+        effort = json.loads(settings.llm_extra_body or "{}").get("reasoning_effort")
     setup = {
         "llm_provider": settings.llm_provider,
-        "agent_model": settings.agent_model or settings.answer_model, "agent_effort": effort(settings.agent_reasoning_effort),
+        "agent_model": settings.agent_model or settings.answer_model, "agent_effort": (effort or "").strip().lower() or "model default",
         "stt": settings.stt_provider + (f" {settings.sarvam_stt_model}" if settings.stt_provider.startswith("sarvam") else ""),
         "tts": settings.tts_provider + (f" {settings.sarvam_tts_model}" if settings.tts_provider.startswith("sarvam") else ""),
         "search": f"{settings.search_provider} {settings.search_runtime} {settings.device}",

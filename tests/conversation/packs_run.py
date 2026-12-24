@@ -1,4 +1,4 @@
-"""Conversation packs: whole conversations on the real brain, every check in code (ADR 0019, 0039).
+"""Conversation packs: whole conversations on the real brain, every check in code (ADR 0012).
 
     python -m tests run conversation --set pack=smoke                     replay only: costs nothing
     python -m tests run conversation --set pack=regression --set mode=live --set max_live_calls=80
@@ -40,7 +40,7 @@ from tests.kit.paths import PACKS, ROOT
 from tests.kit.runrecord import RESULTS
 
 CACHE = ROOT / "tests" / "conversation" / "cache"
-GROQ_TPM = 7600  # Groq free tier: stay under 8k tokens a minute per model (prompt + reserved max tokens)
+TPM = 7600  # another LLM service than Bedrock (a small test account): stay under 8k tokens a minute per model
 
 
 class NotCached(RuntimeError):
@@ -91,7 +91,7 @@ class Gate:
 
 
 class Pacer:
-    """Groq's free tier only: keeps each model under GROQ_TPM tokens in any 60 s window."""
+    """Not on Bedrock: keeps each model under TPM tokens in any 60 s window."""
 
     def __init__(self):
         self.used: dict[str, deque] = defaultdict(deque)
@@ -102,7 +102,7 @@ class Pacer:
             now = time.monotonic()
             while q and now - q[0][0] > 60:
                 q.popleft()
-            if sum(t for _, t in q) + need <= GROQ_TPM:
+            if sum(t for _, t in q) + need <= TPM:
                 return
             await asyncio.sleep(max(0.5, 60 - (now - q[0][0])))
 
@@ -225,7 +225,7 @@ async def main() -> None:
     replay = c.llm  # outermost: a cache hit never reaches the gate
     gate = Gate(replay.inner, live, int(params.get("max_live_calls") or 0))
     replay.inner = gate
-    pacer = Pacer() if s.llm_provider == "openai" and "groq" in s.llm_base_url else None
+    pacer = Pacer() if s.llm_provider != "bedrock" else None
     rows, sessions, started = [], [], time.perf_counter()
     with TestClient(create_app(c)) as client:
         for n, item in enumerate(items):

@@ -1,4 +1,4 @@
-"""Capabilities: the bank operations an authored journey may use (ADR 0035). Engineering owns them; the product manager
+"""Capabilities: the bank operations an authored journey may use (ADR 0011). Engineering owns them; the product manager
 composes them on /journeys.
 
 A capability fetches or changes something and returns named, typed outputs. It decides HOW the values are fetched,

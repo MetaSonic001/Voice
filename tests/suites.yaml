@@ -1,4 +1,4 @@
-# Every test suite: what it is, what it costs, and what the Testing page may set when it starts one (ADR 0039).
+# Every test suite: what it is, what it costs, and what the Testing page may set when it starts one (ADR 0012).
 # The runner (`python -m tests run <id>`) and the brain (`/api/v1/testing`) both read this file.
 #
 # cost: free   = no paid API call (fakes, local models, the replay cache)

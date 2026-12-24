@@ -1,4 +1,4 @@
-"""Settings for the Pipecat voice engine (served by the brain, ADR 0038).
+"""Settings for the Pipecat voice engine (served by the brain, ADR 0009).
 
 Read in this order (later wins): `brain/.env` (the one settings file, where the API keys live, AGENTS.md), then the
 process environment. Names shared with the brain (SARVAM_API_KEY, STT_PROVIDER, END_SILENCE_MS...) mean the same
@@ -29,7 +29,7 @@ def _env() -> dict[str, str]:
 class Settings(BaseModel):
     # the brain link: the brain's own address (same process or the brain container in the same pod: loopback)
     brain_url: str = "http://127.0.0.1:8000"
-    # only when it runs on its own (`python -m pipecat_agent`: a second container in the brain's pod, ADR 0038)
+    # only when it runs on its own (`python -m pipecat_agent`: a second container in the brain's pod, ADR 0009)
     host: str = "127.0.0.1"
     port: int = 8100
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"  # "" when the UI is on the same address
@@ -37,10 +37,11 @@ class Settings(BaseModel):
 
     # speech providers (default: whatever the brain uses)
     # The brain's names work too: sarvam_realtime -> sarvam, sarvam_ws -> sarvam (both engines on the same sockets)
-    stt_provider: str = "sarvam"  # sarvam (Saaras realtime WebSocket, streaming) | sarvam_http (REST, per utterance) | groq (Whisper)
+    stt_provider: str = "sarvam"  # sarvam (Saaras realtime WebSocket, streaming) | sarvam_http (REST, per utterance) | whisper (LLM_BASE_URL)
     tts_provider: str = "sarvam"  # sarvam (Bulbul WebSocket, streaming)
     sarvam_api_key: SecretStr = SecretStr("")
-    groq_api_key: SecretStr = SecretStr("")
+    llm_api_key: SecretStr = SecretStr("")  # stt_provider=whisper only, with llm_base_url (the brain's names)
+    llm_base_url: str = ""
     sarvam_stt_model: str = "saaras:v4"  # the brain's SARVAM_STT_MODEL: the same model in both engines
     sarvam_stt_mode: str = "codemix"
     sarvam_stt_stream: str = "fast"  # fast | balanced (the brain's SARVAM_STT_STREAM)
@@ -78,7 +79,7 @@ class Settings(BaseModel):
     handoff_wait_s: int = 180
     log_level: str = "INFO"
 
-    # phone calls through the media gateway (gateway/: LiveKit server + LiveKit SIP, ADR 0037). Empty URL = off.
+    # phone calls through the media gateway (gateway/: LiveKit server + LiveKit SIP, ADR 0010). Empty URL = off.
     livekit_url: str = ""  # e.g. ws://10.0.1.20:7880 (the gateway server); the service joins each call's room there
     livekit_api_key: SecretStr = SecretStr("")  # the gateway's key pair: signs room tokens, checks its webhooks
     livekit_api_secret: SecretStr = SecretStr("")
@@ -126,7 +127,7 @@ def load(**overrides) -> Settings:
     s.stt_provider = {"sarvam_realtime": "sarvam"}.get(s.stt_provider, s.stt_provider)
     if s.sarvam_stt_model not in ("saaras:v4", "saaras:v3"):  # the realtime socket serves these two
         s.sarvam_stt_model = "saaras:v4"
-    if s.stt_provider not in ("sarvam", "sarvam_http", "groq"):  # the brain's "fake" or other values: fall back to the production one
+    if s.stt_provider not in ("sarvam", "sarvam_http", "whisper"):  # the brain's "fake" or other values: fall back to the production one
         s.stt_provider = "sarvam"
     if s.tts_provider != "sarvam":
         s.tts_provider = "sarvam"  # Edge TTS (the brain's free dev voice) has no Pipecat service; Sarvam is the production voice

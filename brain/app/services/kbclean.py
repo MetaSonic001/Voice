@@ -1,4 +1,4 @@
-"""Cleaning a file's text and working out what it is, for any source (ADR 0047). No list of pages or phrases: what is
+"""Cleaning a file's text and working out what it is, for any source (ADR 0004). No list of pages or phrases: what is
 repeated is found by counting. Every function here is plain and repeatable, and says what it took out and why.
 
 The rule everything follows: a line leaves a passage only when the same line is still in the knowledge base (elsewhere in

@@ -329,7 +329,7 @@ class Conversation:
             reply = Reply(tid, session_id, "error", intent, lang, text, speech_text(text, lang), route="handoff",
                           reason="internal_error")
             # The reply offers "our team": a real question, so "yes" transfers in code with no LLM call. Before, the
-            # yes went to the LLM too and failed the same way (live call f4d36d3a, Groq rate limit).
+            # yes went to the LLM too and failed the same way (live call f4d36d3a, LLM rate limit).
             if session_id and self.journeys:
                 try:
                     offer = self.journeys.offer_transfer("general", lang, "the agent could not answer (system error)")
@@ -365,7 +365,7 @@ class Conversation:
 
     def _model_reads(self, session_id: str, waiting: dict, raw: str, question: str) -> bool:
         """A reply that code can't be certain of goes to the agent's one LLM call, whatever the open question is about
-        (ADR 0043, 0044). Plain answers and small talk stay in code. The model's reading never changes a card."""
+        (ADR 0006, 0007). Plain answers and small talk stay in code. The model's reading never changes a card."""
         return bool(open_questions.department(waiting) in policy.enabled(self.s)
                     and not policy.answered_in_code(question)
                     and not open_questions.certain(waiting, raw, lambda: self.auth.verified_customer(session_id)))

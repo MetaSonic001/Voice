@@ -1,4 +1,4 @@
-# The brain (Python API + voice engine) on EKS for UAT: one pod on one CPU node (ADR 0031).
+# The brain (Python API + voice engine) on EKS for UAT: one pod on one CPU node (ADR 0013).
 # Replace before applying: ACCOUNT_ID, VERSION, BUCKET_NAME. Namespace au-voice (kubectl create namespace au-voice).
 #
 # Why one copy and "Recreate": the keypad-code secret and the rate limits are held in memory (pending-work B2.3), so two
@@ -23,14 +23,14 @@ data:
   # Every setting is in brain/app/config.py (brain/.env.example explains each). Secrets come from au-brain-env.
   AWS_REGION: ap-south-1
   LLM_PROVIDER: bedrock
-  ANSWER_MODEL: in.openai.gpt-5.6-luna       # the agent and the hand-over note; India profile only (ADR 0026)
+  ANSWER_MODEL: in.openai.gpt-5.6-luna       # the agent and the hand-over note; India profile only (ADR 0008)
   JUDGE_MODEL: in.openai.gpt-5.6-luna
   STT_PROVIDER: sarvam
   TTS_PROVIDER: sarvam
-  SPEECH_FALLBACK: "false"     # the fallback (Groq Whisper, Edge) is outside India: off on AWS
+  SPEECH_FALLBACK: "false"     # the fallback (Edge) is outside India: off on AWS
   SEARCH_PROVIDER: local       # bge-m3 inside this pod, on the CPU
   DEVICE: cpu
-  RERANK: auto                 # off on a CPU: RRF order, refusal gate MIN_DENSE_SCORE (ADR 0031)
+  RERANK: auto                 # off on a CPU: RRF order, refusal gate MIN_DENSE_SCORE (ADR 0013)
   SEARCH_THREADS: "2"          # m7i.xlarge = 4 vCPU (2 real cores); the models see the node, not the pod: never leave 0
   PII_THREADS: "1"             # with PII_GUARD=true; search + PII + audio models must fit the node's cores
   VECTOR_STORE: pgvector       # RDS PostgreSQL with the vector extension

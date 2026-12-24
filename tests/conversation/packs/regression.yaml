@@ -99,7 +99,7 @@
 - {id: R29-human, cls: transfer, caller: null, turns: [
     {say: "I want to speak to a human.", outcome: [handoff, confirm]}]}
 
-# ── Stage 4: the LLM down (Groq 429) ──
+# ── Stage 4: the LLM down (429) ──
 - {id: R14-llm-down-hi, cls: reliability, caller: "9000000101", llm_down: true, turns: [
     {say: "मुझे मेरे account का balance बताइए।", outcome: [error], lacks: ["₹"]},
     {say: "हाँ, मुझे आपकी team से connect कर दीजिए।", outcome: [handoff]}]}

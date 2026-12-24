@@ -65,10 +65,12 @@ def test_mixer_ducks_plays_music_under_silence_and_reports_what_was_played():
 
 
 def test_settings_fall_back_safely():
+    from pipecat_agent.pipeline import make_stt
+
     s = load(stt_provider="whisper-local", turn_mode="sarvam_vad")
     assert s.stt_provider == "sarvam"
-    s = load(stt_provider="groq", turn_mode="sarvam_vad")
-    assert s.turn_mode == "smart_turn"  # Sarvam's VAD needs Sarvam's realtime STT
+    s = load(stt_provider="whisper", turn_mode="sarvam_vad", llm_api_key="k", llm_base_url="https://llm.example/v1")
+    assert make_stt(s) and s.turn_mode == "smart_turn"  # Sarvam's VAD needs Sarvam's realtime STT
     assert load(brain_url="https://brain.example").link_url == "wss://brain.example/api/v1/voice/link"
 
 

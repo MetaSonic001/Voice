@@ -1,4 +1,4 @@
-"""The test kit itself (ADR 0039): run records, the suite options check, and every conversation pack well-formed."""
+"""The test kit itself (ADR 0012): run records, the suite options check, and every conversation pack well-formed."""
 
 import re
 import json

@@ -38,7 +38,7 @@ def test_a_question_about_the_fraud_keeps_the_offer():
     assert step is not None and step.outcome == "confirm" and step.pending == {**offer, "question": step.sentences[-1]}
 
 
-# ───────── a card changes only on a clear yes to exactly that change (ADR 0042) ─────────
+# ───────── a card changes only on a clear yes to exactly that change (ADR 0007) ─────────
 
 def _confirming(action="temp_block", kind="debit", changes=None, **extra):
     q = "Just to confirm, I'll temporarily block your debit card ending 7781. Shall I go ahead?"

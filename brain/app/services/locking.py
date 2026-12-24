@@ -6,7 +6,7 @@ each other, so two of them never read and write the same auth state at once. Dif
 other.
 
 The lock lives in this process only: enough for the one-brain UAT deployment. More than one brain copy needs a shared
-lock (Postgres advisory locks or Redis), pending-work C1 / ADR 0021.
+lock (Postgres advisory locks or Redis), pending-work C1 / ADR 0002.
 """
 
 import functools

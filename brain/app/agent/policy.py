@@ -1,4 +1,4 @@
-"""Policy: what code allows, whatever the model proposed (D11, ADR 0041, 0044). The model never decides access.
+"""Policy: what code allows, whatever the model proposed (D11, ADR 0006). The model never decides access.
 
 Before the model (`answered_in_code`): injection attempts, and small talk code answers with no LLM call.
 

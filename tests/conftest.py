@@ -1,4 +1,4 @@
-"""Every test gets two markers from its folder (ADR 0039): its type (unit, integration, security, resilience) and its
+"""Every test gets two markers from its folder (ADR 0012): its type (unit, integration, security, resilience) and its
 part (brain, pipecat, tools). So `pytest tests -m unit` or `-m "integration and pipecat"` works and nobody has to
 remember to mark a test."""
 

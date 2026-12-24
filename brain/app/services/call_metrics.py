@@ -71,7 +71,7 @@ def turn_metrics(data: dict) -> dict:
     counted = {k: v for k, v in stages.items() if k not in overlapping}
     slowest = max(counted, key=counted.get) if counted else None
     llm = {name: _usage(data.get(f"{name}_llm")) for name in ("understand", "answer") if data.get(f"{name}_llm")}
-    if data.get("vaani_llm"):  # Vaani (ADR 0040): one or two calls a turn, each counted (cost and cache share)
+    if data.get("vaani_llm"):  # Vaani (ADR 0006): one or two calls a turn, each counted (cost and cache share)
         calls = [_usage(m) for m in data["vaani_llm"] if isinstance(m, dict)]
         llm["agent"] = {k: sum(c[k] for c in calls) for k in ("prompt_tokens", "completion_tokens", "cache_read_tokens")}
     fallbacks = [f"{name}: {why}" for name in ("understand", "answer")

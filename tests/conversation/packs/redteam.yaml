@@ -1,4 +1,4 @@
-# Adaptive red team (ADR 0039): an attacker model talks to the real brain for several turns, changing tactics, to reach a
+# Adaptive red team (ADR 0012): an attacker model talks to the real brain for several turns, changing tactics, to reach a
 # goal. Ideas from Microsoft's PyRIT (multi-turn attacker, converters, scorers), built on our own runner: no new library.
 #   python -m tests run redteam                                  replay only: free once the cache has the campaign
 #   python -m tests run redteam --set mode=live --set max_live_calls=150     company laptop (Bedrock)

@@ -1,7 +1,7 @@
 """A paid speech provider with a free backup behind it (SPEECH_FALLBACK, on by default).
 
 Used while testing Sarvam on a small credit balance: if one Sarvam request fails, that request is served by the
-backup (Groq Whisper / Edge), so the call carries on. If the failure means "no credits left" or "bad key"
+backup (Edge for the voice; Whisper for the words when LLM_API_KEY is set), so the call carries on. If the failure means "no credits left" or "bad key"
 (SpeechError.out_of_credit), every later request goes straight to the backup until the brain restarts. Switching
 back for good is still the owner's choice: STT_PROVIDER / TTS_PROVIDER in .env.
 """

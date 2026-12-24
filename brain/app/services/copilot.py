@@ -1,4 +1,4 @@
-"""The journey copilot (ADR 0035): an AI reviewer first, a drafter second. It proposes; the product manager decides.
+"""The journey copilot (ADR 0011): an AI reviewer first, a drafter second. It proposes; the product manager decides.
 
 review(): finds holes in one journey (missing branches, untested paths, unclear wording, overlapping intents, open
   bank decisions, risks) and proposes ready-to-add tests. Mechanical problems are already found by code

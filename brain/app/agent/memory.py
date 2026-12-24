@@ -6,7 +6,7 @@ Saved inside the call's existing state record (`CallState.agent`, a JSON column 
 - `department`: the scope of the last turn (its rules are loaded into the next call).
 - `ledger`: one short line per turn (topic and outcome), so turn 12 can refer back to turn 1 without the whole history.
 - `tasks`: requests that are not finished (waiting for the keypad code, failed, unknown). A finished task leaves.
-  It is also the task stack (ADR 0041, 0044): a question the caller left for another topic ("shall I raise a
+  It is also the task stack (ADR 0006): a question the caller left for another topic ("shall I raise a
   complaint?" -> "what's the FD rate?") is parked here in its own words, and asked again once that topic is answered
   (last parked, first asked). Code decides when; the model only sees that it is waiting.
 """

@@ -1,4 +1,4 @@
-"""The voice engine test as a run (ADR 0039): run.py in a child process with --tag = this run's id, so its results land
+"""The voice engine test as a run (ADR 0012): run.py in a child process with --tag = this run's id, so its results land
 in brain/data/voicetest/<run id>/ as before (the full engine view on the Testing page reads them there) and each
 finished call also becomes an item of this run.
 
