@@ -88,14 +88,26 @@ numbers, what needs a restart and the next step. Keep it short: move old entries
 | First audio of the real answer (voice) | 3.6 s typical, 5.8 s slow | 12 Nov, the test LLM + Edge. Re-measure on Bedrock (`/bench`) |
 | Search on CPU | rerank 16 passages 13–37 s; one query embedding ~0.2 s | 20 Nov |
 
-## Latest change: 24 Dec (3), the slow demo call and runaway replies (`vaani` branch)
+## Latest change: 26 Dec, four points from a review of the last three commits (`vaani` branch)
+
+- **A new request can no longer be lost.** "What is my balance" was taken for the earlier "what is my FD rate" (shared small words). Now a
+  listed request is left out only when the same one is still waiting (same name or same words).
+- **Hidden names are forgotten when the call or its verification ends**, and by a timer after 30 minutes. Before, they were cleared only when
+  somebody spoke next, so "30 minutes at most" was not always true.
+- **"No, no question"** now gets "Is there anything else I can check for you?", not "Yes, go on."
+- **The reason for a balance charge comes from the bank's data** (last month's average, slot `avg_last_month`), not from a line in Python.
+- **Privacy check of the last four commits (code reading, not a legal opinion):** no new data leaves for a new place. Still open before real
+  customers: `PII_GUARD` on, bank reads limited to what a request needs (ADR 0008, item 6), retention periods, compliance sign-off.
+- **Checked:** 968 offline tests pass (929 + 39 Pipecat). Not run: Bedrock. The prompt changed. **Needs a brain restart.** Next: pending A13.
+
+## Earlier: 24 Dec (3), the slow demo call and runaway replies (`vaani` branch)
 
 - **Demo call 3fb137b3 was slow because the model wrote more, not because of Hindi.** First-word wait follows the tokens written, hidden
   thinking included: median 0.70 s at 48 tokens (21 Dec), 1.36 s at 113 (24 Dec tests), 2.33 s at 207 (this call). An English turn
   ("No no question.") also took 2.29 s: about 25 visible tokens, 178 billed. Bedrock was also somewhat slower that hour (not provable).
 - **Limits on one reply** (`agent/limits.py`, `protocol.MAX_LINES`): 1,500 tokens, 15 s, 12 header lines. D15 had written one line for 375 s.
 - **Fewer useless words:** the prompt asks for a header line only when it applies; `...` copied from the format is ignored; an "other
-  request" that comes from an earlier turn is not added again.
+  request" that comes from an earlier turn is not added again (narrowed on 26 Dec).
 - **Search:** "bataiye", "batao" and "बताइए" were read as a yes, so the early search was skipped and a second LLM call was needed.
 - **Verified callers:** the bank read (about 0.2 s) runs beside the PII check, not after it.
 - **Lost sentence** (`pipecat_agent/tts.py`): when Sarvam sends no audio for a sentence, it is said once more on a new connection.

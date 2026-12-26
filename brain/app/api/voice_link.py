@@ -289,6 +289,7 @@ async def link(ws: WebSocket):
         except Exception:
             pass
         if call:  # audit: end of call, then the recording, the review and the call record (as the built-in engine)
+            c.conversation.agent.hidden.forget(call.session_id)
             try:
                 reason = {"no_input": "ended: no response from the caller"}.get(call.end_reason, call.end_reason or "caller hung up")
                 await asyncio.to_thread(c.audit.end_call, call.session_id, reason)

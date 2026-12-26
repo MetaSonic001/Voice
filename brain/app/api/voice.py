@@ -269,6 +269,7 @@ async def stream(ws: WebSocket):
             except Exception:
                 pass
             if session:  # audit: end of call, then the recording (encoding takes a few seconds, in a thread)
+                c.conversation.agent.hidden.forget(session.session_id)
                 try:
                     reason = {"no_input": "ended: no response from the caller"}.get(session.end_reason, "caller hung up")
                     await asyncio.to_thread(c.audit.end_call, session.session_id, reason)

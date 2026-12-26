@@ -61,7 +61,26 @@ def test_no_question_with_nothing_open_is_not_a_refusal(client, llm):
     """Turn 3: "No no question." """
     llm.replies["no no question"] = "@dept general\n@lang en\n@reply no\n"
     reply = _ask(client, _session(client), "No no question here")
-    assert reply["answer"] == "Yes, go on." and reply["outcome"] == "clarify", reply
+    assert reply["answer"] == "Is there anything else I can check for you?" and reply["outcome"] == "clarify", reply
+
+
+def test_a_new_request_with_the_same_small_words_is_kept(client, llm):
+    """Review, 26 Dec: "what is my balance" was taken for the earlier "what is my FD rate" and lost."""
+    llm.replies["fd rate"] = "@dept deposits\n@lang en\nWhich tenure do you want?"
+    sid = _session(client)
+    _ask(client, sid, "What is my FD rate")
+    llm.replies["about lockers"] = '@dept general\n@lang en\n@also {"label": "your balance", "ask": "What is my balance"}\nWe have lockers.'
+    reply = _ask(client, sid, "About lockers batao aur balance bhi")
+    assert "your balance" in reply["answer"], reply
+
+
+def test_hidden_names_are_forgotten_when_verification_ends(client, container):
+    sid = _session(client)
+    hidden = container.conversation.agent.hidden
+    hidden.add(sid, "paid Suresh", "paid [NAME_1]")
+    assert sid in hidden._calls
+    client.post("/api/v1/auth/end", json={"session_id": sid})
+    assert sid not in hidden._calls
 
 
 def test_the_callers_details_are_read_beside_the_pii_check(client, container, llm, monkeypatch):

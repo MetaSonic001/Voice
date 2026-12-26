@@ -10,7 +10,8 @@ import pytest
 from app.agent.limits import estimate_usage, within
 from app.agent.protocol import MAX_ALSO, MAX_LINES, OutputReader
 from app.agent.search import worth_searching
-from app.agent.turn import _from_earlier
+from app.agent.turn import _on_the_list
+from app.services import agenda
 
 pytestmark = [pytest.mark.unit, pytest.mark.brain]
 
@@ -85,21 +86,28 @@ def test_a_bare_yes_or_no_is_not_searched(text):
     assert not worth_searching(text)
 
 
-def test_an_other_request_from_an_earlier_turn_is_not_a_new_one():
-    earlier = ["Mujhe FD rate jaanna hai aur mera card block karna hai", "FD rate FD ka rate kya hai"]
-    assert _from_earlier("FD rate kya hai", "Mera debit card block kar do", earlier)
-    assert not _from_earlier("What is my balance?", "Block my card and then tell me my balance", ["What is my FD rate?"])
-    assert not _from_earlier("Tell me my balance", "कार्ड ब्लॉक करो और बैलेंस बताओ", ["home loan ke baare mein"])  # translated: kept
-    assert not _from_earlier("FD rate", "aur FD rate bhi batao", earlier)  # asked again now
+def test_only_a_request_that_is_already_waiting_is_left_out():
+    state = SimpleNamespace(agenda=[], agenda_meta={})
+    agenda.add(state, [{"label": "FD rate", "quote": "What is my FD rate"}])
+    ask = lambda label, words: {"label": label, "ask": words}  # noqa: E731
+    assert _on_the_list(ask("FD rate", "FD ka rate kya hai"), state) and _on_the_list(ask("", "my FD rate, what is?"), state)
+    # "what is my" is in both: a new request is never lost for sharing small words with an old one (review, 26 Dec)
+    assert not _on_the_list(ask("your balance", "What is my balance"), state)
+    assert not _on_the_list(ask("", "What is my RD rate"), state)
+    state.agenda[0]["status"] = "done"
+    assert not _on_the_list(ask("FD rate", "What is my FD rate"), state)  # asked again after it was answered
 
 
-def test_the_model_is_told_which_month_a_balance_charge_is_for():
+@pytest.mark.parametrize("last, says", [(3800.0, "last month: yes"), (5600.0, "last month: no"), (None, "")])
+def test_the_model_is_told_from_the_banks_data_whether_last_month_was_below(last, says):
     from app.agent.slots import holdings
     from app.domain import Charge
 
     account = SimpleNamespace(type="Value", last4="8001", balance=6200, available=None, hold_amount=0, hold_reason="",
-                              status="active", amb_required=5000, amb_this_month=5400, debit_card=None, is_salary=False,
-                              charges=[Charge(date(2026, 12, 5), "amb_shortfall", 90.0)])
+                              status="active", amb_required=5000, amb_this_month=5400, amb_last_month=last, debit_card=None,
+                              is_salary=False, charges=[Charge(date(2026, 12, 5), "amb_shortfall", 90.0)])
     customer = SimpleNamespace(name="Imran Khan", rm_name="", accounts=[account], fds=[], loans=[], credit_cards=[])
-    line = next(x for x in holdings(customer, date(2026, 12, 24)).index if x.startswith("chg.1"))
-    assert "month BEFORE the charge date" in line and "not reversed" in line
+    slots = holdings(customer, date(2026, 12, 24))
+    line = next(x for x in slots.index if x.startswith("acct.1"))
+    assert "this month: no" in line and (says in line if says else "last month" not in line)
+    assert slots.values.get("acct.1.avg_last_month") == last and "3800" not in " ".join(slots.index)  # figures stay with code

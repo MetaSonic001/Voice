@@ -20,7 +20,7 @@ SLOT = re.compile(r"\{(name|[a-z]+(?:\.[a-z0-9_]+)+)\}")
 
 # What each kind of holding offers, for the model's static instructions (agent/prompt.py).
 FIELDS = {
-    "acct": "type, last4, balance, available, hold, hold_reason, status, min_balance, avg_balance",
+    "acct": "type, last4, balance, available, hold, hold_reason, status, min_balance, avg_balance (this month), avg_last_month",
     "chg": "amount, date, type (a charge taken from an account)",
     "dc": "variant, last4, status",
     "fd": "last4, amount, rate, tenure_months, maturity_date, maturity_amount, payout, status",
@@ -70,12 +70,8 @@ def render(value: object, key: str, lang: str) -> str:
     return str(value).replace("_", " ")
 
 
-_MONEY = ("balance", "available", "hold", "min_balance", "avg_balance", "amount", "maturity_amount", "outstanding",
+_MONEY = ("balance", "available", "hold", "min_balance", "avg_balance", "avg_last_month", "amount", "maturity_amount", "outstanding",
           "emi", "sanctioned", "limit", "total_due", "minimum_due", "annual_fee", "last_payment", "bounce_charge")
-
-
-# The month matters: this month's balance may be fine and the charge still right (office D10, 24 Dec)
-_WHY_CHARGED = {"amb_shortfall": " (the average balance of the month BEFORE the charge date was below the minimum)"}
 
 
 def holdings(customer: Customer, today: date) -> Slots:
@@ -94,8 +90,12 @@ def holdings(customer: Customer, today: date) -> Slots:
                          f"{k}.status": a.status, f"{k}.min_balance": float(a.amb_required),
                          f"{k}.avg_balance": float(a.amb_this_month or 0)})
         below = a.amb_this_month is not None and a.amb_required and a.amb_this_month < a.amb_required
+        last = ""  # from the bank's records: a charge can be for last month while this month is fine (office D10, 24 Dec)
+        if a.amb_last_month is not None and a.amb_required:
+            s.values[f"{k}.avg_last_month"] = float(a.amb_last_month)
+            last = f", last month: {'yes' if a.amb_last_month < a.amb_required else 'no'}"
         line = (f"{k}: savings account, {a.status}, money on hold: {'yes' if a.hold_amount else 'no'}, "
-                f"below minimum average balance this month: {'yes' if below else 'no'}")
+                f"below minimum average balance this month: {'yes' if below else 'no'}{last}")
         if a.debit_card:
             d = f"dc.{i}"
             s.values.update({f"{d}.variant": a.debit_card.variant, f"{d}.last4": a.debit_card.last4,
@@ -111,8 +111,7 @@ def holdings(customer: Customer, today: date) -> Slots:
             charged += 1
             s.values.update({f"chg.{charged}.amount": float(c.amount), f"chg.{charged}.date": c.date,
                              f"chg.{charged}.type": c.type})
-            s.index.append(f"chg.{charged}: charge on {k}, {c.type.replace('_', ' ')}{_WHY_CHARGED.get(c.type, '')}, "
-                           f"{'reversed' if c.reversed else 'not reversed'}")
+            s.index.append(f"chg.{charged}: charge on {k}, {c.type.replace('_', ' ')}, {'reversed' if c.reversed else 'not reversed'}")
     for i, f in enumerate(customer.fds, 1):
         k = f"fd.{i}"
         s.values.update({f"{k}.last4": f.last4, f"{k}.amount": float(f.principal), f"{k}.rate": f.rate,

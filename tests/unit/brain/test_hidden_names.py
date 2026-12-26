@@ -62,3 +62,15 @@ def test_a_hidden_value_is_never_said(said):
     c = Checker(Slots(), "payment to [ADDRESS_1] [NAME_1]")
     assert c.sentence(said) is None and c.dropped[0]["why"] == "hidden value"
     assert c.sentence("Let me check that payment.") == "Let me check that payment."
+
+
+def test_hidden_words_go_when_the_call_ends_or_the_time_is_up(monkeypatch):
+    h, now = HiddenWords(), [1000.0]
+    monkeypatch.setattr("app.agent.hidden.time.monotonic", lambda: now[0])
+    assert h.add("s1", "paid Suresh", "paid [NAME_1]") and h.add("s2", "paid Ramesh", "paid [NAME_1]")
+    assert not h.add("s3", "hello", "hello")
+    h.forget("s1")
+    assert list(h._calls) == ["s2"]
+    now[0] += 1800
+    h.expire()  # the timer: nobody has to speak for this
+    assert h._calls == {}

@@ -4,7 +4,8 @@
 "NAME_1". The model never needs the name; code does. Here code matches the words that were hidden with the payees in the
 verified caller's own transactions, and searches with the name as the bank's records spell it.
 
-- The hidden words stay in this process, for `KEEP_S` at most. They are never saved, logged or sent to the LLM.
+- The hidden words stay in this process until the call or its verification ends, and never longer than `KEEP_S` after
+  the last one was kept (a timer: agent/turn.py). They are never saved, logged or sent to the LLM.
 - Never a code or a number, also not one said in words ("four five six"): what our own rules mask (services/privacy.py)
   is taken out first, and a turn that names a code or hides a number word keeps nothing at all.
 - After a restart, or on another copy of the brain, the name is simply not known.
@@ -87,16 +88,25 @@ class HiddenWords:
     def __init__(self) -> None:
         self._calls: dict[str, tuple[float, list[list[str]]]] = {}
 
-    def add(self, session_id: str | None, raw: str, masked: str) -> None:
+    def expire(self) -> None:
         now = time.monotonic()
         self._calls = {k: v for k, v in self._calls.items() if now - v[0] < KEEP_S}
-        words = hidden_words(raw, masked)
+
+    def forget(self, session_id: str) -> None:
+        """The call, or its verification, ended."""
+        self._calls.pop(session_id, None)
+
+    def add(self, session_id: str | None, raw: str, masked: str) -> bool:
+        """True when something was kept."""
+        self.expire()
+        now, words = time.monotonic(), hidden_words(raw, masked)
         if not session_id or not words:
-            return
+            return False
         turns = self._calls.pop(session_id, (now, []))[1]
         self._calls[session_id] = (now, [*turns, words][-KEEP_TURNS:])
         while len(self._calls) > KEEP_CALLS:
             self._calls.pop(next(iter(self._calls)))
+        return True
 
     def with_payee(self, session_id: str | None, args: dict, customer: Customer | None) -> dict:
         """The arguments to run with: a hidden payee replaced by the one the caller meant (the newest turn that names

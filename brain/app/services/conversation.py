@@ -49,7 +49,7 @@ from app.services.store import TraceStore
 from app.services.turns import Reply, TurnEvent
 
 logger = logging.getLogger(__name__)
-PROMPT_VERSION = "2026-12-24.1"  # recorded on every turn; each turn also keeps its system message's fingerprint
+PROMPT_VERSION = "2026-12-26.1"  # recorded on every turn; each turn also keeps its system message's fingerprint
 
 TEMPLATES = Table("core")  # fixed sentences: brain/content/catalog.json, "core.*"
 AUTH_TEMPLATE = {"otp_sent": "otp_sent", "need_mobile": "need_mobile", "not_registered": "not_registered",

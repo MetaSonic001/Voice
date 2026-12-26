@@ -32,7 +32,7 @@ from app.adapters.llm import LLMError
 from app.agent import departments, policy, prompt
 from app.agent.capabilities import REGISTRY, Capability, Context, Result
 from app.agent.checks import Checker, is_bridge
-from app.agent.hidden import HiddenWords
+from app.agent.hidden import KEEP_S, HiddenWords
 from app.agent.limits import estimate_usage, within
 from app.agent.memory import AgentMemory, Task
 from app.agent.protocol import Header, OutputReader
@@ -148,7 +148,8 @@ class Agent:
     async def turn(self, t: TurnInput) -> AsyncIterator[TurnEvent]:
         mem = AgentMemory.from_dict(t.state.agent)
         mem.turn += 1
-        self.hidden.add(t.session_id, t.raw, t.question)
+        if self.hidden.add(t.session_id, t.raw, t.question):  # gone when the call ends, and by this timer whatever happens
+            asyncio.get_running_loop().call_later(KEEP_S + 1, self.hidden.expire)
         t.cut_off = list(dict.fromkeys([*mem.cut_off, *t.cut_off]))[-2:]
         before = mem.stack()
         # a bank error: a product question is still answered; what needs the bank says so (`_verify`)
@@ -618,9 +619,6 @@ class _Run:
             if 1 <= n <= len(self.listed):
                 self.listed[n - 1]["status"] = "done"
         known = {_plain(i.get("quote") or "") for i in self.t.state.agenda} | {_plain(self.t.question)}
-        now = " ".join([self.t.question, *self.t.cut_off])
-        earlier = [h.get("question") or "" for h in self.t.history]
-        earlier += [f"{i.get('label') or ''} {i.get('quote') or ''}" for i in self.t.state.agenda]
         extra, ignored = [], []
         for a in self.header.also:
             if a["problem"] == "unrecognised_debit":
@@ -630,8 +628,8 @@ class _Run:
                 continue  # nothing in it ("...": the format line copied, call 3fb137b3), or known already
             if _same_request(a["ask"], self.t.question):
                 continue  # the question being answered now, said another way (office D4, 23 Dec)
-            if _from_earlier(a["ask"], now, earlier):
-                ignored.append(a["label"] or a["ask"][:60])  # not asked now: an earlier request the model listed again
+            if _on_the_list(a, self.t.state):
+                ignored.append(a["label"] or a["ask"][:60])  # still waiting: listing it again adds nothing
                 continue
             known.add(_plain(a["ask"]))
             label = a["label"] if _plain(a["label"]) and "{" not in a["label"] and len(a["label"].split()) <= 8 else ""
@@ -734,7 +732,7 @@ class _Run:
         elif (not answered and self.header.reply in ("yes", "no", "choose") and self.open is None
               and not (self.header.cannot or self.checker.dropped or self.data.get("refused_because"))):
             # "No, no question." with nothing open: the model rightly had no words. Not a refusal
-            text = phrase("journey.go_on", self.lang)
+            text = phrase("smalltalk.ack" if self.header.reply == "no" else "journey.go_on", self.lang)
             yield TurnEvent("sentence", self.lang, intent, text, speech_text(text, self.lang))
             answered, outcome, reason = [text], "clarify", None
         elif not answered or bridge_only or self.decision.action == "refuse":
@@ -886,16 +884,12 @@ def _same_request(ask: str, question: str) -> bool:
     return len(said) >= 3 and len(said & asked) >= 0.8 * len(said)
 
 
-def _from_earlier(ask: str, now: str, earlier: list[str]) -> bool:
-    """The "other" request was not made in these words but in an earlier turn (call 3fb137b3: "FD rate" listed again on
-    four turns about loans and cards). Compared, not looked up: words the caller has never said at all (a translation)
-    are kept, and so is a request with half its words in this turn."""
-    words = set(_plain(ask).split())
-
-    def share(text: str) -> float:
-        return len(words & set(_plain(text).split())) / len(words)
-
-    return share(now) < 0.5 and max(map(share, earlier), default=0.0) > share(now)
+def _on_the_list(ask: dict, state) -> bool:
+    """The model listed a request that is already waiting (call 3fb137b3: "FD rate" again on four turns): the same name
+    or the same words. Only an exact match: asking twice is a small fault, losing a new request is not."""
+    label, words = _plain(ask["label"]), set(_plain(ask["ask"]).split())
+    return any((label and label == _plain(i.get("label") or "")) or words == set(_plain(i.get("quote") or "").split())
+               for i in agenda.open_items(state))
 
 
 def _resume_line(task: Task, lang: str) -> str:

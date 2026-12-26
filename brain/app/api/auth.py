@@ -58,6 +58,7 @@ def status(session_id: str, c: Container = Depends(container)):
 def end(body: SessionRef, c: Container = Depends(container)):
     """Forget the verification (caller hung up / 'log out')."""
     _auth(c, body.session_id).end(body.session_id)
+    c.conversation.agent.hidden.forget(body.session_id)
     return {"verified": False}
 
 
